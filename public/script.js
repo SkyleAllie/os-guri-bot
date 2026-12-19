@@ -400,6 +400,59 @@ document.addEventListener('DOMContentLoaded', () => {
   if (box) box.addEventListener('toggle', () => { if (box.open) carregarRankingConfig(); });
 });
 
+// ===== IMAGEM DE FUNDO DO RANKING =====
+function carregarPreviewRankingBg() {
+  const img = document.getElementById('rankingBgPreview');
+  if (!img) return;
+  img.src = '/api/ranking-bg?t=' + Date.now();
+  img.onload = () => { img.style.display = 'block'; };
+  img.onerror = () => { img.style.display = 'none'; };
+}
+
+async function salvarRankingBg() {
+  const input = document.getElementById('rankingBgInput');
+  if (!input || !input.files || input.files.length === 0) {
+    return alert('Selecione uma imagem primeiro.');
+  }
+  const file = input.files[0];
+  if (file.size > 8 * 1024 * 1024) {
+    return alert('Imagem muito grande (max 8MB).');
+  }
+  const reader = new FileReader();
+  reader.onloadend = async () => {
+    const res = await api('/api/ranking-bg', 'POST', { imageBase64: reader.result });
+    if (res.ok) {
+      alert('✅ Imagem de fundo salva!');
+      carregarPreviewRankingBg();
+      if (typeof atualizarPreviewRanking === 'function') atualizarPreviewRanking();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      alert('❌ Erro: ' + (data.erro || 'falha ao salvar'));
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+async function removerRankingBg() {
+  if (!confirm('Remover a imagem de fundo? O gradiente padrão volta.')) return;
+  const res = await api('/api/ranking-bg', 'DELETE');
+  if (res.ok) {
+    alert('✅ Imagem removida.');
+    const img = document.getElementById('rankingBgPreview');
+    if (img) img.style.display = 'none';
+    if (typeof atualizarPreviewRanking === 'function') atualizarPreviewRanking();
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const btnSalvar = document.getElementById('btnSalvarRankingBg');
+  const btnRemover = document.getElementById('btnRemoverRankingBg');
+  if (btnSalvar) btnSalvar.addEventListener('click', salvarRankingBg);
+  if (btnRemover) btnRemover.addEventListener('click', removerRankingBg);
+  const box = document.getElementById('rankingBgBox');
+  if (box) box.addEventListener('toggle', () => { if (box.open) carregarPreviewRankingBg(); });
+});
+
 async function atualizar() {
   if (girando) return;
   const res = await api('/api/dados');

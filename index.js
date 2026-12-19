@@ -9,59 +9,7 @@ import { createCanvas } from '@napi-rs/canvas';
 const ARQUIVO_DB = './sorteio.json';
 const ARQUIVO_RANKING = './ranking.json';
 const ARQUIVO_SEGURANCA = './seguranca.json';
-const ARQUIVO_RANKING_CONFIG = './ranking-config.json';
-
-const RANKING_CONFIG_PADRAO = {
-    fundoInicio: '#0b1220',
-    fundoFim: '#111a2e',
-    corTitulo: '#38bdf8',
-    corSubtitulo: '#94a3b8',
-    corNome: '#f8fafc',
-    corMsgs: '#38bdf8',
-    corRodape: '#64748b',
-    corCard: 'rgba(255, 255, 255, 0.04)',
-    corCardTop3: 'rgba(251, 191, 36, 0.08)',
-    corBordaTop3: '#fbbf24',
-    corBordaTop2: '#cbd5e1',
-    corBordaTop1: '#d97706',
-    corBordaNormal: '#38bdf8',
-    titulo: 'OS GURI • RANKING DE ATIVIDADE',
-    subtitulo: 'Top 10 mais ativos do grupo',
-    rodapeTexto: 'Contagem 24h',
-    largura: 720,
-    altura: 880,
-    fonteTitulo: 22,
-    fonteSubtitulo: 16,
-    fonteNome: 20,
-    fonteMsgs: 22,
-    fontePosicao: 28,
-    fonteRodape: 14,
-    raioCard: 16,
-    alturaLinha: 68,
-    margemLateral: 40,
-    mostrarPosicao: true,
-    mostrarMsgs: true,
-    mostrarRodape: true,
-    glowAtivo: true,
-    glowCor: 'rgba(56, 189, 248, 0.18)'
-};
-
-function lerRankingConfig() {
-    if (!fs.existsSync(ARQUIVO_RANKING_CONFIG)) {
-        fs.writeFileSync(ARQUIVO_RANKING_CONFIG, JSON.stringify(RANKING_CONFIG_PADRAO, null, 2));
-        return { ...RANKING_CONFIG_PADRAO };
-    }
-    try {
-        const cfg = JSON.parse(fs.readFileSync(ARQUIVO_RANKING_CONFIG, 'utf8'));
-        return { ...RANKING_CONFIG_PADRAO, ...cfg };
-    } catch (e) {
-        return { ...RANKING_CONFIG_PADRAO };
-    }
-}
-
-function salvarRankingConfig(cfg) {
-    fs.writeFileSync(ARQUIVO_RANKING_CONFIG, JSON.stringify(cfg, null, 2));
-}
+const ARQUIVO_RANKING_BG = './ranking-bg.png';
 const SENHA_PAINEL = '29';
 
 const ADMINS_BOT = process.env.NUMEROS_ADMINS ? process.env.NUMEROS_ADMINS.split(',').map(n => n.trim()) : [];
@@ -380,108 +328,6 @@ function salvarRanking(rk) {
 
 // Gera o ranking SEM marcações: apenas nome, sem @ e sem mentions
 function gerarImagemRanking(usuarios, tituloExtra = '') {
-    const cfg = lerRankingConfig();
-    const lista = [...usuarios]
-        .sort((a, b) => b.mensagens - a.mensagens)
-        .slice(0, 10);
-
-    const W = cfg.largura;
-    const H = cfg.altura;
-    const canvas = createCanvas(W, H);
-    const ctx = canvas.getContext('2d');
-
-    // Fundo gradiente
-    const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, cfg.fundoInicio);
-    grad.addColorStop(1, cfg.fundoFim);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-
-    // Glow
-    if (cfg.glowAtivo) {
-        const glow = ctx.createRadialGradient(W / 2, 80, 20, W / 2, 80, 500);
-        glow.addColorStop(0, cfg.glowCor);
-        glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
-        ctx.fillStyle = glow;
-        ctx.fillRect(0, 0, W, H);
-    }
-
-    // Titulo
-    ctx.textAlign = 'center';
-    ctx.fillStyle = cfg.corTitulo;
-    ctx.font = `bold ${cfg.fonteTitulo}px sans-serif`;
-    ctx.fillText(cfg.titulo, W / 2, 56);
-
-    ctx.fillStyle = cfg.corSubtitulo;
-    ctx.font = `${cfg.fonteSubtitulo}px sans-serif`;
-    const sub = tituloExtra || cfg.subtitulo;
-    ctx.fillText(sub, W / 2, 84);
-
-    if (lista.length === 0) {
-        ctx.fillStyle = cfg.corNome;
-        ctx.font = 'bold 24px sans-serif';
-        ctx.fillText('Nenhuma mensagem contabilizada', W / 2, H / 2);
-        ctx.fillStyle = cfg.corSubtitulo;
-        ctx.font = '16px sans-serif';
-        ctx.fillText('O placar comeca quando alguem manda mensagem no grupo', W / 2, H / 2 + 34);
-        return canvas.toBuffer('image/png');
-    }
-
-    const coresBorda = [cfg.corBordaTop1, cfg.corBordaTop2, cfg.corBordaTop3];
-    const inicioY = 130;
-    const linhaAltura = cfg.alturaLinha;
-    const margem = cfg.margemLateral;
-
-    lista.forEach((u, i) => {
-        const y = inicioY + i * linhaAltura;
-
-        // Card
-        ctx.fillStyle = i < 3 ? cfg.corCardTop3 : cfg.corCard;
-        ctx.beginPath();
-        ctx.roundRect(margem, y, W - margem * 2, linhaAltura - 10, cfg.raioCard);
-        ctx.fill();
-
-        // Borda lateral
-        ctx.fillStyle = i < 3 ? coresBorda[i] : cfg.corBordaNormal;
-        ctx.beginPath();
-        ctx.roundRect(margem, y, 6, linhaAltura - 10, 3);
-        ctx.fill();
-
-        // Posicao
-        if (cfg.mostrarPosicao) {
-            ctx.textAlign = 'left';
-            ctx.fillStyle = i < 3 ? coresBorda[i] : cfg.corBordaNormal;
-            ctx.font = `bold ${cfg.fontePosicao}px sans-serif`;
-            ctx.fillText(String(i + 1), margem + 30, y + 42);
-        }
-
-        // Nome
-        ctx.fillStyle = cfg.corNome;
-        ctx.font = `bold ${cfg.fonteNome}px sans-serif`;
-        ctx.textAlign = 'left';
-        const nome = (u.nome || 'Sem nome').slice(0, 28);
-        ctx.fillText(nome, margem + 90, y + 32);
-
-        // Msgs
-        if (cfg.mostrarMsgs) {
-            ctx.textAlign = 'right';
-            ctx.fillStyle = cfg.corMsgs;
-            ctx.font = `bold ${cfg.fonteMsgs}px sans-serif`;
-            ctx.fillText(`${u.mensagens} msgs`, W - margem - 30, y + 42);
-        }
-    });
-
-    // Rodape
-    if (cfg.mostrarRodape) {
-        ctx.textAlign = 'center';
-        ctx.fillStyle = cfg.corRodape;
-        ctx.font = `${cfg.fonteRodape}px sans-serif`;
-        const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
-        ctx.fillText(`Atualizado em ${agora} • ${cfg.rodapeTexto}`, W / 2, H - 30);
-    }
-
-    return canvas.toBuffer('image/png');
-}
     const lista = [...usuarios]
         .sort((a, b) => b.mensagens - a.mensagens)
         .slice(0, 10);
@@ -491,12 +337,29 @@ function gerarImagemRanking(usuarios, tituloExtra = '') {
     const canvas = createCanvas(W, H);
     const ctx = canvas.getContext('2d');
 
-    // Fundo gradiente escuro
-    const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, '#0b1220');
-    grad.addColorStop(1, '#111a2e');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
+    // Fundo: imagem se existir, senao gradiente
+    let usouImagem = false;
+    if (fs.existsSync(ARQUIVO_RANKING_BG)) {
+        try {
+            const bgBuffer = fs.readFileSync(ARQUIVO_RANKING_BG);
+            // @napi-rs/canvas: loadImage e assincrono, mas o gerarImagemRanking e sync.
+            // Por isso vamos ler a imagem via Image do canvas (aceita Buffer direto no construtor).
+            const { Image } = require('@napi-rs/canvas');
+            const img = new Image();
+            img.src = bgBuffer;
+            ctx.drawImage(img, 0, 0, W, H);
+            usouImagem = true;
+        } catch (e) {
+            registrarLog('ERRO', `Falha ao carregar imagem de fundo: ${e.message}`);
+        }
+    }
+    if (!usouImagem) {
+        const grad = ctx.createLinearGradient(0, 0, W, H);
+        grad.addColorStop(0, '#0b1220');
+        grad.addColorStop(1, '#111a2e');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+    }
 
     // Glow decorativo
     const glow = ctx.createRadialGradient(W / 2, 80, 20, W / 2, 80, 500);
@@ -678,42 +541,6 @@ app.post('/api/login', (req, res) => {
     return res.status(401).json({ erro: 'Senha inválida' });
 });
 
-app.get('/api/ranking-config', verificarSenha, (req, res) => {
-    res.json(lerRankingConfig());
-});
-
-app.post('/api/ranking-config', verificarSenha, (req, res) => {
-    const cfg = { ...RANKING_CONFIG_PADRAO, ...(req.body || {}) };
-    salvarRankingConfig(cfg);
-    res.json({ ok: true });
-});
-
-app.get('/api/ranking-preview', verificarSenha, async (req, res) => {
-    try {
-        const rk = lerRanking();
-        let usuarios = Object.values(rk.usuarios || {});
-        if (usuarios.length === 0) {
-            usuarios = [
-                { id: '5511999990001@s.whatsapp.net', nome: 'Carlos Silva', mensagens: 187 },
-                { id: '5511999990002@s.whatsapp.net', nome: 'Marina Souza', mensagens: 142 },
-                { id: '5511999990003@s.whatsapp.net', nome: 'Pedro Oliveira', mensagens: 118 },
-                { id: '5511999990004@s.whatsapp.net', nome: 'Juliana Costa', mensagens: 96 },
-                { id: '5511999990005@s.whatsapp.net', nome: 'Rafael Almeida', mensagens: 74 },
-                { id: '5511999990006@s.whatsapp.net', nome: 'Beatriz Lima', mensagens: 63 },
-                { id: '5511999990007@s.whatsapp.net', nome: 'Lucas Ferreira', mensagens: 51 },
-                { id: '5511999990008@s.whatsapp.net', nome: 'Camila Rocha', mensagens: 42 },
-                { id: '5511999990009@s.whatsapp.net', nome: 'Bruno Martins', mensagens: 35 },
-                { id: '5511999990010@s.whatsapp.net', nome: 'Amanda Nogueira', mensagens: 29 }
-            ];
-        }
-        const buffer = gerarImagemRanking(usuarios);
-        res.set('Content-Type', 'image/png');
-        res.send(buffer);
-    } catch (e) {
-        res.status(500).json({ erro: e.message });
-    }
-});
-
 app.get('/api/ranking', verificarSenha, (req, res) => {
     const rk = lerRanking();
     const lista = Object.values(rk.usuarios || {})
@@ -733,6 +560,41 @@ app.get('/api/ranking', verificarSenha, (req, res) => {
         totalUsuarios: Object.keys(rk.usuarios || {}).length,
         top: lista
     });
+});
+
+app.get('/api/ranking-bg', (req, res) => {
+    // Sem senha: a imagem de fundo e publica (o <img> do preview precisa carregar)
+    if (!fs.existsSync(ARQUIVO_RANKING_BG)) return res.status(404).json({ erro: 'Sem imagem de fundo' });
+    res.set('Content-Type', 'image/png');
+    res.sendFile(require('path').resolve(ARQUIVO_RANKING_BG));
+});
+
+app.post('/api/ranking-bg', verificarSenha, (req, res) => {
+    try {
+        const { imageBase64 } = req.body || {};
+        if (!imageBase64 || typeof imageBase64 !== 'string') {
+            return res.status(400).json({ erro: 'imageBase64 obrigatorio' });
+        }
+        const base64Limpo = imageBase64.replace(/^data:image\/[^;]+;base64,/, '');
+        const buffer = Buffer.from(base64Limpo, 'base64');
+        if (buffer.length > 8 * 1024 * 1024) {
+            return res.status(400).json({ erro: 'Imagem muito grande (max 8MB)' });
+        }
+        fs.writeFileSync(ARQUIVO_RANKING_BG, buffer);
+        registrarLog('RANKING', `Imagem de fundo atualizada (${buffer.length} bytes)`);
+        res.json({ ok: true, tamanho: buffer.length });
+    } catch (e) {
+        res.status(500).json({ erro: e.message });
+    }
+});
+
+app.delete('/api/ranking-bg', verificarSenha, (req, res) => {
+    try {
+        if (fs.existsSync(ARQUIVO_RANKING_BG)) fs.unlinkSync(ARQUIVO_RANKING_BG);
+        res.json({ ok: true });
+    } catch (e) {
+        res.status(500).json({ erro: e.message });
+    }
 });
 
 app.get('/api/dados', verificarSenha, (req, res) => {

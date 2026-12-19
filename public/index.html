@@ -179,6 +179,25 @@
       </div>
     </details>
 
+    <!-- IMAGEM DE FUNDO DO RANKING -->
+    <details class="queue-box" style="margin-bottom:16px;" id="rankingBgBox">
+      <summary style="cursor:pointer; font-weight:700; font-size:14px; color:#38bdf8;">🖼️ Imagem de Fundo do Ranking (clique para abrir)</summary>
+      <div style="margin-top:16px;">
+        <p style="font-size:12px; color:#94a3b8; margin:0 0 12px;">
+          Envie uma imagem (PNG/JPG, até 8MB). Ela vai ficar <b>atrás</b> do texto do ranking, tipo papel de parede.
+          Sem imagem, o fundo gradiente padrão é usado.
+        </p>
+        <input type="file" id="rankingBgInput" accept="image/png,image/jpeg" style="margin-bottom:12px; color:#f8fafc;">
+        <div style="display:flex; gap:10px;">
+          <button class="btn-primary" id="btnSalvarRankingBg" style="flex:1; background:linear-gradient(135deg,#059669,#10b981);">💾 Salvar Imagem</button>
+          <button class="btn-primary" id="btnRemoverRankingBg" style="flex:1; background:linear-gradient(135deg,#b91c1c,#ef4444);">🗑️ Remover Imagem</button>
+        </div>
+        <div style="margin-top:16px; text-align:center;">
+          <img id="rankingBgPreview" style="max-width:100%; border-radius:12px; border:1px solid #333; display:none;" alt="Preview do fundo">
+        </div>
+      </div>
+    </details>
+
     <div class="queue-box" style="margin-bottom:16px;">
       <div class="queue-header">
         <h3>📊 Top 10 Mais Ativos (Ranking 1h30)</h3>
