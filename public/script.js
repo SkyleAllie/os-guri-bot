@@ -309,88 +309,6 @@ async function atualizarRanking() {
   } catch (e) {}
 }
 
-// ===== EDITOR DO RANKING =====
-const cfgCampos = {
-  fundoInicio: 'cfgFundoInicio',
-  fundoFim: 'cfgFundoFim',
-  corTitulo: 'cfgCorTitulo',
-  corSubtitulo: 'cfgCorSubtitulo',
-  corNome: 'cfgCorNome',
-  corMsgs: 'cfgCorMsgs',
-  corRodape: 'cfgCorRodape',
-  corCardTop3: 'cfgCorCardTop3',
-  titulo: 'cfgTitulo',
-  subtitulo: 'cfgSubtitulo',
-  rodapeTexto: 'cfgRodapeTexto',
-  largura: 'cfgLargura',
-  altura: 'cfgAltura',
-  fonteTitulo: 'cfgFonteTitulo',
-  fonteNome: 'cfgFonteNome',
-  alturaLinha: 'cfgAlturaLinha',
-  mostrarPosicao: 'cfgMostrarPosicao',
-  mostrarMsgs: 'cfgMostrarMsgs',
-  mostrarRodape: 'cfgMostrarRodape',
-  glowAtivo: 'cfgGlowAtivo'
-};
-
-function rgbParaHex(cor) {
-  if (!cor) return '#000000';
-  if (cor.startsWith('#')) return cor;
-  const m = cor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-  if (!m) return '#000000';
-  const hex = (n) => parseInt(n).toString(16).padStart(2, '0');
-  return '#' + hex(m[1]) + hex(m[2]) + hex(m[3]);
-}
-
-async function carregarRankingConfig() {
-  try {
-    const res = await api('/api/ranking-config');
-    if (!res.ok) return;
-    const cfg = await res.json();
-    for (const [key, id] of Object.entries(cfgCampos)) {
-      const el = document.getElementById(id);
-      if (!el) continue;
-      if (el.type === 'checkbox') {
-        el.checked = Boolean(cfg[key]);
-      } else if (el.type === 'color') {
-        el.value = rgbParaHex(cfg[key]);
-      } else {
-        el.value = cfg[key];
-      }
-    }
-    atualizarPreviewRanking();
-  } catch (e) {}
-}
-
-function coletarRankingConfig() {
-  const cfg = {};
-  for (const [key, id] of Object.entries(cfgCampos)) {
-    const el = document.getElementById(id);
-    if (!el) continue;
-    if (el.type === 'checkbox') cfg[key] = el.checked;
-    else if (el.type === 'number') cfg[key] = parseInt(el.value) || 0;
-    else cfg[key] = el.value;
-  }
-  return cfg;
-}
-
-async function atualizarPreviewRanking() {
-  const img = document.getElementById('rankingPreviewImg');
-  if (!img) return;
-  img.src = '/api/ranking-preview?senha=' + encodeURIComponent(senhaSalva) + '&t=' + Date.now();
-}
-
-async function salvarRankingConfig() {
-  const cfg = coletarRankingConfig();
-  const res = await api('/api/ranking-config', 'POST', cfg);
-  if (res.ok) {
-    alert('✅ Configuração do ranking salva!');
-    atualizarPreviewRanking();
-  } else {
-    alert('❌ Erro ao salvar configuração.');
-  }
-}
-
 // ===== IMAGEM DE FUNDO DO RANKING =====
 
 async function atualizar() {
@@ -609,51 +527,9 @@ if (senhaSalva) entrarNoApp();
 
 // ===== CORES DO RANKING (preview dinâmico) =====
 
-let rankingCoresDebounce = null;
 
-function aplicarTextoBranco() {
-  const mapa = {
-    rcCorTitulo: '#38bdf8',
-    rcCorSubtitulo: '#cbd5e1',
-    rcCorNome: '#ffffff',
-    rcCorMsgs: '#38bdf8',
-    rcCorRodape: '#cbd5e1',
-    rcCorPosicao: '#38bdf8'
-  };
-  for (const [id, cor] of Object.entries(mapa)) {
-    const el = document.getElementById(id);
-    if (el) el.value = cor;
-  }
-  agendarPreviewRankingCores();
-}
-
-function aplicarTextoEscuro() {
-  const mapa = {
-    rcCorTitulo: '#0369a1',
-    rcCorSubtitulo: '#334155',
-    rcCorNome: '#0b1220',
-    rcCorMsgs: '#0369a1',
-    rcCorRodape: '#334155',
-    rcCorPosicao: '#0369a1'
-  };
-  for (const [id, cor] of Object.entries(mapa)) {
-    const el = document.getElementById(id);
-    if (el) el.value = cor;
-  }
-  agendarPreviewRankingCores();
-}
 
 // ===== IMAGEM DE FUNDO DO RANKING =====
-
-// ===== PREVIEW DO RANKING (unico, fetch no-store) =====
-
-// ===== ATUALIZAR PREVIEW (unico, fetch no-store) =====
-
-// Liga o botao de forma direta e unica
-
-// ============================================================
-// EDITOR DE CORES + PREVIEW DO RANKING (unico)
-// ============================================================
 
 
 

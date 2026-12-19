@@ -20,3 +20,6 @@ ranking.json
 seguranca.json
 sorteio.json
 *.bak*
+
+ranking-config.json
+ranking-bg.png

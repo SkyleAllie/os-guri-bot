@@ -5,6 +5,7 @@ import fs from 'fs';
 import { exec } from 'child_process';
 import crypto from 'crypto';
 import { createCanvas, Image } from '@napi-rs/canvas';
+import 'dotenv/config';
 
 const ARQUIVO_DB = './sorteio.json';
 const ARQUIVO_RANKING = './ranking.json';
@@ -58,7 +59,7 @@ function salvarRankingConfig(cfg) {
     const merged = { ...RANKING_CORES_PADRAO, ...cfg };
     fs.writeFileSync(ARQUIVO_RANKING_CONFIG, JSON.stringify(merged, null, 2));
 }
-const SENHA_PAINEL = '29';
+const SENHA_PAINEL = process.env.SENHA_PAINEL || '29';
 
 const ADMINS_BOT = process.env.NUMEROS_ADMINS ? process.env.NUMEROS_ADMINS.split(',').map(n => n.trim()) : [];
 
@@ -568,8 +569,24 @@ setInterval(async () => {
     salvarRanking(rk);
 
     const horaFormatada = `${String(hora).padStart(2, '0')}:${String(minuto).padStart(2, '0')}`;
-    const payload = gerarMensagemRanking(rk, `(${horaFormatada})`);
-    await enviarSeguro(rk.grupoId, payload);
+    try {
+        const usuarios = Object.values(rk.usuarios || {});
+        if (usuarios.length > 0) {
+            const buffer = gerarImagemRanking(usuarios, `Atualizado ${horaFormatada}`);
+            await enviarSeguro(rk.grupoId, {
+                image: buffer,
+                mimetype: 'image/png',
+                caption: `📊 *RANKING DE ATIVIDADE (${horaFormatada})*\n_Top 10 mais ativos do grupo_`
+            });
+        } else {
+            const payload = gerarMensagemRanking(rk, `(${horaFormatada})`);
+            await enviarSeguro(rk.grupoId, payload);
+        }
+    } catch (e) {
+        registrarLog('ERRO', `Falha ao gerar imagem do ranking automatico: ${e.message}`);
+        const payload = gerarMensagemRanking(rk, `(${horaFormatada})`);
+        await enviarSeguro(rk.grupoId, payload);
+    }
 }, 15000);
 
 // ================= SERVIDOR WEB COM SENHA =================
@@ -612,7 +629,7 @@ app.get('/api/ranking', verificarSenha, (req, res) => {
     });
 });
 
-app.get('/api/ranking-bg', (req, res) => {
+app.get('/api/ranking-bg', verificarSenha, (req, res) => {
     // Sem senha: a imagem de fundo e publica (o <img> do preview precisa carregar)
     if (!fs.existsSync(ARQUIVO_RANKING_BG)) return res.status(404).json({ erro: 'Sem imagem de fundo' });
     res.set('Content-Type', 'image/png');
