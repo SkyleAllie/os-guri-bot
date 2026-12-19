@@ -1152,6 +1152,43 @@ async function iniciarBot() {
             return;
         }
 
+        // ================= COMANDO PÚBLICO: !menu =================
+        if (ehGrupo && (cmd === '!menu' || cmd === '!comandos')) {
+            const menuPublico = `🤖 *OS GURI BOT — MENU PÚBLICO* 🤖
+
+📊 *RANKING*
+• *!ranking* — Top 10 mais ativos (com imagem)
+• *!top* / *!top10* — Atalhos para o ranking
+
+🏆 *CONQUISTAS*
+• *!conquistas* — Suas conquistas
+• *!conquistas @pessoa* — Conquistas da pessoa
+• *!conquistas top* — Top 10 com mais conquistas
+• *!conquistas todas* — Lista todas as conquistas
+• *!conquistas dias* — Progresso do "Fiel" (7 dias)
+• *!conquistas progresso* — Seu progresso
+• *!conquistas help* — Ajuda das conquistas
+
+🎟️ *SORTEIO*
+• *!meuticket* — Sua vaga, posição e bônus
+• *!participantes* — Lista os inscritos
+
+🎮 *ENTRETENIMENTO*
+• *!piada* — Piada aleatória
+• *!curiosidade* — Curiosidade aleatória
+• *!dado* — Dado (1-6)
+• *!roleta* — Roleta (sim/não)
+• *!8ball <pergunta>* — Bola 8 mágica
+• *!ppt* — Pedra-Papel-Tesoura
+• *!calculadora <expr>* — Calculadora
+• *!quem* — "Quem é o mais provável a..."
+• *!sorteio-rapido* — Sorteia um membro do grupo
+
+_Use !menuadm para ver comandos de admin._`;
+            await enviarSeguro(chatId, { text: menuPublico });
+            return;
+        }
+
         // ================= COMANDO PÚBLICO: !ranking =================
         if (ehGrupo && (cmd === '!ranking' || cmd === '!top' || cmd === '!top10')) {
             const agora = Date.now();
@@ -1259,8 +1296,8 @@ async function iniciarBot() {
                 return;
             }
 
-            if (cmd === '!menu' || cmd === '!menuadm' || cmd === '!menu adm' || cmd === '!ajuda') {
-                const menuTexto = `🤖 *CENTRAL DE COMANDOS • OS GURI BOT* 🤖
+            if (cmd === '!menuadm' || cmd === '!menu adm' || cmd === '!menuadmin' || cmd === '!ajuda') {
+                const menuTexto = `🤖 *OS GURI BOT — MENU ADMIN* 🤖
 
 🎲 *SORTEIOS & ROLETA*
 • *!abrir* — Abre inscrições anunciando no grupo
@@ -1275,6 +1312,7 @@ async function iniciarBot() {
 • *!meuticket* — Mostra vaga, posição e bônus atual
 • *!participantes* — Lista todos os inscritos na urna
 • *!ranking* — Mostra o Top 10 mais ativos (com imagem)
+• *!menu* — Menu público (mostrar para os membros)
 • *!conquistas* — Suas conquistas
 • *!conquistas @pessoa* — Conquistas da pessoa
 • *!conquistas todas* — Lista todas as conquistas disponíveis
