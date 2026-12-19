@@ -388,13 +388,15 @@ function calcularParticipantesComPeso(dados) {
         const ehTop3 = top3Ids.has(p.id);
         const ehTop10 = top10Ids.has(p.id);
         const peso = ehTop3 ? 3 : (ehTop10 ? 2 : 1);
+        const pesoFinal = p.forcado ? (p.pesoForcado || 2) : peso;
         return {
             id: p.id,
             nome: p.nome,
             mensagens: p.mensagens || 1,
-            ehTop3,
-            ehTop10,
-            peso,
+            ehTop3: p.forcado ? false : ehTop3,
+            ehTop10: p.forcado ? false : ehTop10,
+            forcado: Boolean(p.forcado),
+            peso: pesoFinal,
             numeroMascarado: mascararNumero(p.id)
         };
     });
@@ -1305,6 +1307,10 @@ async function iniciarBot() {
 • *!status* — Bateria, temperatura, RAM livre e uptime
 • *!logs* — Últimos 15 registros locais do dia
 • *!atualizar* — Puxa novidades do GitHub e reinicia
+• *!forcar2x @pessoa* — Força peso 2x no sorteio (mesmo sem falar)
+• *!forcar3x @pessoa* — Força peso 3x
+• *!removerforcado @pessoa* — Remove do sorteio
+• *!listarforcados* — Lista quem foi forçado
 • *!backup* — Lista backups do index.js
 • *!backup ultimo* — Restaura o backup mais recente
 • *!backup <timestamp>* — Restaura um backup específico
@@ -1694,6 +1700,76 @@ async function iniciarBot() {
                 } else {
                     await enviarSeguro(destino, { text: 'ℹ️ Esse membro não tem conquistas.' });
                 }
+                return;
+            }
+
+            // ---- FORCAR PESO (admin, temporario) ----
+            if (ehGrupo && (cmd.startsWith('!forcar2x') || cmd.startsWith('!forcar3x') || cmd.startsWith('!forcar1x'))) {
+                const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+                const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
+                if (!alvoId) {
+                    await enviarSeguro(chatId, { text: '⚠️ Marque @pessoa ou responda a mensagem: *!forcar2x @pessoa*.' });
+                    return;
+                }
+                const pesoForcado = cmd.startsWith('!forcar3x') ? 3 : (cmd.startsWith('!forcar2x') ? 2 : 1);
+                const dados = lerDados();
+                if (!dados.grupoId) dados.grupoId = chatId;
+                const existente = dados.participantes.find(p => p.id === alvoId);
+                if (existente) {
+                    existente.forcado = true;
+                    existente.pesoForcado = pesoForcado;
+                } else {
+                    dados.participantes.push({
+                        id: alvoId,
+                        nome: msg.pushName || 'Forçado',
+                        mensagens: 1,
+                        forcado: true,
+                        pesoForcado
+                    });
+                }
+                salvarDados(dados);
+                const numLimpo = alvoId.split('@')[0];
+                await enviarSeguro(chatId, {
+                    text: `🎯 @${numLimpo} *forçado com peso ${pesoForcado}x* no sorteio atual! (mesmo sem falar)_`,
+                    mentions: [alvoId]
+                });
+                return;
+            }
+
+            if (ehGrupo && cmd.startsWith('!removerforcado')) {
+                const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+                const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
+                if (!alvoId) {
+                    await enviarSeguro(chatId, { text: '⚠️ Marque @pessoa ou responda a mensagem: *!removerforcado @pessoa*.' });
+                    return;
+                }
+                const dados = lerDados();
+                const antes = dados.participantes.length;
+                dados.participantes = dados.participantes.filter(p => p.id !== alvoId);
+                if (dados.participantes.length === antes) {
+                    await enviarSeguro(chatId, { text: 'ℹ️ Essa pessoa não está no sorteio.' });
+                    return;
+                }
+                salvarDados(dados);
+                await enviarSeguro(chatId, {
+                    text: `🚫 @${alvoId.split('@')[0]} removido do sorteio.`,
+                    mentions: [alvoId]
+                });
+                return;
+            }
+
+            if (ehGrupo && cmd === '!listarforcados') {
+                const dados = lerDados();
+                const forcados = dados.participantes.filter(p => p.forcado);
+                if (forcados.length === 0) {
+                    await enviarSeguro(chatId, { text: 'ℹ️ Nenhum participante forçado no sorteio atual.' });
+                    return;
+                }
+                const linhas = forcados.map((p, i) => `${i + 1}. @${p.id.split('@')[0]} — peso ${p.pesoForcado}x`).join('\n');
+                await enviarSeguro(chatId, {
+                    text: `🎯 *PARTICIPANTES FORÇADOS* (${forcados.length})\n\n${linhas}`,
+                    mentions: forcados.map(p => p.id)
+                });
                 return;
             }
 
