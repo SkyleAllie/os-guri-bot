@@ -70,6 +70,12 @@
     "557192479237@s.whatsapp.net": {
       "conquistas": [],
       "nome": "Mr Guinas"
+    },
+    "559185772150@s.whatsapp.net": {
+      "conquistas": [
+        "primeira_msg"
+      ],
+      "nome": "Manoel Bastos (starts bs)"
     }
   },
   "dias": {
@@ -113,6 +119,9 @@
       "2026-12-19"
     ],
     "557192479237@s.whatsapp.net": [
+      "2026-12-19"
+    ],
+    "559185772150@s.whatsapp.net": [
       "2026-12-19"
     ]
   }
