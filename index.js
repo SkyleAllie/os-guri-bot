@@ -14,7 +14,6 @@ const ADMINS_BOT = process.env.NUMEROS_ADMINS ? process.env.NUMEROS_ADMINS.split
 // Intervalo do ranking automático: 90 minutos (1h30)
 const INTERVALO_RANKING_MIN = 90;
 
-
 // ================= LOGS LOCAIS SILENCIOSOS =================
 const PASTA_LOGS = './logs';
 if (!fs.existsSync(PASTA_LOGS)) fs.mkdirSync(PASTA_LOGS, { recursive: true });
@@ -94,45 +93,112 @@ function ehAdminAutorizado(msg) {
     return ids.some(id => ADMINS_BOT.some(adm => id.startsWith(adm)));
 }
 
+// ================= BACKUP SEGURO DOS JSONs =================
+function escreverJsonSeguro(arquivo, dados) {
+    try {
+        if (fs.existsSync(arquivo)) {
+            fs.copyFileSync(arquivo, `${arquivo}.bak`);
+        }
+        fs.writeFileSync(arquivo, JSON.stringify(dados, null, 2));
+    } catch (e) {
+        registrarLog('ERRO', `Falha ao salvar ${arquivo}: ${e.message}`);
+    }
+}
+
 // ================= BANCO DE SEGURANÇA =================
 function lerSeguranca() {
     if (!fs.existsSync(ARQUIVO_SEGURANCA)) {
         fs.writeFileSync(ARQUIVO_SEGURANCA, JSON.stringify({
             antilink: true,
             antinsfw: true,
-            advertencias: {}
+            advertencias: {},
+            vinculosAdms: {}
         }, null, 2));
     }
-    return JSON.parse(fs.readFileSync(ARQUIVO_SEGURANCA, 'utf8'));
+    let seg = {};
+    try {
+        seg = JSON.parse(fs.readFileSync(ARQUIVO_SEGURANCA, 'utf8'));
+    } catch (e) {
+        registrarLog('ERRO', `seguranca.json corrompido, recriando: ${e.message}`);
+        seg = {};
+    }
+    if (!seg.advertencias) seg.advertencias = {};
+    if (!seg.vinculosAdms) seg.vinculosAdms = {};
+    if (typeof seg.antilink !== 'boolean') seg.antilink = true;
+    if (typeof seg.antinsfw !== 'boolean') seg.antinsfw = true;
+    return seg;
 }
 
 function salvarSeguranca(seg) {
-    fs.writeFileSync(ARQUIVO_SEGURANCA, JSON.stringify(seg, null, 2));
+    escreverJsonSeguro(ARQUIVO_SEGURANCA, seg);
 }
 
-async function aplicarAdvertencia(chatId, alvoId, motivo) {
-    registrarLog('MODERACAO', `Advertencia aplicada em ${alvoId} no grupo ${chatId} | Motivo: ${motivo}`);
+// Resolve em qual grupo a moderacao opera.
+// Se o chat atual tem vinculo em vinculosAdms (grupo de admins), usa o grupo alvo.
+// Senao, opera no proprio chatId.
+function resolverGrupoModeracao(chatId) {
+    try {
+        const seg = lerSeguranca();
+        if (seg.vinculosAdms && seg.vinculosAdms[chatId]) {
+            return seg.vinculosAdms[chatId];
+        }
+    } catch (e) {}
+    return chatId;
+}
+
+async function aplicarAdvertencia(chatId, alvoId, motivo, chatResposta = null, quantidade = 1) {
+    const responderEm = chatResposta || chatId;
+    registrarLog('MODERACAO', `Advertencia (${quantidade}x) aplicada em ${alvoId} no grupo ${chatId} | Motivo: ${motivo}`);
     const seg = lerSeguranca();
     const chave = `${chatId}_${alvoId}`;
-    seg.advertencias[chave] = (seg.advertencias[chave] || 0) + 1;
+    seg.advertencias[chave] = (seg.advertencias[chave] || 0) + quantidade;
     const totalAdv = seg.advertencias[chave];
     const numLimpo = alvoId.split('@')[0];
 
     if (totalAdv >= 3) {
-        delete seg.advertencias[chave];
-        salvarSeguranca(seg);
-        await enviarSeguro(chatId, {
-            text: `🚫 *@${numLimpo} atingiu 3/3 advertências!*\n📌 *Último motivo:* ${motivo}\n👋 Removendo do grupo...`,
+        // Tenta remover ANTES de apagar a advertencia.
+        // Se a remocao falhar, mantem em 3/3 para o admin tentar de novo.
+        await enviarSeguro(responderEm, {
+            text: `🚫 *@${numLimpo} atingiu ${totalAdv}/3 advertências!*\n📌 *Último motivo:* ${motivo}\n👋 Removendo do grupo...`,
             mentions: [alvoId]
         });
-        try {
-            if (sockGlobal) await sockGlobal.groupParticipantsUpdate(chatId, [alvoId], 'remove');
-        } catch (e) {
-            await enviarSeguro(chatId, { text: '⚠️ Não consegui remover o membro. Verifique se o número do bot é **Admin do grupo**!' });
+
+        let removido = false;
+        let erroMsg = '';
+        if (sockGlobal && chatId.endsWith('@g.us')) {
+            const tentativasJid = [alvoId];
+            if (alvoId.endsWith('@lid')) {
+                tentativasJid.push(alvoId.replace('@lid', '@s.whatsapp.net'));
+            }
+            for (const jid of tentativasJid) {
+                try {
+                    await sockGlobal.groupParticipantsUpdate(chatId, [jid], 'remove');
+                    removido = true;
+                    break;
+                } catch (e) {
+                    erroMsg = e.message || String(e);
+                }
+            }
+        } else {
+            erroMsg = 'Socket global indisponivel ou chatId nao e grupo @g.us';
+        }
+
+        if (removido) {
+            delete seg.advertencias[chave];
+            salvarSeguranca(seg);
+            registrarLog('MODERACAO', `Membro ${alvoId} removido do grupo ${chatId} por 3/3 advertencias`);
+        } else {
+            seg.advertencias[chave] = 3;
+            salvarSeguranca(seg);
+            registrarLog('MODERACAO', `FALHA ao remover ${alvoId} do grupo ${chatId}: ${erroMsg}`);
+            await enviarSeguro(responderEm, {
+                text: `⚠️ Não consegui remover @${numLimpo} automaticamente.\n*Motivo técnico:* ${erroMsg}\n_A advertência ficou em 3/3. Verifique se o bot é Admin do grupo e remova manualmente se precisar._`,
+                mentions: [alvoId]
+            });
         }
     } else {
         salvarSeguranca(seg);
-        await enviarSeguro(chatId, {
+        await enviarSeguro(responderEm, {
             text: `⚠️ *ADVERTÊNCIA (${totalAdv}/3)* para @${numLimpo}\n📌 *Motivo:* ${motivo}\n_Com 3 advertências você será removido automaticamente._`,
             mentions: [alvoId]
         });
@@ -150,34 +216,75 @@ function lerDados() {
             participantes: []
         }, null, 2));
     }
-    return JSON.parse(fs.readFileSync(ARQUIVO_DB, 'utf8'));
+    try {
+        return JSON.parse(fs.readFileSync(ARQUIVO_DB, 'utf8'));
+    } catch (e) {
+        registrarLog('ERRO', `sorteio.json corrompido, recriando: ${e.message}`);
+        const padrao = { aberto: false, silencioso: false, horaDouradaAte: 0, grupoId: '', participantes: [] };
+        fs.writeFileSync(ARQUIVO_DB, JSON.stringify(padrao, null, 2));
+        return padrao;
+    }
 }
 
 function salvarDados(dados) {
-    fs.writeFileSync(ARQUIVO_DB, JSON.stringify(dados, null, 2));
+    escreverJsonSeguro(ARQUIVO_DB, dados);
 }
 
-// Sistema de tickets REMOVIDO: 1 voto por participante (peso sempre 1)
+// Pesos: Top 3 = 3x, Top 4-10 = 2x, demais = 1x
 function calcularParticipantesComPeso(dados) {
-    return dados.participantes.map(p => ({
-        id: p.id,
-        nome: p.nome,
-        mensagens: p.mensagens || 1,
-        peso: 1,
-        numeroMascarado: mascararNumero(p.id)
-    }));
+    const ordenadosPorMsgs = [...dados.participantes].sort((a, b) => (b.mensagens || 1) - (a.mensagens || 1));
+    const top3Ids = new Set(ordenadosPorMsgs.slice(0, 3).filter(p => (p.mensagens || 1) >= 2).map(p => p.id));
+    const top10Ids = new Set(ordenadosPorMsgs.slice(0, 10).filter(p => (p.mensagens || 1) >= 2).map(p => p.id));
+
+    return dados.participantes.map(p => {
+        const ehTop3 = top3Ids.has(p.id);
+        const ehTop10 = top10Ids.has(p.id);
+        const peso = ehTop3 ? 3 : (ehTop10 ? 2 : 1);
+        return {
+            id: p.id,
+            nome: p.nome,
+            mensagens: p.mensagens || 1,
+            ehTop3,
+            ehTop10,
+            peso,
+            numeroMascarado: mascararNumero(p.id)
+        };
+    });
 }
 
 function gerarResumoFechamento(dados) {
     const lista = calcularParticipantesComPeso(dados);
-    const totalTickets = lista.length;
+    const totalTickets = lista.reduce((acc, p) => acc + p.peso, 0);
+    const top3 = lista.filter(p => p.peso === 3).sort((a, b) => b.mensagens - a.mensagens);
+    const top10 = lista.filter(p => p.peso === 2).sort((a, b) => b.mensagens - a.mensagens);
 
     let texto = `🔒 *INSCRIÇÕES ENCERRADAS!*\n\n`;
     texto += `👥 *Participantes únicos:* ${lista.length}\n`;
-    texto += `🎟️ *Total de votos na urna:* ${totalTickets}\n`;
-    texto += `\n_ Cada participante tem exatamente 1 voto._\n`;
+    texto += `🎟️ *Total de tickets na urna:* ${totalTickets}\n`;
+
+    const mencoes = [];
+    if (top3.length > 0) {
+        texto += `\n🥇 *TOP 3 — 3x CHANCES NA ROLETA:*\n`;
+        top3.forEach((p, i) => {
+            const num = p.id.split('@')[0];
+            texto += `${i + 1}. @${num} (${p.nome}) — *${p.mensagens} msgs*\n`;
+            mencoes.push(p.id);
+        });
+    }
+    if (top10.length > 0) {
+        texto += `\n⚡ *TOP 4-10 — 2x CHANCES NA ROLETA:*\n`;
+        top10.forEach((p, i) => {
+            const num = p.id.split('@')[0];
+            texto += `${i + 4}. @${num} (${p.nome}) — *${p.mensagens} msgs*\n`;
+            mencoes.push(p.id);
+        });
+    }
+    if (top3.length === 0 && top10.length === 0) {
+        texto += `\n_Todos os participantes estão com 1x chance igual._\n`;
+    }
+
     texto += `\n🎡 _Preparando a roleta oficial..._`;
-    return { text: texto, mentions: [] };
+    return { text: texto, mentions: mencoes };
 }
 
 // ================= BANCO DO RANKING =================
@@ -193,11 +300,18 @@ function lerRanking() {
             usuarios: {}
         }, null, 2));
     }
-    return JSON.parse(fs.readFileSync(ARQUIVO_RANKING, 'utf8'));
+    try {
+        return JSON.parse(fs.readFileSync(ARQUIVO_RANKING, 'utf8'));
+    } catch (e) {
+        registrarLog('ERRO', `ranking.json corrompido, recriando: ${e.message}`);
+        const padrao = { ativo: false, grupoId: '', horaInicio: 8, horaFim: 23, diasAtivos: [0,1,2,3,4,5,6], ultimoSlotEnviado: '', usuarios: {} };
+        fs.writeFileSync(ARQUIVO_RANKING, JSON.stringify(padrao, null, 2));
+        return padrao;
+    }
 }
 
 function salvarRanking(rk) {
-    fs.writeFileSync(ARQUIVO_RANKING, JSON.stringify(rk, null, 2));
+    escreverJsonSeguro(ARQUIVO_RANKING, rk);
 }
 
 // Gera o ranking SEM marcações: apenas nome, sem @ e sem mentions
@@ -251,7 +365,7 @@ setInterval(async () => {
         dados.horaDouradaAte = 0;
         salvarDados(dados);
         if (dados.grupoId && sockGlobal) {
-            await enviarSeguro(dados.grupoId, { text: '⏰ *A Hora Dourada encerrou!* O destaque de atividade voltou ao modo normal.' });
+            await enviarSeguro(dados.grupoId, { text: '⏰ *A Hora Dourada encerrou!* Os pontos voltaram ao normal.' });
         }
     }
 
@@ -263,9 +377,7 @@ setInterval(async () => {
     const minuto = agora.getMinutes();
     const diaSemana = agora.getDay();
 
-    // Só dispara no minuto 0
     if (minuto !== 0) return;
-    // Só dispara em horas múltiplas de 1h30 desde 00:00 (0, 1.5, 3, 4.5, 6, ...)
     const minutosDoDia = hora * 60 + minuto;
     if (minutosDoDia % INTERVALO_RANKING_MIN !== 0) return;
 
@@ -330,7 +442,7 @@ app.post('/api/status', verificarSenha, async (req, res) => {
 
     if (sockGlobal) {
         if (dados.aberto && !dados.silencioso) {
-            await enviarSeguro(dados.grupoId, { text: '🎲 *SORTEIO ABERTO!*\nQualquer mensagem enviada aqui no grupo agora já garante sua vaga! _(1 voto por participante)_' });
+            await enviarSeguro(dados.grupoId, { text: '🎲 *SORTEIO ABERTO!*\nQualquer mensagem enviada aqui no grupo agora já garante sua vaga! _(Top 3 = 3x, Top 4-10 = 2x chances)_' });
         } else if (!dados.aberto && estavaAberto) {
             await enviarSeguro(dados.grupoId, gerarResumoFechamento(dados));
         }
@@ -372,7 +484,7 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
     }
 
     const listaCompleta = calcularParticipantesComPeso(dados);
-    const totalTickets = listaCompleta.length;
+    const totalTickets = listaCompleta.reduce((acc, p) => acc + p.peso, 0);
     const horaBR = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 
     let texto = `🎉 *RESULTADO OFICIAL DO SORTEIO${titulo ? ': ' + titulo.toUpperCase() : ''}* 🎉\n\n`;
@@ -380,13 +492,14 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
 
     ganhadores.forEach((g, idx) => {
         const numLimpo = g.id.split('@')[0];
-        texto += `🏆 *${idx + 1}º Lugar:* @${numLimpo} (${g.nome})\n`;
+        const tagBonus = g.peso === 3 ? ' 🥇_(3x)_' : (g.peso === 2 ? ' ⚡_(2x)_' : '');
+        texto += `🏆 *${idx + 1}º Lugar:* @${numLimpo} (${g.nome})${tagBonus}\n`;
         mencoes.push(g.id);
     });
 
     texto += `\n📋 *Comprovante da Urna:*\n`;
     texto += `• *Data/Hora:* ${horaBR}\n`;
-    texto += `• *Participantes:* ${listaCompleta.length}\n`;
+    texto += `• *Participantes:* ${listaCompleta.length} (${totalTickets} tickets na roleta)\n`;
     texto += `\nParabéns aos vencedores! 🥳`;
 
     try {
@@ -458,12 +571,28 @@ async function iniciarBot() {
         }
     });
 
-    sock.ev.on('messages.upsert', async ({ messages }) => {
-        const msg = messages[0];
-        if (!msg?.message) return;
+    // Fila serial: garante que cada mensagem termine antes da proxima comecar
+    let filaProcessamento = Promise.resolve();
 
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+        // So processa mensagens novas (notify). 'append' e historico/sync.
+        if (type && type !== 'notify') return;
+
+        for (const msg of messages) {
+            if (!msg?.message) continue;
+            // Ignora mensagens antigas (mais de 2 min) para nao contar backlog offline
+            const ts = Number(msg.messageTimestamp || 0);
+            if (ts && (Date.now() / 1000 - ts) > 120) continue;
+
+            filaProcessamento = filaProcessamento
+                .then(() => processarMensagem(msg))
+                .catch(err => console.error('Erro ao processar mensagem:', err.message));
+        }
+    });
+
+    async function processarMensagem(msg) {
         const texto = extrairTexto(msg);
-        const cmd = texto.toLowerCase();
+        const cmd = texto.toLowerCase().trim();
         const chatId = msg.key.remoteJid;
         const ehGrupo = chatId.endsWith('@g.us');
         const destino = chatId;
@@ -510,12 +639,14 @@ async function iniciarBot() {
             const listaComPeso = calcularParticipantesComPeso(dados);
 
             if (cmd === '!participantes') {
-                let txt = `📋 *INSCRITOS NO SORTEIO (${listaComPeso.length} pessoas)*\n\n`;
+                const totalTickets = listaComPeso.reduce((acc, p) => acc + p.peso, 0);
+                let txt = `📋 *INSCRITOS NO SORTEIO (${listaComPeso.length} pessoas • ${totalTickets} tickets)*\n\n`;
                 listaComPeso.slice(0, 60).forEach((p, i) => {
-                    txt += `${i + 1}. ${p.nome}\n`;
+                    const selo = p.peso === 3 ? ' 🥇3x' : (p.peso === 2 ? ' ⚡2x' : '');
+                    txt += `${i + 1}. ${p.nome}${selo}\n`;
                 });
                 if (listaComPeso.length > 60) txt += `_...e mais ${listaComPeso.length - 60} participantes._\n`;
-                txt += `\n_Use !meuticket para ver sua vaga._`;
+                txt += `\n_Use !meuticket para ver sua posição e quantas msgs faltam pro bônus!_`;
                 await enviarSeguro(chatId, { text: txt });
                 return;
             }
@@ -533,8 +664,17 @@ async function iniciarBot() {
             const ordenados = [...listaComPeso].sort((a, b) => b.mensagens - a.mensagens);
             const posicao = ordenados.findIndex(p => p.id === participanteId) + 1;
 
+            let statusBonus = '';
+            if (meuRegistro.peso === 3) {
+                statusBonus = '🥇 *BÔNUS ATIVO (3x Tickets — Top 3 mais ativos)*';
+            } else if (meuRegistro.peso === 2) {
+                statusBonus = '⚡ *BÔNUS ATIVO (2x Tickets — Top 4-10 mais ativos)*';
+            } else {
+                statusBonus = '🎟️ *1x Ticket* _(suba no ranking pra ganhar 2x ou 3x chances!)_';
+            }
+
             const respTicket = `🎫 *STATUS DE @${participanteId.split('@')[0]}*\n\n`
-                + `• *Status:* 1 voto garantido na urna\n`
+                + `• *Status:* ${statusBonus}\n`
                 + `• *Mensagens na rodada:* ${meuRegistro.mensagens}\n`
                 + `• *Posição de atividade:* #${posicao} de ${listaComPeso.length}`;
 
@@ -571,11 +711,13 @@ async function iniciarBot() {
 • *!abrir* — Abre inscrições anunciando no grupo
 • *!abrirsilencioso* — Abre inscrições sem mandar texto
 • *!fechar* — Fecha inscrições e mostra resumo
+• *!horadourada 30* — Ativa bônus 2x instantâneo por X min
+• *!fechardourada* — Encerra a Hora Dourada antes do prazo
 • *!link* — Gera link seguro do painel + senha
 • *!fecharlink* — Derruba o link externo na hora
 
 👥 *COMANDOS DOS MEMBROS*
-• *!meuticket* — Mostra sua vaga e posição
+• *!meuticket* — Mostra vaga, posição e bônus atual
 • *!participantes* — Lista todos os inscritos na urna
 
 📊 *RANKING DE ATIVIDADE (24H)*
@@ -590,8 +732,12 @@ async function iniciarBot() {
 • *!antilink on/off* — Bloqueia links externos (libera redes sociais)
 • *!antinsfw on/off* — Bloqueia termos gore / +18
 • *!adv motivo* — Dá advertência (3/3 = ban automático)
+• *!adv2 motivo* — Dá DUPLA advertência (infração grave)
 • *!tiraradv* — Remove 1 advertência
 • *!advs* — Lista quem tem advertências ativas
+• *!adms <chatId>* — Vincula este grupo de admins a um grupo alvo
+• *!grupos* — Lista os grupos que o bot participa (pra copiar o chatId)
+• *!desvincular* — Remove o vínculo do grupo de admins
 
 ⚙️ *SERVIDOR INFINIX*
 • *!statusbot* — Estado do sorteio, ranking, segurança e filtros
@@ -608,6 +754,11 @@ async function iniciarBot() {
                 const seg = lerSeguranca();
 
                 const listaSorteio = calcularParticipantesComPeso(dados);
+                const totalTickets = listaSorteio.reduce((acc, p) => acc + p.peso, 0);
+                const douradaRestante = (dados.horaDouradaAte && Date.now() < dados.horaDouradaAte)
+                    ? `Ativa (restam ${Math.ceil((dados.horaDouradaAte - Date.now()) / 60000)} min)`
+                    : 'Desativada';
+
                 const estadoSorteio = !dados.aberto
                     ? '🔴 Fechado'
                     : (dados.silencioso ? '🤫 Aberto (Silencioso)' : '🟢 Aberto');
@@ -622,7 +773,8 @@ async function iniciarBot() {
 
 🎲 *SORTEIO*
 • *Estado:* ${estadoSorteio}
-• *Urna:* ${listaSorteio.length} inscritos (1 voto cada)
+• *Urna:* ${listaSorteio.length} inscritos (${totalTickets} tickets)
+• *Hora Dourada (2x pts):* ${douradaRestante}
 • *Grupo vinculado:* ${dados.grupoId ? '✅ Sim' : '⚠️ Nenhum'}
 
 📊 *RANKING AUTOMÁTICO*
@@ -644,18 +796,22 @@ async function iniciarBot() {
             }
 
             if (cmd === '!status') {
-                exec('su -c "cat /sys/class/power_supply/battery/capacity /sys/class/power_supply/battery/temp /sys/class/power_supply/battery/status" 2>/dev/null || cat /sys/class/power_supply/battery/capacity /sys/class/power_supply/battery/temp /sys/class/power_supply/battery/status 2>/dev/null', async (err, stdout) => {
+                exec('cat /sys/class/power_supply/battery/capacity /sys/class/power_supply/battery/temp /sys/class/power_supply/battery/status 2>/dev/null', async (err, stdout) => {
                     const linhasBat = (stdout || '').trim().split('\n');
                     const nivel = linhasBat[0] ? `${linhasBat[0]}%` : 'N/A';
                     const tempRaw = parseInt(linhasBat[1]);
                     const temp = !isNaN(tempRaw) ? `${(tempRaw / 10).toFixed(1)}°C` : 'N/A';
                     const estadoBat = linhasBat[2] || 'N/A';
 
-                    const memInfo = fs.readFileSync('/proc/meminfo', 'utf8');
-                    const totalMatch = memInfo.match(/MemTotal:\s+(\d+)/);
-                    const availMatch = memInfo.match(/MemAvailable:\s+(\d+)/);
-                    const ramTotal = totalMatch ? (parseInt(totalMatch[1]) / 1024 / 1024).toFixed(2) : '?';
-                    const ramLivre = availMatch ? (parseInt(availMatch[1]) / 1024 / 1024).toFixed(2) : '?';
+                    let ramTotal = '?';
+                    let ramLivre = '?';
+                    try {
+                        const memInfo = fs.readFileSync('/proc/meminfo', 'utf8');
+                        const totalMatch = memInfo.match(/MemTotal:\s+(\d+)/);
+                        const availMatch = memInfo.match(/MemAvailable:\s+(\d+)/);
+                        ramTotal = totalMatch ? (parseInt(totalMatch[1]) / 1024 / 1024).toFixed(2) : '?';
+                        ramLivre = availMatch ? (parseInt(availMatch[1]) / 1024 / 1024).toFixed(2) : '?';
+                    } catch (e) {}
 
                     const segs = Math.floor(process.uptime());
                     const horas = Math.floor(segs / 3600);
@@ -726,6 +882,51 @@ async function iniciarBot() {
                 return;
             }
 
+            // ---- VINCULO GRUPO DE ADMS -> GRUPO ALVO ----
+            if (ehGrupo && (cmd.startsWith('!adms') || cmd.startsWith('!vincularadms') || cmd.startsWith('!vincular'))) {
+                const partes = cmd.split(' ');
+                const alvoVinc = partes[1] ? partes[1].trim() : '';
+                if (!alvoVinc || !alvoVinc.includes('@g.us')) {
+                    await enviarSeguro(chatId, { text: '⚠️ Use: *!adms <chatIdDoGrupoAlvo>*\nExemplo: *!adms 1234567890@g.us*\n_(Use !grupos para ver os chatIds)_' });
+                    return;
+                }
+                const seg = lerSeguranca();
+                seg.vinculosAdms[chatId] = alvoVinc;
+                salvarSeguranca(seg);
+                await enviarSeguro(chatId, { text: `✅ *Vínculo criado!*\nEste grupo de admins agora consulta as advertências de:\n${alvoVinc}` });
+                return;
+            }
+
+            if (ehGrupo && (cmd === '!desvincular' || cmd === '!desvincularadms')) {
+                const seg = lerSeguranca();
+                if (seg.vinculosAdms[chatId]) {
+                    delete seg.vinculosAdms[chatId];
+                    salvarSeguranca(seg);
+                    await enviarSeguro(chatId, { text: '🔓 *Vínculo removido.* Este grupo voltou a consultar as próprias advertências.' });
+                } else {
+                    await enviarSeguro(chatId, { text: 'ℹ️ Este grupo não tem vínculo ativo.' });
+                }
+                return;
+            }
+
+            if (ehGrupo && (cmd === '!grupos' || cmd === '!listargrupos')) {
+                try {
+                    const grupos = await sockGlobal.groupFetchAllParticipating();
+                    const linhas = Object.entries(grupos).map(([id, meta]) => {
+                        return `• ${meta.subject || '(sem nome)'}\n  \`${id}\``;
+                    });
+                    if (linhas.length === 0) {
+                        await enviarSeguro(chatId, { text: 'ℹ️ Nenhum grupo encontrado.' });
+                        return;
+                    }
+                    const txt = `📋 *GRUPOS QUE O BOT PARTICIPA*\n\n${linhas.join('\n')}`;
+                    await enviarSeguro(chatId, { text: txt });
+                } catch (e) {
+                    await enviarSeguro(chatId, { text: `⚠️ Erro ao listar grupos: ${e.message}` });
+                }
+                return;
+            }
+
             // ---- COMANDOS DE SEGURANÇA ----
             if (cmd === '!antilink on' || cmd === '!antilink off') {
                 const seg = lerSeguranca();
@@ -749,7 +950,8 @@ async function iniciarBot() {
 
             if (ehGrupo && (cmd === '!advs' || cmd === '!advertencias' || cmd === '!listaadv')) {
                 const seg = lerSeguranca();
-                const prefixo = `${chatId}_`;
+                const grupoAlvo = resolverGrupoModeracao(chatId);
+                const prefixo = `${grupoAlvo}_`;
                 const entradas = Object.entries(seg.advertencias)
                     .filter(([chave, qtd]) => chave.startsWith(prefixo) && qtd > 0);
 
@@ -774,15 +976,16 @@ async function iniciarBot() {
             if (ehGrupo && (cmd.startsWith('!adv') || cmd.startsWith('!tiraradv'))) {
                 const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
                 const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
+                const grupoAlvo = resolverGrupoModeracao(chatId);
 
                 if (!alvoId) {
-                    await enviarSeguro(chatId, { text: '⚠️ Responda a mensagem da pessoa ou marque `@pessoa` para usar `!adv` ou `!tiraradv`.' });
+                    await enviarSeguro(chatId, { text: '⚠️ Responda a mensagem da pessoa ou marque `@pessoa` para usar `!adv`, `!adv2` ou `!tiraradv`.' });
                     return;
                 }
 
                 if (cmd.startsWith('!tiraradv')) {
                     const seg = lerSeguranca();
-                    const prefixo = `${chatId}_`;
+                    const prefixo = `${grupoAlvo}_`;
                     const alvoNum = alvoId.split('@')[0];
                     const chaveExata = `${prefixo}${alvoId}`;
                     const chaveAlternativa = Object.keys(seg.advertencias).find(k => k.startsWith(prefixo) && k.includes(alvoNum));
@@ -800,8 +1003,16 @@ async function iniciarBot() {
                     return;
                 }
 
+                // !adv2 / !duplo -> 2 advertencias de uma vez
+                if (cmd.startsWith('!adv2') || cmd.startsWith('!duplo')) {
+                    const motivo = texto.replace(/^!(adv2|duplo)\s*/i, '').replace(/@\d+/g, '').trim() || 'Infração grave (dupla advertência)';
+                    await aplicarAdvertencia(grupoAlvo, alvoId, motivo, chatId, 2);
+                    return;
+                }
+
+                // !adv normal -> 1 advertencia
                 const motivo = texto.replace(/^!adv\s*/i, '').replace(/@\d+/g, '').trim() || 'Quebra das regras do grupo';
-                await aplicarAdvertencia(chatId, alvoId, motivo);
+                await aplicarAdvertencia(grupoAlvo, alvoId, motivo, chatId, 1);
                 return;
             }
 
@@ -869,7 +1080,7 @@ async function iniciarBot() {
                     return;
                 }
 
-                // ---- HORA DOURADA (apenas aviso/destaque; sem peso 2x) ----
+                // ---- HORA DOURADA (2x pontos no ranking) ----
                 if (cmd.startsWith('!horadourada')) {
                     const dados = lerDados();
                     if (!dados.aberto || dados.grupoId !== chatId) {
@@ -880,7 +1091,7 @@ async function iniciarBot() {
                     dados.horaDouradaAte = Date.now() + mins * 60 * 1000;
                     salvarDados(dados);
                     await enviarSeguro(chatId, {
-                        text: `🌟 *HORA DOURADA ATIVADA POR ${mins} MINUTOS!* 🌟\n\n_ A Hora Dourada é só um aviso de destaque — todos continuam com 1 voto igual._`
+                        text: `🌟 *HORA DOURADA ATIVADA POR ${mins} MINUTOS!* 🌟\n\nDurante esse tempo, *cada mensagem enviada no chat vale por 2x pontos* na corrida pelo Top 10! Bora subir no ranking! ⚡🔥`
                     });
                     return;
                 }
@@ -900,7 +1111,7 @@ async function iniciarBot() {
                     dados.silencioso = false;
                     dados.grupoId = chatId;
                     salvarDados(dados);
-                    await enviarSeguro(chatId, { text: '🎲 *SORTEIO ABERTO!*\nQualquer mensagem enviada aqui no grupo agora já garante sua vaga! _(1 voto por participante)_' });
+                    await enviarSeguro(chatId, { text: '🎲 *SORTEIO ABERTO!*\nQualquer mensagem enviada aqui no grupo agora já garante sua vaga! _(Top 3 = 3x, Top 4-10 = 2x chances)_' });
                     return;
                 }
                 if (cmd === '!abrirsilencioso') {
@@ -939,24 +1150,26 @@ async function iniciarBot() {
 
             const dados = lerDados();
             if (dados.aberto && dados.grupoId === chatId) {
+                const naHoraDourada = Boolean(dados.horaDouradaAte && Date.now() < dados.horaDouradaAte);
+                const pontosMsg = naHoraDourada ? 2 : 1;
                 const existente = dados.participantes.find(p => p.id === participanteId);
 
                 if (existente) {
-                    existente.mensagens = (existente.mensagens || 1) + 1;
+                    existente.mensagens = (existente.mensagens || 1) + pontosMsg;
                     existente.nome = nomeContato || existente.nome;
                     salvarDados(dados);
                 } else {
                     dados.participantes.push({
                         id: participanteId,
                         nome: nomeContato,
-                        mensagens: 1
+                        mensagens: pontosMsg
                     });
                     salvarDados(dados);
-                    await enviarSeguro(chatId, { react: { text: '🎟️', key: msg.key } });
+                    await enviarSeguro(chatId, { react: { text: naHoraDourada ? '⚡' : '🎟️', key: msg.key } });
                 }
             }
         }
-    });
+    }
 }
 
 iniciarBot();
