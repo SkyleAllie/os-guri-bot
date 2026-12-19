@@ -96,6 +96,12 @@
     "554391921123@s.whatsapp.net": {
       "conquistas": [],
       "nome": "João Matheus"
+    },
+    "5521972178967@s.whatsapp.net": {
+      "conquistas": [
+        "primeira_msg"
+      ],
+      "nome": "Thiago"
     }
   },
   "dias": {
@@ -154,6 +160,9 @@
       "2026-12-19"
     ],
     "554391921123@s.whatsapp.net": [
+      "2026-12-19"
+    ],
+    "5521972178967@s.whatsapp.net": [
       "2026-12-19"
     ]
   }
