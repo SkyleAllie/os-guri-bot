@@ -1173,17 +1173,6 @@ async function iniciarBot() {
 • *!meuticket* — Sua vaga, posição e bônus
 • *!participantes* — Lista os inscritos
 
-🎮 *ENTRETENIMENTO*
-• *!piada* — Piada aleatória
-• *!curiosidade* — Curiosidade aleatória
-• *!dado* — Dado (1-6)
-• *!roleta* — Roleta (sim/não)
-• *!8ball <pergunta>* — Bola 8 mágica
-• *!ppt* — Pedra-Papel-Tesoura
-• *!calculadora <expr>* — Calculadora
-• *!quem* — "Quem é o mais provável a..."
-• *!sorteio-rapido* — Sorteia um membro do grupo
-
 _Use !menuadm para ver comandos de admin._`;
             await enviarSeguro(chatId, { text: menuPublico });
             return;
