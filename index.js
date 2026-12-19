@@ -12,6 +12,89 @@ const ARQUIVO_RANKING = './ranking.json';
 const ARQUIVO_SEGURANCA = './seguranca.json';
 const ARQUIVO_RANKING_BG = './ranking-bg.png';
 const ARQUIVO_RANKING_CONFIG = './ranking-config.json';
+const ARQUIVO_CONQUISTAS = './conquistas.json';
+
+const CONQUISTAS = [
+    { id: 'primeira_msg', nome: '🐣 Se chocou', desc: 'Manda a primeira mensagem no grupo' },
+    { id: '100_msgs', nome: '💬 Gurizinho', desc: 'Manda 100 mensagens' },
+    { id: '500_msgs', nome: '🗣️ Guri', desc: 'Manda 500 mensagens' },
+    { id: '1000_msgs', nome: '📢 Gurizão', desc: 'Manda 1000 mensagens' },
+    { id: 'top3', nome: '🥉 Desocupado', desc: 'Entra no Top 3 do ranking' },
+    { id: 'top1', nome: '👑 Mamador de Túnel', desc: 'Fica em 1º no ranking' },
+    { id: 'sortudo', nome: '🍀 Apostou na Blaze', desc: 'Ganha um sorteio' },
+    { id: 'participante', nome: '🎟️ Raridade k k k k', desc: 'Entra em um sorteio' },
+    { id: 'madrugador', nome: '🌙 Vagabundo.', desc: 'Manda mensagem entre 00h e 05h' },
+    { id: 'ativo_7dias', nome: '📅 Guri do Grêmio Vambora', desc: 'Manda mensagem em 7 dias diferentes' },
+    { id: 'adv', nome: '⚠️ Irresponsável', desc: 'Toma uma advertência' }
+];
+
+function lerConquistas() {
+    if (!fs.existsSync(ARQUIVO_CONQUISTAS)) {
+        fs.writeFileSync(ARQUIVO_CONQUISTAS, JSON.stringify({ usuarios: {}, dias: {} }, null, 2));
+    }
+    try {
+        const c = JSON.parse(fs.readFileSync(ARQUIVO_CONQUISTAS, 'utf8'));
+        if (!c.usuarios) c.usuarios = {};
+        if (!c.dias) c.dias = {};
+        return c;
+    } catch (e) {
+        return { usuarios: {}, dias: {} };
+    }
+}
+
+function salvarConquistas(c) {
+    escreverJsonSeguro(ARQUIVO_CONQUISTAS, c);
+}
+
+function darConquista(c, userId, conquistaId) {
+    if (!c.usuarios[userId]) c.usuarios[userId] = { conquistas: [] };
+    if (!c.usuarios[userId].conquistas.includes(conquistaId)) {
+        c.usuarios[userId].conquistas.push(conquistaId);
+        return true;
+    }
+    return false;
+}
+
+function verificarConquistasMensagem(userId, nome, totalMsgs, horaAtual) {
+    const c = lerConquistas();
+    if (!c.usuarios[userId]) c.usuarios[userId] = { conquistas: [] };
+    c.usuarios[userId].nome = nome || c.usuarios[userId].nome || 'Participante';
+    const novas = [];
+
+    if (totalMsgs === 1 && darConquista(c, userId, 'primeira_msg')) novas.push('primeira_msg');
+    if (totalMsgs >= 100 && darConquista(c, userId, '100_msgs')) novas.push('100_msgs');
+    if (totalMsgs >= 500 && darConquista(c, userId, '500_msgs')) novas.push('500_msgs');
+    if (totalMsgs >= 1000 && darConquista(c, userId, '1000_msgs')) novas.push('1000_msgs');
+    if (horaAtual >= 0 && horaAtual < 5 && darConquista(c, userId, 'madrugador')) novas.push('madrugador');
+
+    const hoje = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+    if (!c.dias[userId]) c.dias[userId] = [];
+    if (!c.dias[userId].includes(hoje)) {
+        c.dias[userId].push(hoje);
+        if (c.dias[userId].length >= 7 && darConquista(c, userId, 'ativo_7dias')) novas.push('ativo_7dias');
+    }
+
+    salvarConquistas(c);
+    return novas;
+}
+
+function verificarConquistasRanking() {
+    const rk = lerRanking();
+    const lista = Object.values(rk.usuarios || {}).sort((a, b) => b.mensagens - a.mensagens);
+    const c = lerConquistas();
+    const novas = {};
+    if (lista[0]) {
+        if (darConquista(c, lista[0].id, 'top1')) novas[lista[0].id] = ['top1'];
+    }
+    lista.slice(0, 3).forEach(p => {
+        if (darConquista(c, p.id, 'top3')) {
+            if (!novas[p.id]) novas[p.id] = [];
+            novas[p.id].push('top3');
+        }
+    });
+    salvarConquistas(c);
+    return novas;
+}
 
 const RANKING_CORES_PADRAO = {
     fundoInicio: '#0b1220',
@@ -210,6 +293,10 @@ async function aplicarAdvertencia(chatId, alvoId, motivo, chatResposta = null, q
     const seg = lerSeguranca();
     const chave = `${chatId}_${alvoId}`;
     seg.advertencias[chave] = (seg.advertencias[chave] || 0) + quantidade;
+    try {
+        const c = lerConquistas();
+        if (darConquista(c, alvoId, 'adv')) salvarConquistas(c);
+    } catch (e) {}
     const totalAdv = seg.advertencias[chave];
     const numLimpo = alvoId.split('@')[0];
 
@@ -542,6 +629,25 @@ setInterval(async () => {
         }
     }
 
+    // 1.5. Verifica conquistas de ranking (top1/top3) a cada ciclo
+    try {
+        const novasRank = verificarConquistasRanking();
+        const chatRank = (lerRanking().grupoId) || (lerDados().grupoId);
+        if (chatRank && sockGlobal && novasRank && Object.keys(novasRank).length > 0) {
+            for (const [uid, listaIds] of Object.entries(novasRank)) {
+                for (const nid of listaIds) {
+                    const def = CONQUISTAS.find(c => c.id === nid);
+                    if (def) {
+                        await enviarSeguro(chatRank, {
+                            text: `🏆 *NOVA CONQUISTA!*\n\n@${uid.split('@')[0]} desbloqueou: *${def.nome}*\n_${def.desc}_`,
+                            mentions: [uid]
+                        });
+                    }
+                }
+            }
+        }
+    } catch (e) { registrarLog('ERRO', `Conquistas ranking: ${e.message}`); }
+
     // 2. Checa disparo do Ranking a cada 90 min (1h30)
     const rk = lerRanking();
     if (!rk.ativo || !rk.grupoId || !sockGlobal) return;
@@ -715,6 +821,15 @@ app.get('/api/ranking-preview', verificarSenha, async (req, res) => {
     }
 });
 
+app.get('/api/conquistas', verificarSenha, (req, res) => {
+    const c = lerConquistas();
+    const lista = Object.entries(c.usuarios || {})
+        .map(([id, u]) => ({ id, nome: u.nome || 'Participante', total: (u.conquistas || []).length, conquistas: u.conquistas || [] }))
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 20);
+    res.json({ total: Object.keys(c.usuarios || {}).length, top: lista });
+});
+
 app.get('/api/dados', verificarSenha, (req, res) => {
     const dados = lerDados();
     const listaSegura = calcularParticipantesComPeso(dados);
@@ -841,6 +956,13 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
         await enviarSeguro(dados.grupoId, { text: texto, mentions: mencoes });
     }
 
+    try {
+        const c = lerConquistas();
+        ganhadores.forEach(g => { darConquista(c, g.id, 'sortudo'); });
+        dados.participantes.forEach(p => { darConquista(c, p.id, 'participante'); });
+        salvarConquistas(c);
+    } catch (e) { registrarLog('ERRO', `Conquistas anunciar: ${e.message}`); }
+
     if (removerGanhadores) {
         const idsRemover = ganhadores.map(g => g.id);
         dados.participantes = dados.participantes.filter(p => !idsRemover.includes(p.id));
@@ -932,6 +1054,102 @@ async function iniciarBot() {
         }
 
         // ================= COMANDOS PÚBLICOS DOS MEMBROS (!meuticket / !participantes) =================
+        // ================= COMANDO PÚBLICO: !conquistas =================
+        if (ehGrupo && (cmd === '!conquistas' || cmd === '!conquista' || cmd.startsWith('!conquistas ') || cmd.startsWith('!conquista '))) {
+            const partes = cmd.split(' ');
+            const sub = partes[1] || '';
+            const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+            const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant || participanteId;
+            const c = lerConquistas();
+
+            if (sub === 'todas' || sub === 'lista' || sub === 'all') {
+                const linhas = CONQUISTAS.map((k, i) => `${i + 1}. ${k.nome} — ${k.desc}`).join('\n');
+                await enviarSeguro(chatId, { text: `🏆 *CONQUISTAS DISPONÍVEIS* (${CONQUISTAS.length})\n\n${linhas}\n\n_Use !conquistas para ver as suas._` });
+                return;
+            }
+
+            if (sub === 'top' || sub === 'ranking') {
+                const lista = Object.entries(c.usuarios || {})
+                    .map(([id, u]) => ({ id, nome: u.nome || 'Participante', total: (u.conquistas || []).length }))
+                    .sort((a, b) => b.total - a.total)
+                    .slice(0, 10);
+                if (lista.length === 0) {
+                    await enviarSeguro(chatId, { text: '🏆 *RANKING DE CONQUISTAS*\nAinda ninguém tem conquistas.' });
+                    return;
+                }
+                const medalhas = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
+                let txt = `🏆 *TOP 10 CONQUISTAS* 🏆\n\n`;
+                const mencoes = [];
+                lista.forEach((u, i) => {
+                    txt += `${medalhas[i]} ${u.nome} — *${u.total}* conquista(s)\n`;
+                    mencoes.push(u.id);
+                });
+                await enviarSeguro(chatId, { text: txt, mentions: mencoes });
+                return;
+            }
+
+            if (sub === 'dias' || sub === 'dias7' || sub === 'fiel') {
+                const dias = c.dias || {};
+                const lista = Object.entries(dias)
+                    .map(([id, arr]) => ({ id, nome: c.usuarios[id]?.nome || 'Participante', total: arr.length }))
+                    .sort((a, b) => b.total - a.total)
+                    .slice(0, 15);
+                if (lista.length === 0) {
+                    await enviarSeguro(chatId, { text: '📅 *DIAS ATIVOS*\nAinda ninguém tem dias registrados.' });
+                    return;
+                }
+                let txt = `📅 *DIAS ATIVOS (para a conquista "Guri do Grêmio Vambora")*\n\n`;
+                lista.forEach((u, i) => {
+                    const falta = Math.max(0, 7 - u.total);
+                    txt += `${i + 1}. ${u.nome} — *${u.total}* dia(s)${falta > 0 ? ` (faltam ${falta})` : ' ✅'}\n`;
+                });
+                txt += `\n_Mande mensagem em 7 dias diferentes para ganhar a conquista._`;
+                await enviarSeguro(chatId, { text: txt });
+                return;
+            }
+
+            if (sub === 'progresso' || sub === 'progress') {
+                const rk = lerRanking();
+                const u = rk.usuarios?.[alvoId];
+                const nome = u?.nome || 'Participante';
+                const msgs = u?.mensagens || 0;
+                const dias = (c.dias?.[alvoId] || []).length;
+                const jaTem = c.usuarios[alvoId]?.conquistas || [];
+                const linhas = [];
+                linhas.push(`💬 Mensagens: *${msgs}* (Gurizinho: 100, Guri: 500, Gurizão: 1000)`);
+                linhas.push(`📅 Dias ativos: *${dias}* (Fiel: 7 dias)`);
+                linhas.push(`🏆 Conquistas: *${jaTem.length}*`);
+                await enviarSeguro(chatId, { text: `📈 *PROGRESSO DE ${nome}*\n\n${linhas.join('\n')}`, mentions: alvoId === participanteId ? [] : [alvoId] });
+                return;
+            }
+
+            if (sub === 'help' || sub === 'ajuda' || sub === '?') {
+                await enviarSeguro(chatId, {
+                    text: `🏆 *COMANDOS DE CONQUISTAS*\n\n• *!conquistas* — suas conquistas\n• *!conquistas @pessoa* — conquistas da pessoa\n• *!conquistas todas* — lista todas as conquistas\n• *!conquistas top* — top 10 com mais conquistas\n• *!conquistas dias* — progresso do "Fiel" (7 dias)\n• *!conquistas progresso* — seu progresso (msgs/dias/conquistas)\n• *!resetconquistas @pessoa* — (admin) zera as da pessoa\n• *!resetconquistas all* — (admin) zera todas`
+                });
+                return;
+            }
+
+            const reg = c.usuarios[alvoId];
+            const nomeAlvo = alvoId === participanteId ? 'Você' : `@${alvoId.split('@')[0]}`;
+            if (!reg || !reg.conquistas || reg.conquistas.length === 0) {
+                await enviarSeguro(chatId, {
+                    text: `🏆 *CONQUISTAS DE ${nomeAlvo}*\n\nNenhuma conquista ainda. Bora mandar mensagem! 🚀\n\n_Use !conquistas todas para ver o que dá pra ganhar._`,
+                    mentions: alvoId === participanteId ? [] : [alvoId]
+                });
+                return;
+            }
+            const linhas = reg.conquistas.map(id => {
+                const def = CONQUISTAS.find(k => k.id === id);
+                return def ? `• ${def.nome}` : `• ${id}`;
+            }).join('\n');
+            await enviarSeguro(chatId, {
+                text: `🏆 *CONQUISTAS DE ${nomeAlvo}* (${reg.conquistas.length}/${CONQUISTAS.length})\n\n${linhas}`,
+                mentions: alvoId === participanteId ? [] : [alvoId]
+            });
+            return;
+        }
+
         // ================= COMANDO PÚBLICO: !ranking =================
         if (ehGrupo && (cmd === '!ranking' || cmd === '!top' || cmd === '!top10')) {
             const agora = Date.now();
@@ -1055,6 +1273,13 @@ async function iniciarBot() {
 • *!meuticket* — Mostra vaga, posição e bônus atual
 • *!participantes* — Lista todos os inscritos na urna
 • *!ranking* — Mostra o Top 10 mais ativos (com imagem)
+• *!conquistas* — Suas conquistas
+• *!conquistas @pessoa* — Conquistas da pessoa
+• *!conquistas todas* — Lista todas as conquistas disponíveis
+• *!conquistas top* — Top 10 com mais conquistas
+• *!conquistas dias* — Progresso do "Fiel" (7 dias)
+• *!conquistas progresso* — Seu progresso (msgs/dias/conquistas)
+• *!conquistas help* — Ajuda dos comandos
 
 📊 *RANKING DE ATIVIDADE (24H)*
 • *!ativarranking* — Liga placar de 1h30 em 1h30 no grupo
@@ -1441,6 +1666,32 @@ async function iniciarBot() {
                 return;
             }
 
+            // ---- RESET CONQUISTAS (admin) ----
+            if (cmd.startsWith('!resetconquistas')) {
+                const partes = cmd.split(' ');
+                const sub = partes[1] || '';
+                if (sub === 'all' || sub === 'tudo') {
+                    salvarConquistas({ usuarios: {}, dias: {} });
+                    await enviarSeguro(destino, { text: '🧹 *Conquistas de TODOS zeradas!*' });
+                    return;
+                }
+                const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+                const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
+                if (!alvoId) {
+                    await enviarSeguro(destino, { text: '⚠️ Use: *!resetconquistas @pessoa* ou *!resetconquistas all*.' });
+                    return;
+                }
+                const c = lerConquistas();
+                if (c.usuarios[alvoId]) {
+                    delete c.usuarios[alvoId];
+                    salvarConquistas(c);
+                    await enviarSeguro(destino, { text: `🧹 Conquistas de @${alvoId.split('@')[0]} zeradas.`, mentions: [alvoId] });
+                } else {
+                    await enviarSeguro(destino, { text: 'ℹ️ Esse membro não tem conquistas.' });
+                }
+                return;
+            }
+
             // ---- COMANDOS DO RANKING ----
             // !ranking agora é público (ver bloco acima)
 
@@ -1603,6 +1854,20 @@ async function iniciarBot() {
                 rk.usuarios[participanteId].mensagens += 1;
                 rk.usuarios[participanteId].nome = nomeContato || rk.usuarios[participanteId].nome;
                 salvarRanking(rk);
+
+                try {
+                    const horaSP = parseInt(new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hour12: false }));
+                    const novas = verificarConquistasMensagem(participanteId, nomeContato, rk.usuarios[participanteId].mensagens, horaSP);
+                    for (const nid of novas) {
+                        const def = CONQUISTAS.find(c => c.id === nid);
+                        if (def) {
+                            await enviarSeguro(chatId, {
+                                text: `🏆 *NOVA CONQUISTA!*\n\n@${participanteId.split('@')[0]} desbloqueou: *${def.nome}*\n_${def.desc}_`,
+                                mentions: [participanteId]
+                            });
+                        }
+                    }
+                } catch (e) { registrarLog('ERRO', `Conquistas: ${e.message}`); }
             }
 
             const dados = lerDados();
@@ -1630,3 +1895,5 @@ async function iniciarBot() {
 }
 
 iniciarBot();
+// teste auto-commit 1797699610
+// teste auto-commit 1797699756

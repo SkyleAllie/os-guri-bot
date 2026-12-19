@@ -679,3 +679,39 @@ document.addEventListener('DOMContentLoaded', () => {
   const boxBg = document.getElementById('rankingBgBox');
   if (boxBg) boxBg.addEventListener('toggle', () => { if (boxBg.open) carregarPreviewRankingBg(); });
 });
+
+
+// ===== CONQUISTAS NO PAINEL =====
+async function carregarConquistas() {
+  try {
+    const res = await api('/api/conquistas');
+    if (!res.ok) return;
+    const data = await res.json();
+    const ul = document.getElementById('conquistasLista');
+    if (!ul) return;
+    if (!data.top || data.top.length === 0) {
+      ul.innerHTML = '<li style="justify-content:center;color:#94a3b8;">Nenhuma conquista ainda.</li>';
+      return;
+    }
+    ul.innerHTML = data.top.map(u =>
+      `<li>
+        <span><b class="user-pos">#${u.total}</b> ${u.nome}</span>
+        <span class="num-badge">${u.total} conquistas</span>
+      </li>`
+    ).join('');
+  } catch (e) {}
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const box = document.getElementById('conquistasBox');
+  if (box) box.addEventListener('toggle', () => { if (box.open) carregarConquistas(); });
+});
+
+if (typeof atualizar === 'function') {
+  const _atualizarOriginal = atualizar;
+  window.atualizar = function() {
+    const r = _atualizarOriginal.apply(this, arguments);
+    carregarConquistas();
+    return r;
+  };
+}
