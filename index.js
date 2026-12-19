@@ -11,6 +11,9 @@ const SENHA_PAINEL = '29';
 
 const ADMINS_BOT = process.env.NUMEROS_ADMINS ? process.env.NUMEROS_ADMINS.split(',').map(n => n.trim()) : [];
 
+// Intervalo do ranking automático: 90 minutos (1h30)
+const INTERVALO_RANKING_MIN = 90;
+
 
 // ================= LOGS LOCAIS SILENCIOSOS =================
 const PASTA_LOGS = './logs';
@@ -154,54 +157,27 @@ function salvarDados(dados) {
     fs.writeFileSync(ARQUIVO_DB, JSON.stringify(dados, null, 2));
 }
 
+// Sistema de tickets REMOVIDO: 1 voto por participante (peso sempre 1)
 function calcularParticipantesComPeso(dados) {
-    const ordenadosPorMsgs = [...dados.participantes].sort((a, b) => (b.mensagens || 1) - (a.mensagens || 1));
-    const topIds = new Set(
-        ordenadosPorMsgs
-            .filter(p => (p.mensagens || 1) >= 2)
-            .slice(0, 10)
-            .map(p => p.id)
-    );
-
-    return dados.participantes.map(p => {
-        const ehTop = topIds.has(p.id);
-        return {
-            id: p.id,
-            nome: p.nome,
-            mensagens: p.mensagens || 1,
-            ehTop,
-            peso: ehTop ? 2 : 1,
-            numeroMascarado: mascararNumero(p.id)
-        };
-    });
+    return dados.participantes.map(p => ({
+        id: p.id,
+        nome: p.nome,
+        mensagens: p.mensagens || 1,
+        peso: 1,
+        numeroMascarado: mascararNumero(p.id)
+    }));
 }
 
 function gerarResumoFechamento(dados) {
     const lista = calcularParticipantesComPeso(dados);
-    const totalTickets = lista.reduce((acc, p) => acc + p.peso, 0);
-    const bonificados = lista
-        .filter(p => p.peso === 2)
-        .sort((a, b) => b.mensagens - a.mensagens);
+    const totalTickets = lista.length;
 
     let texto = `🔒 *INSCRIÇÕES ENCERRADAS!*\n\n`;
     texto += `👥 *Participantes únicos:* ${lista.length}\n`;
-    texto += `🎟️ *Total de tickets na urna:* ${totalTickets}\n`;
-
-    const mencoes = [];
-    if (bonificados.length > 0) {
-        texto += `\n⚡ *Participantes com 2x Chances na Roleta:*\n`;
-        bonificados.forEach((p, i) => {
-            const num = p.id.split('@')[0];
-            const tag = p.ticketDourado && !p.ehTop ? '🌟 Ticket Dourado' : `${p.mensagens} msgs`;
-            texto += `${i + 1}. @${num} (${p.nome}) — *${tag}*\n`;
-            mencoes.push(p.id);
-        });
-    } else {
-        texto += `\n_Todos os participantes estão com 1x chance igual._\n`;
-    }
-
+    texto += `🎟️ *Total de votos na urna:* ${totalTickets}\n`;
+    texto += `\n_ Cada participante tem exatamente 1 voto._\n`;
     texto += `\n🎡 _Preparando a roleta oficial..._`;
-    return { text: texto, mentions: mencoes };
+    return { text: texto, mentions: [] };
 }
 
 // ================= BANCO DO RANKING =================
@@ -224,6 +200,7 @@ function salvarRanking(rk) {
     fs.writeFileSync(ARQUIVO_RANKING, JSON.stringify(rk, null, 2));
 }
 
+// Gera o ranking SEM marcações: apenas nome, sem @ e sem mentions
 function gerarMensagemRanking(rk, tituloExtra = '') {
     const lista = Object.values(rk.usuarios)
         .sort((a, b) => b.mensagens - a.mensagens)
@@ -235,16 +212,13 @@ function gerarMensagemRanking(rk, tituloExtra = '') {
 
     const medalhas = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
     let texto = `📊 *TOP MAIS ATIVOS DO GRUPO${tituloExtra ? ' ' + tituloExtra : ''}* 📊\n\n`;
-    const mencoes = [];
 
     lista.forEach((u, idx) => {
-        const num = u.id.split('@')[0];
-        texto += `${medalhas[idx]} @${num} (${u.nome}) — *${u.mensagens}* msgs\n`;
-        mencoes.push(u.id);
+        texto += `${medalhas[idx]} ${u.nome} — *${u.mensagens}* msgs\n`;
     });
 
-    texto += `\n_Contagem ativa 24h • Atualizado a cada 30 min_`;
-    return { text: texto, mentions: mencoes };
+    texto += `\n_Contagem ativa 24h • Atualizado a cada 1h30_`;
+    return { text: texto, mentions: [] };
 }
 
 function mascararNumero(jid) {
@@ -277,11 +251,11 @@ setInterval(async () => {
         dados.horaDouradaAte = 0;
         salvarDados(dados);
         if (dados.grupoId && sockGlobal) {
-            await enviarSeguro(dados.grupoId, { text: '⏰ *A Hora Dourada encerrou!* Os tickets de 2x instantâneos voltaram ao modo normal (Top 10 mais ativos).' });
+            await enviarSeguro(dados.grupoId, { text: '⏰ *A Hora Dourada encerrou!* O destaque de atividade voltou ao modo normal.' });
         }
     }
 
-    // 2. Checa disparo do Ranking (30 em 30 min)
+    // 2. Checa disparo do Ranking a cada 90 min (1h30)
     const rk = lerRanking();
     if (!rk.ativo || !rk.grupoId || !sockGlobal) return;
 
@@ -289,7 +263,12 @@ setInterval(async () => {
     const minuto = agora.getMinutes();
     const diaSemana = agora.getDay();
 
-    if (minuto !== 0 && minuto !== 30) return;
+    // Só dispara no minuto 0
+    if (minuto !== 0) return;
+    // Só dispara em horas múltiplas de 1h30 desde 00:00 (0, 1.5, 3, 4.5, 6, ...)
+    const minutosDoDia = hora * 60 + minuto;
+    if (minutosDoDia % INTERVALO_RANKING_MIN !== 0) return;
+
     if (!rk.diasAtivos.includes(diaSemana)) return;
 
     const dentroDoHorario = rk.horaInicio <= rk.horaFim
@@ -351,7 +330,7 @@ app.post('/api/status', verificarSenha, async (req, res) => {
 
     if (sockGlobal) {
         if (dados.aberto && !dados.silencioso) {
-            await enviarSeguro(dados.grupoId, { text: '🎲 *SORTEIO ABERTO!*\nQualquer mensagem enviada aqui no grupo agora já garante sua vaga! _(Top 10 mais ativos ganham 2x chances)_' });
+            await enviarSeguro(dados.grupoId, { text: '🎲 *SORTEIO ABERTO!*\nQualquer mensagem enviada aqui no grupo agora já garante sua vaga! _(1 voto por participante)_' });
         } else if (!dados.aberto && estavaAberto) {
             await enviarSeguro(dados.grupoId, gerarResumoFechamento(dados));
         }
@@ -393,7 +372,7 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
     }
 
     const listaCompleta = calcularParticipantesComPeso(dados);
-    const totalTickets = listaCompleta.reduce((acc, p) => acc + p.peso, 0);
+    const totalTickets = listaCompleta.length;
     const horaBR = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 
     let texto = `🎉 *RESULTADO OFICIAL DO SORTEIO${titulo ? ': ' + titulo.toUpperCase() : ''}* 🎉\n\n`;
@@ -401,14 +380,13 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
 
     ganhadores.forEach((g, idx) => {
         const numLimpo = g.id.split('@')[0];
-        const tagBonus = g.peso === 2 ? ' ⚡_(2x)_' : '';
-        texto += `🏆 *${idx + 1}º Lugar:* @${numLimpo} (${g.nome})${tagBonus}\n`;
+        texto += `🏆 *${idx + 1}º Lugar:* @${numLimpo} (${g.nome})\n`;
         mencoes.push(g.id);
     });
 
     texto += `\n📋 *Comprovante da Urna:*\n`;
     texto += `• *Data/Hora:* ${horaBR}\n`;
-    texto += `• *Participantes:* ${listaCompleta.length} (${totalTickets} tickets na roleta)\n`;
+    texto += `• *Participantes:* ${listaCompleta.length}\n`;
     texto += `\nParabéns aos vencedores! 🥳`;
 
     try {
@@ -532,14 +510,12 @@ async function iniciarBot() {
             const listaComPeso = calcularParticipantesComPeso(dados);
 
             if (cmd === '!participantes') {
-                const totalTickets = listaComPeso.reduce((acc, p) => acc + p.peso, 0);
-                let txt = `📋 *INSCRITOS NO SORTEIO (${listaComPeso.length} pessoas • ${totalTickets} tickets)*\n\n`;
+                let txt = `📋 *INSCRITOS NO SORTEIO (${listaComPeso.length} pessoas)*\n\n`;
                 listaComPeso.slice(0, 60).forEach((p, i) => {
-                    const selo = p.ticketDourado ? ' 🌟' : (p.ehTop ? ' ⚡2x' : '');
-                    txt += `${i + 1}. ${p.nome}${selo}\n`;
+                    txt += `${i + 1}. ${p.nome}\n`;
                 });
                 if (listaComPeso.length > 60) txt += `_...e mais ${listaComPeso.length - 60} participantes._\n`;
-                txt += `\n_Use !meuticket para ver sua posição e quantas msgs faltam pro 2x!_`;
+                txt += `\n_Use !meuticket para ver sua vaga._`;
                 await enviarSeguro(chatId, { text: txt });
                 return;
             }
@@ -556,21 +532,9 @@ async function iniciarBot() {
 
             const ordenados = [...listaComPeso].sort((a, b) => b.mensagens - a.mensagens);
             const posicao = ordenados.findIndex(p => p.id === participanteId) + 1;
-            const decimoColocado = ordenados[9];
-            const msgsCorte = decimoColocado ? Math.max(2, decimoColocado.mensagens) : 2;
-            const faltam = Math.max(0, msgsCorte - meuRegistro.mensagens);
-
-            let statusBonus = '';
-            if (meuRegistro.peso === 2) {
-                statusBonus = meuRegistro.ticketDourado && !meuRegistro.ehTop
-                    ? '🌟 *BÔNUS ATIVO (2x Tickets — Hora Dourada)*'
-                    : '⚡ *BÔNUS ATIVO (2x Tickets — Top 10 Ativos)*';
-            } else {
-                statusBonus = `🎟️ *1x Ticket* _(Faltam ~${faltam} msg(s) para alcançar o Top 10 e dobrar suas chances!)_`;
-            }
 
             const respTicket = `🎫 *STATUS DE @${participanteId.split('@')[0]}*\n\n`
-                + `• *Status:* ${statusBonus}\n`
+                + `• *Status:* 1 voto garantido na urna\n`
                 + `• *Mensagens na rodada:* ${meuRegistro.mensagens}\n`
                 + `• *Posição de atividade:* #${posicao} de ${listaComPeso.length}`;
 
@@ -606,18 +570,16 @@ async function iniciarBot() {
 🎲 *SORTEIOS & ROLETA*
 • *!abrir* — Abre inscrições anunciando no grupo
 • *!abrirsilencioso* — Abre inscrições sem mandar texto
-• *!fechar* — Fecha inscrições e mostra resumo + Top 2x
-• *!horadourada 30* — Ativa bônus 2x instantâneo por X min
-• *!fechardourada* — Encerra a Hora Dourada antes do prazo
+• *!fechar* — Fecha inscrições e mostra resumo
 • *!link* — Gera link seguro do painel + senha
 • *!fecharlink* — Derruba o link externo na hora
 
 👥 *COMANDOS DOS MEMBROS*
-• *!meuticket* — Mostra vaga, posição e quanto falta pro 2x
+• *!meuticket* — Mostra sua vaga e posição
 • *!participantes* — Lista todos os inscritos na urna
 
 📊 *RANKING DE ATIVIDADE (24H)*
-• *!ativarranking* — Liga placar de 30 em 30 min no grupo
+• *!ativarranking* — Liga placar de 1h30 em 1h30 no grupo
 • *!desativarranking* — Pausa o envio automático
 • *!ranking* — Mostra o Top 10 mais ativos agora
 • *!horarioranking 08 23* — Define janela de envio (pausa madrugada)
@@ -646,11 +608,6 @@ async function iniciarBot() {
                 const seg = lerSeguranca();
 
                 const listaSorteio = calcularParticipantesComPeso(dados);
-                const totalTickets = listaSorteio.reduce((acc, p) => acc + p.peso, 0);
-                const douradaRestante = (dados.horaDouradaAte && Date.now() < dados.horaDouradaAte)
-                    ? `Ativa (restam ${Math.ceil((dados.horaDouradaAte - Date.now()) / 60000)} min)`
-                    : 'Desativada';
-
                 const estadoSorteio = !dados.aberto
                     ? '🔴 Fechado'
                     : (dados.silencioso ? '🤫 Aberto (Silencioso)' : '🟢 Aberto');
@@ -665,12 +622,11 @@ async function iniciarBot() {
 
 🎲 *SORTEIO*
 • *Estado:* ${estadoSorteio}
-• *Urna:* ${listaSorteio.length} inscritos (${totalTickets} tickets)
-• *Hora Dourada (2x pts):* ${douradaRestante}
+• *Urna:* ${listaSorteio.length} inscritos (1 voto cada)
 • *Grupo vinculado:* ${dados.grupoId ? '✅ Sim' : '⚠️ Nenhum'}
 
 📊 *RANKING AUTOMÁTICO*
-• *Estado:* ${rk.ativo ? '🟢 Ativo (30 em 30 min)' : '🔴 Pausado'}
+• *Estado:* ${rk.ativo ? '🟢 Ativo (1h30 em 1h30)' : '🔴 Pausado'}
 • *Janela:* ${String(rk.horaInicio).padStart(2, '0')}:00 às ${String(rk.horaFim).padStart(2, '0')}:30
 • *Dias:* ${diasTxt || 'Nenhum'}
 • *Contabilizados:* ${totalUsersRk} membros
@@ -876,7 +832,7 @@ async function iniciarBot() {
                 rk.horaInicio = ini;
                 rk.horaFim = fim;
                 salvarRanking(rk);
-                await enviarSeguro(destino, { text: `⏰ *Horário do ranking atualizado!*\nVai enviar de 30 em 30 min das *${String(ini).padStart(2, '0')}:00* até *${String(fim).padStart(2, '0')}:30*.` });
+                await enviarSeguro(destino, { text: `⏰ *Horário do ranking atualizado!*\nVai enviar de 1h30 em 1h30 das *${String(ini).padStart(2, '0')}:00* até *${String(fim).padStart(2, '0')}:30*.` });
                 return;
             }
 
@@ -901,7 +857,7 @@ async function iniciarBot() {
                     rk.ativo = true;
                     rk.grupoId = chatId;
                     salvarRanking(rk);
-                    await enviarSeguro(chatId, { text: `📊 *Ranking automático ativado neste grupo!*\n⏰ Envio a cada 30 min das *${String(rk.horaInicio).padStart(2, '0')}:00* às *${String(rk.horaFim).padStart(2, '0')}:30*.` });
+                    await enviarSeguro(chatId, { text: `📊 *Ranking automático ativado neste grupo!*\n⏰ Envio a cada 1h30 das *${String(rk.horaInicio).padStart(2, '0')}:00* às *${String(rk.horaFim).padStart(2, '0')}:30*.` });
                     return;
                 }
 
@@ -913,7 +869,7 @@ async function iniciarBot() {
                     return;
                 }
 
-                // ---- HORA DOURADA (TICKET 2X RELÂMPAGO SÓ PARA ADMINS) ----
+                // ---- HORA DOURADA (apenas aviso/destaque; sem peso 2x) ----
                 if (cmd.startsWith('!horadourada')) {
                     const dados = lerDados();
                     if (!dados.aberto || dados.grupoId !== chatId) {
@@ -924,7 +880,7 @@ async function iniciarBot() {
                     dados.horaDouradaAte = Date.now() + mins * 60 * 1000;
                     salvarDados(dados);
                     await enviarSeguro(chatId, {
-                        text: `🌟 *HORA DOURADA ATIVADA POR ${mins} MINUTOS!* 🌟\n\nDurante esse tempo, *cada mensagem enviada no chat vale por 2x pontos* na corrida pelo Top 10! Bora subir no ranking! ⚡🔥`
+                        text: `🌟 *HORA DOURADA ATIVADA POR ${mins} MINUTOS!* 🌟\n\n_ A Hora Dourada é só um aviso de destaque — todos continuam com 1 voto igual._`
                     });
                     return;
                 }
@@ -944,7 +900,7 @@ async function iniciarBot() {
                     dados.silencioso = false;
                     dados.grupoId = chatId;
                     salvarDados(dados);
-                    await enviarSeguro(chatId, { text: '🎲 *SORTEIO ABERTO!*\nQualquer mensagem enviada aqui no grupo agora já garante sua vaga! _(Top 10 mais ativos ganham 2x chances)_' });
+                    await enviarSeguro(chatId, { text: '🎲 *SORTEIO ABERTO!*\nQualquer mensagem enviada aqui no grupo agora já garante sua vaga! _(1 voto por participante)_' });
                     return;
                 }
                 if (cmd === '!abrirsilencioso') {
@@ -983,22 +939,20 @@ async function iniciarBot() {
 
             const dados = lerDados();
             if (dados.aberto && dados.grupoId === chatId) {
-                const naHoraDourada = Boolean(dados.horaDouradaAte && Date.now() < dados.horaDouradaAte);
-                const pontosMsg = naHoraDourada ? 2 : 1;
                 const existente = dados.participantes.find(p => p.id === participanteId);
 
                 if (existente) {
-                    existente.mensagens = (existente.mensagens || 1) + pontosMsg;
+                    existente.mensagens = (existente.mensagens || 1) + 1;
                     existente.nome = nomeContato || existente.nome;
                     salvarDados(dados);
                 } else {
                     dados.participantes.push({
                         id: participanteId,
                         nome: nomeContato,
-                        mensagens: pontosMsg
+                        mensagens: 1
                     });
                     salvarDados(dados);
-                    await enviarSeguro(chatId, { react: { text: naHoraDourada ? '⚡' : '🎟️', key: msg.key } });
+                    await enviarSeguro(chatId, { react: { text: '🎟️', key: msg.key } });
                 }
             }
         }
