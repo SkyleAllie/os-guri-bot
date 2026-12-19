@@ -391,67 +391,7 @@ async function salvarRankingConfig() {
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  const btnPreview = document.getElementById('btnPreviewRanking');
-  const btnSalvar = document.getElementById('btnSalvarRanking');
-  if (btnPreview) btnPreview.addEventListener('click', atualizarPreviewRanking);
-  if (btnSalvar) btnSalvar.addEventListener('click', salvarRankingConfig);
-  const box = document.getElementById('rankingEditorBox');
-  if (box) box.addEventListener('toggle', () => { if (box.open) carregarRankingConfig(); });
-});
-
 // ===== IMAGEM DE FUNDO DO RANKING =====
-function carregarPreviewRankingBg() {
-  const img = document.getElementById('rankingBgPreview');
-  if (!img) return;
-  img.src = '/api/ranking-bg?t=' + Date.now();
-  img.onload = () => { img.style.display = 'block'; };
-  img.onerror = () => { img.style.display = 'none'; };
-}
-
-async function salvarRankingBg() {
-  const input = document.getElementById('rankingBgInput');
-  if (!input || !input.files || input.files.length === 0) {
-    return alert('Selecione uma imagem primeiro.');
-  }
-  const file = input.files[0];
-  if (file.size > 8 * 1024 * 1024) {
-    return alert('Imagem muito grande (max 8MB).');
-  }
-  const reader = new FileReader();
-  reader.onloadend = async () => {
-    const res = await api('/api/ranking-bg', 'POST', { imageBase64: reader.result });
-    if (res.ok) {
-      alert('✅ Imagem de fundo salva!');
-      carregarPreviewRankingBg();
-      if (typeof atualizarPreviewRanking === 'function') atualizarPreviewRanking();
-    } else {
-      const data = await res.json().catch(() => ({}));
-      alert('❌ Erro: ' + (data.erro || 'falha ao salvar'));
-    }
-  };
-  reader.readAsDataURL(file);
-}
-
-async function removerRankingBg() {
-  if (!confirm('Remover a imagem de fundo? O gradiente padrão volta.')) return;
-  const res = await api('/api/ranking-bg', 'DELETE');
-  if (res.ok) {
-    alert('✅ Imagem removida.');
-    const img = document.getElementById('rankingBgPreview');
-    if (img) img.style.display = 'none';
-    if (typeof atualizarPreviewRanking === 'function') atualizarPreviewRanking();
-  }
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-  const btnSalvar = document.getElementById('btnSalvarRankingBg');
-  const btnRemover = document.getElementById('btnRemoverRankingBg');
-  if (btnSalvar) btnSalvar.addEventListener('click', salvarRankingBg);
-  if (btnRemover) btnRemover.addEventListener('click', removerRankingBg);
-  const box = document.getElementById('rankingBgBox');
-  if (box) box.addEventListener('toggle', () => { if (box.open) carregarPreviewRankingBg(); });
-});
 
 async function atualizar() {
   if (girando) return;
@@ -666,3 +606,200 @@ async function limparLista() {
 }
 
 if (senhaSalva) entrarNoApp();
+
+// ===== CORES DO RANKING (preview dinâmico) =====
+
+let rankingCoresDebounce = null;
+
+function aplicarTextoBranco() {
+  const mapa = {
+    rcCorTitulo: '#38bdf8',
+    rcCorSubtitulo: '#cbd5e1',
+    rcCorNome: '#ffffff',
+    rcCorMsgs: '#38bdf8',
+    rcCorRodape: '#cbd5e1',
+    rcCorPosicao: '#38bdf8'
+  };
+  for (const [id, cor] of Object.entries(mapa)) {
+    const el = document.getElementById(id);
+    if (el) el.value = cor;
+  }
+  agendarPreviewRankingCores();
+}
+
+function aplicarTextoEscuro() {
+  const mapa = {
+    rcCorTitulo: '#0369a1',
+    rcCorSubtitulo: '#334155',
+    rcCorNome: '#0b1220',
+    rcCorMsgs: '#0369a1',
+    rcCorRodape: '#334155',
+    rcCorPosicao: '#0369a1'
+  };
+  for (const [id, cor] of Object.entries(mapa)) {
+    const el = document.getElementById(id);
+    if (el) el.value = cor;
+  }
+  agendarPreviewRankingCores();
+}
+
+// ===== IMAGEM DE FUNDO DO RANKING =====
+
+// ===== PREVIEW DO RANKING (unico, fetch no-store) =====
+
+// ===== ATUALIZAR PREVIEW (unico, fetch no-store) =====
+
+// Liga o botao de forma direta e unica
+
+// ============================================================
+// EDITOR DE CORES + PREVIEW DO RANKING (unico)
+// ============================================================
+
+
+
+// ============================================================
+// EDITOR DE CORES + PREVIEW DO RANKING (bloco unico)
+// ============================================================
+const rankingCoresCampos = {
+  corTitulo: 'rcCorTitulo',
+  corSubtitulo: 'rcCorSubtitulo',
+  corNome: 'rcCorNome',
+  corMsgs: 'rcCorMsgs',
+  corRodape: 'rcCorRodape',
+  corPosicao: 'rcCorPosicao'
+};
+
+let _previewRankingBlobUrl = null;
+let _rankingCoresDebounce = null;
+
+async function atualizarPreviewRankingCores() {
+  const img = document.getElementById('rankingCoresPreview');
+  if (!img) return;
+  try {
+    const res = await fetch('/api/ranking-preview?t=' + Date.now(), {
+      headers: { 'x-senha': senhaSalva },
+      cache: 'no-store'
+    });
+    if (!res.ok) { console.warn('Preview falhou:', res.status); return; }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    img.src = url;
+    if (_previewRankingBlobUrl) URL.revokeObjectURL(_previewRankingBlobUrl);
+    _previewRankingBlobUrl = url;
+  } catch (e) { console.warn('Erro preview:', e); }
+}
+
+function agendarPreviewRankingCores() {
+  clearTimeout(_rankingCoresDebounce);
+  _rankingCoresDebounce = setTimeout(atualizarPreviewRankingCores, 250);
+}
+
+async function carregarRankingCores() {
+  try {
+    const res = await api('/api/ranking-config');
+    if (!res.ok) return;
+    const cfg = await res.json();
+    for (const [key, id] of Object.entries(rankingCoresCampos)) {
+      const el = document.getElementById(id);
+      if (el && cfg[key]) el.value = cfg[key];
+    }
+    atualizarPreviewRankingCores();
+  } catch (e) {}
+}
+
+function coletarRankingCores() {
+  const cfg = {};
+  for (const [key, id] of Object.entries(rankingCoresCampos)) {
+    const el = document.getElementById(id);
+    if (el) cfg[key] = el.value;
+  }
+  return cfg;
+}
+
+async function salvarRankingCores() {
+  const res = await api('/api/ranking-config', 'POST', coletarRankingCores());
+  if (res.ok) { alert('✅ Cores salvas!'); atualizarPreviewRankingCores(); }
+  else alert('❌ Erro ao salvar cores.');
+}
+
+async function resetarRankingCores() {
+  if (!confirm('Restaurar as cores padrão?')) return;
+  const res = await api('/api/ranking-config/reset', 'POST');
+  if (res.ok) { alert('✅ Cores padrão restauradas!'); carregarRankingCores(); }
+  else alert('❌ Erro ao resetar.');
+}
+
+function carregarPreviewRankingBg() {
+  const img = document.getElementById('rankingBgPreview');
+  if (!img) return;
+  img.src = '/api/ranking-bg?t=' + Date.now();
+  img.onload = () => { img.style.display = 'block'; };
+  img.onerror = () => { img.style.display = 'none'; };
+}
+
+async function salvarRankingBg() {
+  const input = document.getElementById('rankingBgInput');
+  if (!input || !input.files || !input.files.length) return alert('Selecione uma imagem primeiro.');
+  const file = input.files[0];
+  if (file.size > 8 * 1024 * 1024) return alert('Imagem muito grande (max 8MB).');
+  const reader = new FileReader();
+  reader.onloadend = async () => {
+    const res = await api('/api/ranking-bg', 'POST', { imageBase64: reader.result });
+    if (res.ok) { alert('✅ Imagem de fundo salva!'); atualizarPreviewRankingCores(); }
+    else { const d = await res.json().catch(()=>({})); alert('❌ Erro: ' + (d.erro || 'falha')); }
+  };
+  reader.readAsDataURL(file);
+}
+
+async function removerRankingBg() {
+  if (!confirm('Remover a imagem de fundo? O gradiente padrão volta.')) return;
+  const res = await api('/api/ranking-bg', 'DELETE');
+  if (res.ok) { alert('✅ Imagem removida.'); atualizarPreviewRankingCores(); }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  for (const id of Object.values(rankingCoresCampos)) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener('input', agendarPreviewRankingCores);
+      el.addEventListener('change', agendarPreviewRankingCores);
+    }
+  }
+
+  const btnPrev = document.getElementById('btnAtualizarPreviewCores');
+  if (btnPrev) btnPrev.onclick = (e) => { e.preventDefault(); atualizarPreviewRankingCores(); };
+
+  const btnSalvar = document.getElementById('btnSalvarCores');
+  if (btnSalvar) btnSalvar.addEventListener('click', salvarRankingCores);
+
+  const btnReset = document.getElementById('btnResetCores');
+  if (btnReset) btnReset.addEventListener('click', resetarRankingCores);
+
+  const btnBranco = document.getElementById('btnTextoBranco');
+  if (btnBranco) btnBranco.addEventListener('click', () => {
+    const mapa = { rcCorTitulo:'#38bdf8', rcCorSubtitulo:'#cbd5e1', rcCorNome:'#ffffff', rcCorMsgs:'#38bdf8', rcCorRodape:'#cbd5e1', rcCorPosicao:'#38bdf8' };
+    for (const [id, cor] of Object.entries(mapa)) { const el = document.getElementById(id); if (el) el.value = cor; }
+    agendarPreviewRankingCores();
+  });
+
+  const btnEscuro = document.getElementById('btnTextoEscuro');
+  if (btnEscuro) btnEscuro.addEventListener('click', () => {
+    const mapa = { rcCorTitulo:'#0369a1', rcCorSubtitulo:'#334155', rcCorNome:'#0b1220', rcCorMsgs:'#0369a1', rcCorRodape:'#334155', rcCorPosicao:'#0369a1' };
+    for (const [id, cor] of Object.entries(mapa)) { const el = document.getElementById(id); if (el) el.value = cor; }
+    agendarPreviewRankingCores();
+  });
+
+  const box = document.getElementById('rankingCoresBox');
+  if (box) box.addEventListener('toggle', () => {
+    if (box.open) { carregarRankingCores(); atualizarPreviewRankingCores(); }
+  });
+
+  const btnSalvarBg = document.getElementById('btnSalvarRankingBg');
+  if (btnSalvarBg) btnSalvarBg.addEventListener('click', salvarRankingBg);
+
+  const btnRemoverBg = document.getElementById('btnRemoverRankingBg');
+  if (btnRemoverBg) btnRemoverBg.addEventListener('click', removerRankingBg);
+
+  const boxBg = document.getElementById('rankingBgBox');
+  if (boxBg) boxBg.addEventListener('toggle', () => { if (boxBg.open) carregarPreviewRankingBg(); });
+});

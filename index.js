@@ -4,12 +4,60 @@ import express from 'express';
 import fs from 'fs';
 import { exec } from 'child_process';
 import crypto from 'crypto';
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, Image } from '@napi-rs/canvas';
 
 const ARQUIVO_DB = './sorteio.json';
 const ARQUIVO_RANKING = './ranking.json';
 const ARQUIVO_SEGURANCA = './seguranca.json';
 const ARQUIVO_RANKING_BG = './ranking-bg.png';
+const ARQUIVO_RANKING_CONFIG = './ranking-config.json';
+
+const RANKING_CORES_PADRAO = {
+    fundoInicio: '#0b1220',
+    fundoFim: '#111a2e',
+    corTitulo: '#38bdf8',
+    corSubtitulo: '#94a3b8',
+    corNome: '#f8fafc',
+    corMsgs: '#38bdf8',
+    corPosicao: '#38bdf8',
+    corPosicaoTop1: '#fbbf24',
+    corPosicaoTop2: '#cbd5e1',
+    corPosicaoTop3: '#d97706',
+    corRodape: '#64748b',
+    corCard: 'rgba(255, 255, 255, 0.04)',
+    corCardTop3: 'rgba(251, 191, 36, 0.08)',
+    corBordaTop1: '#fbbf24',
+    corBordaTop2: '#cbd5e1',
+    corBordaTop3: '#d97706',
+    corBordaNormal: '#38bdf8',
+    fonteTitulo: 22,
+    fonteSubtitulo: 16,
+    fonteNome: 20,
+    fonteMsgs: 22,
+    fontePosicao: 28,
+    fonteRodape: 14,
+    largura: 720,
+    altura: 880,
+    alturaLinha: 68
+};
+
+function lerRankingConfig() {
+    if (!fs.existsSync(ARQUIVO_RANKING_CONFIG)) {
+        fs.writeFileSync(ARQUIVO_RANKING_CONFIG, JSON.stringify(RANKING_CORES_PADRAO, null, 2));
+        return { ...RANKING_CORES_PADRAO };
+    }
+    try {
+        const cfg = JSON.parse(fs.readFileSync(ARQUIVO_RANKING_CONFIG, 'utf8'));
+        return { ...RANKING_CORES_PADRAO, ...cfg };
+    } catch (e) {
+        return { ...RANKING_CORES_PADRAO };
+    }
+}
+
+function salvarRankingConfig(cfg) {
+    const merged = { ...RANKING_CORES_PADRAO, ...cfg };
+    fs.writeFileSync(ARQUIVO_RANKING_CONFIG, JSON.stringify(merged, null, 2));
+}
 const SENHA_PAINEL = '29';
 
 const ADMINS_BOT = process.env.NUMEROS_ADMINS ? process.env.NUMEROS_ADMINS.split(',').map(n => n.trim()) : [];
@@ -328,23 +376,21 @@ function salvarRanking(rk) {
 
 // Gera o ranking SEM marcações: apenas nome, sem @ e sem mentions
 function gerarImagemRanking(usuarios, tituloExtra = '') {
+    const cfg = lerRankingConfig();
     const lista = [...usuarios]
         .sort((a, b) => b.mensagens - a.mensagens)
         .slice(0, 10);
 
-    const W = 720;
-    const H = 880;
+    const W = cfg.largura;
+    const H = cfg.altura;
     const canvas = createCanvas(W, H);
     const ctx = canvas.getContext('2d');
 
-    // Fundo: imagem se existir, senao gradiente
+    // Fundo: imagem se existir; senao gradiente
     let usouImagem = false;
     if (fs.existsSync(ARQUIVO_RANKING_BG)) {
         try {
             const bgBuffer = fs.readFileSync(ARQUIVO_RANKING_BG);
-            // @napi-rs/canvas: loadImage e assincrono, mas o gerarImagemRanking e sync.
-            // Por isso vamos ler a imagem via Image do canvas (aceita Buffer direto no construtor).
-            const { Image } = require('@napi-rs/canvas');
             const img = new Image();
             img.src = bgBuffer;
             ctx.drawImage(img, 0, 0, W, H);
@@ -353,84 +399,88 @@ function gerarImagemRanking(usuarios, tituloExtra = '') {
             registrarLog('ERRO', `Falha ao carregar imagem de fundo: ${e.message}`);
         }
     }
+
     if (!usouImagem) {
         const grad = ctx.createLinearGradient(0, 0, W, H);
-        grad.addColorStop(0, '#0b1220');
-        grad.addColorStop(1, '#111a2e');
+        grad.addColorStop(0, cfg.fundoInicio);
+        grad.addColorStop(1, cfg.fundoFim);
         ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+
+        const glow = ctx.createRadialGradient(W / 2, 80, 20, W / 2, 80, 500);
+        glow.addColorStop(0, 'rgba(56, 189, 248, 0.18)');
+        glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, W, H);
+    } else {
+        // leve escurecimento apenas atras dos cards/titulo para legibilidade
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
         ctx.fillRect(0, 0, W, H);
     }
 
-    // Glow decorativo
-    const glow = ctx.createRadialGradient(W / 2, 80, 20, W / 2, 80, 500);
-    glow.addColorStop(0, 'rgba(56, 189, 248, 0.18)');
-    glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, W, H);
-
     // Titulo
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#38bdf8';
-    ctx.font = 'bold 22px sans-serif';
+    ctx.fillStyle = cfg.corTitulo;
+    ctx.font = `bold ${cfg.fonteTitulo}px sans-serif`;
     ctx.fillText('OS GURI • RANKING DE ATIVIDADE', W / 2, 56);
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '16px sans-serif';
-    const sub = tituloExtra ? tituloExtra : 'Top 10 mais ativos do grupo';
-    ctx.fillText(sub, W / 2, 84);
+    ctx.fillStyle = cfg.corSubtitulo;
+    ctx.font = `${cfg.fonteSubtitulo}px sans-serif`;
+    ctx.fillText(tituloExtra ? tituloExtra : 'Top 10 mais ativos do grupo', W / 2, 84);
 
     if (lista.length === 0) {
-        ctx.fillStyle = '#f8fafc';
+        ctx.fillStyle = cfg.corNome;
         ctx.font = 'bold 24px sans-serif';
         ctx.fillText('Nenhuma mensagem contabilizada', W / 2, H / 2);
-        ctx.fillStyle = '#94a3b8';
+        ctx.fillStyle = cfg.corSubtitulo;
         ctx.font = '16px sans-serif';
         ctx.fillText('O placar comeca quando alguem manda mensagem no grupo', W / 2, H / 2 + 34);
         return canvas.toBuffer('image/png');
     }
 
-    const cores = ['#fbbf24', '#cbd5e1', '#d97706', '#38bdf8', '#38bdf8', '#38bdf8', '#38bdf8', '#38bdf8', '#38bdf8', '#38bdf8'];
+    const coresPos = [cfg.corPosicaoTop1, cfg.corPosicaoTop2, cfg.corPosicaoTop3];
+    const coresBorda = [cfg.corBordaTop1, cfg.corBordaTop2, cfg.corBordaTop3];
     const inicioY = 130;
-    const linhaAltura = 68;
+    const linhaAltura = cfg.alturaLinha;
 
     lista.forEach((u, i) => {
         const y = inicioY + i * linhaAltura;
 
-        // Card da linha
-        ctx.fillStyle = i < 3 ? 'rgba(251, 191, 36, 0.08)' : 'rgba(255, 255, 255, 0.04)';
+        // Card
+        ctx.fillStyle = i < 3 ? cfg.corCardTop3 : cfg.corCard;
         ctx.beginPath();
         ctx.roundRect(40, y, W - 80, linhaAltura - 10, 16);
         ctx.fill();
 
-        // Borda lateral colorida
-        ctx.fillStyle = cores[i] || '#38bdf8';
+        // Borda lateral
+        ctx.fillStyle = i < 3 ? coresBorda[i] : cfg.corBordaNormal;
         ctx.beginPath();
         ctx.roundRect(40, y, 6, linhaAltura - 10, 3);
         ctx.fill();
 
         // Posicao
         ctx.textAlign = 'left';
-        ctx.fillStyle = cores[i] || '#38bdf8';
-        ctx.font = 'bold 28px sans-serif';
+        ctx.fillStyle = i < 3 ? coresPos[i] : cfg.corPosicao;
+        ctx.font = `bold ${cfg.fontePosicao}px sans-serif`;
         ctx.fillText(String(i + 1), 70, y + 42);
 
         // Nome
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = 'bold 20px sans-serif';
+        ctx.fillStyle = cfg.corNome;
+        ctx.font = `bold ${cfg.fonteNome}px sans-serif`;
         const nome = (u.nome || 'Sem nome').slice(0, 28);
         ctx.fillText(nome, 130, y + 32);
 
         // Msgs
         ctx.textAlign = 'right';
-        ctx.fillStyle = '#38bdf8';
-        ctx.font = 'bold 22px sans-serif';
+        ctx.fillStyle = cfg.corMsgs;
+        ctx.font = `bold ${cfg.fonteMsgs}px sans-serif`;
         ctx.fillText(`${u.mensagens} msgs`, W - 70, y + 42);
     });
 
     // Rodape
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#64748b';
-    ctx.font = '14px sans-serif';
+    ctx.fillStyle = cfg.corRodape;
+    ctx.font = `${cfg.fonteRodape}px sans-serif`;
     const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
     ctx.fillText(`Atualizado em ${agora} • Contagem 24h`, W / 2, H - 30);
 
@@ -566,7 +616,7 @@ app.get('/api/ranking-bg', (req, res) => {
     // Sem senha: a imagem de fundo e publica (o <img> do preview precisa carregar)
     if (!fs.existsSync(ARQUIVO_RANKING_BG)) return res.status(404).json({ erro: 'Sem imagem de fundo' });
     res.set('Content-Type', 'image/png');
-    res.sendFile(require('path').resolve(ARQUIVO_RANKING_BG));
+    res.send(fs.readFileSync(ARQUIVO_RANKING_BG));
 });
 
 app.post('/api/ranking-bg', verificarSenha, (req, res) => {
@@ -592,6 +642,57 @@ app.delete('/api/ranking-bg', verificarSenha, (req, res) => {
     try {
         if (fs.existsSync(ARQUIVO_RANKING_BG)) fs.unlinkSync(ARQUIVO_RANKING_BG);
         res.json({ ok: true });
+    } catch (e) {
+        res.status(500).json({ erro: e.message });
+    }
+});
+
+app.get('/api/ranking-config', verificarSenha, (req, res) => {
+    res.json(lerRankingConfig());
+});
+
+app.post('/api/ranking-config', verificarSenha, (req, res) => {
+    try {
+        salvarRankingConfig(req.body || {});
+        res.json({ ok: true });
+    } catch (e) {
+        res.status(500).json({ erro: e.message });
+    }
+});
+
+app.post('/api/ranking-config/reset', verificarSenha, (req, res) => {
+    try {
+        salvarRankingConfig(RANKING_CORES_PADRAO);
+        res.json({ ok: true, config: RANKING_CORES_PADRAO });
+    } catch (e) {
+        res.status(500).json({ erro: e.message });
+    }
+});
+
+app.get('/api/ranking-preview', verificarSenha, async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.set('Pragma', 'no-cache');
+    res.set('Expires', '0');
+    try {
+        const rk = lerRanking();
+        let usuarios = Object.values(rk.usuarios || {});
+        if (usuarios.length === 0) {
+            usuarios = [
+                { id: '5511999990001@s.whatsapp.net', nome: 'Carlos Silva', mensagens: 187 },
+                { id: '5511999990002@s.whatsapp.net', nome: 'Marina Souza', mensagens: 142 },
+                { id: '5511999990003@s.whatsapp.net', nome: 'Pedro Oliveira', mensagens: 118 },
+                { id: '5511999990004@s.whatsapp.net', nome: 'Juliana Costa', mensagens: 96 },
+                { id: '5511999990005@s.whatsapp.net', nome: 'Rafael Almeida', mensagens: 74 },
+                { id: '5511999990006@s.whatsapp.net', nome: 'Beatriz Lima', mensagens: 63 },
+                { id: '5511999990007@s.whatsapp.net', nome: 'Lucas Ferreira', mensagens: 51 },
+                { id: '5511999990008@s.whatsapp.net', nome: 'Camila Rocha', mensagens: 42 },
+                { id: '5511999990009@s.whatsapp.net', nome: 'Bruno Martins', mensagens: 35 },
+                { id: '5511999990010@s.whatsapp.net', nome: 'Amanda Nogueira', mensagens: 29 }
+            ];
+        }
+        const buffer = gerarImagemRanking(usuarios);
+        res.set('Content-Type', 'image/png');
+        res.send(buffer);
     } catch (e) {
         res.status(500).json({ erro: e.message });
     }
@@ -814,6 +915,33 @@ async function iniciarBot() {
         }
 
         // ================= COMANDOS PÚBLICOS DOS MEMBROS (!meuticket / !participantes) =================
+        // ================= COMANDO PÚBLICO: !ranking =================
+        if (ehGrupo && (cmd === '!ranking' || cmd === '!top' || cmd === '!top10')) {
+            const agora = Date.now();
+            const ultimoUso = cooldownPublico.get(`${chatId}_ranking`) || 0;
+            if (!autorizado && agora - ultimoUso < 15000) return; // anti-flood 15s
+            cooldownPublico.set(`${chatId}_ranking`, agora);
+
+            const rk = lerRanking();
+            try {
+                const usuarios = Object.values(rk.usuarios || {});
+                if (usuarios.length === 0) {
+                    await enviarSeguro(chatId, { text: '📊 *RANKING DE ATIVIDADE*\nAinda não há mensagens contabilizadas neste ciclo.' });
+                    return;
+                }
+                const buffer = gerarImagemRanking(usuarios, 'Top 10 mais ativos do grupo');
+                await enviarSeguro(chatId, {
+                    image: buffer,
+                    mimetype: 'image/png',
+                    caption: '📊 *RANKING DE ATIVIDADE*\n_Top 10 mais ativos do grupo_'
+                });
+            } catch (e) {
+                registrarLog('ERRO', `Falha ao gerar imagem do ranking: ${e.message}`);
+                await enviarSeguro(chatId, gerarMensagemRanking(rk));
+            }
+            return;
+        }
+
         if (ehGrupo && (cmd === '!meuticket' || cmd === '!minhavaga' || cmd === '!participantes')) {
             const agora = Date.now();
             const ultimoUso = cooldownPublico.get(`${chatId}_${cmd}`) || 0;
@@ -909,11 +1037,11 @@ async function iniciarBot() {
 👥 *COMANDOS DOS MEMBROS*
 • *!meuticket* — Mostra vaga, posição e bônus atual
 • *!participantes* — Lista todos os inscritos na urna
+• *!ranking* — Mostra o Top 10 mais ativos (com imagem)
 
 📊 *RANKING DE ATIVIDADE (24H)*
 • *!ativarranking* — Liga placar de 1h30 em 1h30 no grupo
 • *!desativarranking* — Pausa o envio automático
-• *!ranking* — Mostra o Top 10 mais ativos agora
 • *!rankingteste* — Preview da imagem do ranking (não polui o grupo)
 • *!horarioranking 08 23* — Define janela de envio (pausa madrugada)
 • *!diasranking 0,1,2,3,4,5,6* — Define dias ativos (0=Dom..6=Sáb)
@@ -1297,11 +1425,7 @@ async function iniciarBot() {
             }
 
             // ---- COMANDOS DO RANKING ----
-            if (cmd === '!ranking') {
-                const rk = lerRanking();
-                await enviarSeguro(destino, gerarMensagemRanking(rk));
-                return;
-            }
+            // !ranking agora é público (ver bloco acima)
 
             if (cmd === '!rankingteste') {
                 // Usa dados reais se existirem; senao, gera fake para preview
