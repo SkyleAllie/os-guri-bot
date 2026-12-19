@@ -1304,7 +1304,12 @@ async function iniciarBot() {
 • *!statusbot* — Estado do sorteio, ranking, segurança e filtros
 • *!status* — Bateria, temperatura, RAM livre e uptime
 • *!logs* — Últimos 15 registros locais do dia
-• *!atualizar* — Puxa novidades do GitHub e reinicia`;
+• *!atualizar* — Puxa novidades do GitHub e reinicia
+• *!backup* — Lista backups do index.js
+• *!backup ultimo* — Restaura o backup mais recente
+• *!backup <timestamp>* — Restaura um backup específico
+• *!backup salvar* — Cria um backup manual
+• *!backup limpar* — Remove backups antigos (mantém 5)`;
                 await enviarSeguro(destino, { text: menuTexto });
                 return;
             }
@@ -1689,6 +1694,90 @@ async function iniciarBot() {
                 } else {
                     await enviarSeguro(destino, { text: 'ℹ️ Esse membro não tem conquistas.' });
                 }
+                return;
+            }
+
+            // ---- BACKUP / RESTORE (admin) ----
+            if (cmd.startsWith('!backup')) {
+                const partes = cmd.split(' ');
+                const sub = partes[1] || '';
+                const alvo = partes[2] || '';
+
+                // Lista backups
+                if (!sub || sub === 'list' || sub === 'lista') {
+                    const files = fs.readdirSync('.').filter(f => f.startsWith('index.js.bak.')).sort().reverse();
+                    if (files.length === 0) {
+                        await enviarSeguro(destino, { text: 'ℹ️ Nenhum backup encontrado.' });
+                        return;
+                    }
+                    const linhas = files.slice(0, 15).map((f, i) => {
+                        const stat = fs.statSync(f);
+                        const data = new Date(stat.mtime).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+                        const kb = (stat.size / 1024).toFixed(1);
+                        return `${i + 1}. \`${f}\` — ${data} (${kb} KB)`;
+                    }).join('\n');
+                    await enviarSeguro(destino, { text: `📦 *BACKUPS DISPONÍVEIS* (${files.length})\n\n${linhas}\n\n_Use !backup <timestamp> para restaurar._` });
+                    return;
+                }
+
+                // Cria backup manual
+                if (sub === 'salvar' || sub === 'save') {
+                    const ts = new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).replace(/[-: ]/g, '').slice(0, 15);
+                    const nome = `index.js.bak.${ts}`;
+                    fs.copyFileSync('index.js', nome);
+                    await enviarSeguro(destino, { text: `✅ Backup criado: \`${nome}\`` });
+                    return;
+                }
+
+                // Limpa backups antigos (mantém 5 mais recentes)
+                if (sub === 'limpar' || sub === 'clean') {
+                    const files = fs.readdirSync('.').filter(f => f.startsWith('index.js.bak.')).sort().reverse();
+                    const remover = files.slice(5);
+                    remover.forEach(f => { try { fs.unlinkSync(f); } catch (e) {} });
+                    await enviarSeguro(destino, { text: `🧹 ${remover.length} backup(s) antigo(s) removido(s). Mantidos os 5 mais recentes.` });
+                    return;
+                }
+
+                // Restaura backup específico
+                if (sub === 'ultimo' || sub === 'last' || sub === 'restore' || sub === 'restaurar' || /^\d/.test(sub)) {
+                    let arquivo = null;
+                    if (sub === 'ultimo' || sub === 'last') {
+                        const files = fs.readdirSync('.').filter(f => f.startsWith('index.js.bak.')).sort().reverse();
+                        arquivo = files[0];
+                    } else if (sub === 'restore' || sub === 'restaurar') {
+                        const ts = alvo;
+                        if (!ts) { await enviarSeguro(destino, { text: '⚠️ Use: *!backup restore <timestamp>* ou *!backup ultimo*.' }); return; }
+                        arquivo = 'index.js.bak.' + ts;
+                    } else {
+                        arquivo = 'index.js.bak.' + sub;
+                    }
+
+                    if (!arquivo || !fs.existsSync(arquivo)) {
+                        await enviarSeguro(destino, { text: `⚠️ Backup não encontrado: \`${arquivo || '(nenhum)'}\`` });
+                        return;
+                    }
+
+                    // Valida sintaxe do backup antes de restaurar
+                    const { exec } = await import('child_process');
+                    const ok = await new Promise((resolve) => {
+                        exec(`node --check ${arquivo}`, (err) => resolve(!err));
+                    });
+                    if (!ok) {
+                        await enviarSeguro(destino, { text: `⚠️ O backup \`${arquivo}\` tem erro de sintaxe. Não vou restaurar.` });
+                        return;
+                    }
+
+                    // Faz backup do atual antes de sobrescrever
+                    const tsAtual = new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).replace(/[-: ]/g, '').slice(0, 15);
+                    fs.copyFileSync('index.js', `index.js.bak.${tsAtual}`);
+                    fs.copyFileSync(arquivo, 'index.js');
+
+                    await enviarSeguro(destino, { text: `✅ Backup restaurado: \`${arquivo}\`\n♻️ Reiniciando o bot...` });
+                    setTimeout(() => process.exit(0), 1500);
+                    return;
+                }
+
+                await enviarSeguro(destino, { text: '⚠️ Use: *!backup* (lista), *!backup ultimo*, *!backup <timestamp>*, *!backup salvar*, *!backup limpar*.' });
                 return;
             }
 
