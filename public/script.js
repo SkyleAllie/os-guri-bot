@@ -88,7 +88,7 @@ function alternarSom() {
 function montarUrna(participantes) {
   const tickets = [];
   participantes.forEach(p => {
-    const qtdTickets = p.peso === 2 ? 2 : 1;
+    const qtdTickets = p.peso === 3 ? 3 : (p.peso === 2 ? 2 : 1);
     for (let i = 0; i < qtdTickets; i++) {
       tickets.push(p);
     }
@@ -327,7 +327,7 @@ async function atualizar() {
     `<li>
       <span>
         <b class="user-pos">#${i + 1}</b> ${p.nome}
-        ${p.peso === 2 ? '<span class="bonus-tag">⚡ 2x</span>' : ''}
+        ${p.peso === 3 ? '<span class="bonus-tag" style="background:rgba(251,191,36,.25);color:#fbbf24;border-color:#fbbf24;">🥇 3x</span>' : (p.peso === 2 ? '<span class="bonus-tag">⚡ 2x</span>' : '')}
       </span>
       <span class="num-badge">+${p.numeroMascarado}</span>
     </li>`
