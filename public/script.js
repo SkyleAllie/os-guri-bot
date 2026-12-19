@@ -283,6 +283,123 @@ function entrarNoApp() {
   setInterval(atualizar, 3000);
 }
 
+async function atualizarRanking() {
+  try {
+    const res = await api('/api/ranking');
+    if (!res.ok) return;
+    const rk = await res.json();
+    const ul = document.getElementById('rankingLista');
+    const status = document.getElementById('rankingStatus');
+    if (!ul) return;
+    if (rk.totalUsuarios === 0) {
+      ul.innerHTML = '<li style="justify-content:center;color:#94a3b8;">Nenhuma mensagem contabilizada ainda.</li>';
+    } else {
+      ul.innerHTML = rk.top.map(u =>
+        `<li>
+          <span><b class="user-pos">#${u.posicao}</b> ${u.nome}</span>
+          <span class="num-badge">${u.mensagens} msgs</span>
+        </li>`
+      ).join('');
+    }
+    if (status) {
+      status.innerText = rk.ativo
+        ? `🟢 Ativo • ${String(rk.horaInicio).padStart(2,'0')}:00–${String(rk.horaFim).padStart(2,'0')}:30 • ${rk.totalUsuarios} membros`
+        : `🔴 Pausado • ${rk.totalUsuarios} membros`;
+    }
+  } catch (e) {}
+}
+
+// ===== EDITOR DO RANKING =====
+const cfgCampos = {
+  fundoInicio: 'cfgFundoInicio',
+  fundoFim: 'cfgFundoFim',
+  corTitulo: 'cfgCorTitulo',
+  corSubtitulo: 'cfgCorSubtitulo',
+  corNome: 'cfgCorNome',
+  corMsgs: 'cfgCorMsgs',
+  corRodape: 'cfgCorRodape',
+  corCardTop3: 'cfgCorCardTop3',
+  titulo: 'cfgTitulo',
+  subtitulo: 'cfgSubtitulo',
+  rodapeTexto: 'cfgRodapeTexto',
+  largura: 'cfgLargura',
+  altura: 'cfgAltura',
+  fonteTitulo: 'cfgFonteTitulo',
+  fonteNome: 'cfgFonteNome',
+  alturaLinha: 'cfgAlturaLinha',
+  mostrarPosicao: 'cfgMostrarPosicao',
+  mostrarMsgs: 'cfgMostrarMsgs',
+  mostrarRodape: 'cfgMostrarRodape',
+  glowAtivo: 'cfgGlowAtivo'
+};
+
+function rgbParaHex(cor) {
+  if (!cor) return '#000000';
+  if (cor.startsWith('#')) return cor;
+  const m = cor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  if (!m) return '#000000';
+  const hex = (n) => parseInt(n).toString(16).padStart(2, '0');
+  return '#' + hex(m[1]) + hex(m[2]) + hex(m[3]);
+}
+
+async function carregarRankingConfig() {
+  try {
+    const res = await api('/api/ranking-config');
+    if (!res.ok) return;
+    const cfg = await res.json();
+    for (const [key, id] of Object.entries(cfgCampos)) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      if (el.type === 'checkbox') {
+        el.checked = Boolean(cfg[key]);
+      } else if (el.type === 'color') {
+        el.value = rgbParaHex(cfg[key]);
+      } else {
+        el.value = cfg[key];
+      }
+    }
+    atualizarPreviewRanking();
+  } catch (e) {}
+}
+
+function coletarRankingConfig() {
+  const cfg = {};
+  for (const [key, id] of Object.entries(cfgCampos)) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (el.type === 'checkbox') cfg[key] = el.checked;
+    else if (el.type === 'number') cfg[key] = parseInt(el.value) || 0;
+    else cfg[key] = el.value;
+  }
+  return cfg;
+}
+
+async function atualizarPreviewRanking() {
+  const img = document.getElementById('rankingPreviewImg');
+  if (!img) return;
+  img.src = '/api/ranking-preview?senha=' + encodeURIComponent(senhaSalva) + '&t=' + Date.now();
+}
+
+async function salvarRankingConfig() {
+  const cfg = coletarRankingConfig();
+  const res = await api('/api/ranking-config', 'POST', cfg);
+  if (res.ok) {
+    alert('✅ Configuração do ranking salva!');
+    atualizarPreviewRanking();
+  } else {
+    alert('❌ Erro ao salvar configuração.');
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const btnPreview = document.getElementById('btnPreviewRanking');
+  const btnSalvar = document.getElementById('btnSalvarRanking');
+  if (btnPreview) btnPreview.addEventListener('click', atualizarPreviewRanking);
+  if (btnSalvar) btnSalvar.addEventListener('click', salvarRankingConfig);
+  const box = document.getElementById('rankingEditorBox');
+  if (box) box.addEventListener('toggle', () => { if (box.open) carregarRankingConfig(); });
+});
+
 async function atualizar() {
   if (girando) return;
   const res = await api('/api/dados');
@@ -299,6 +416,7 @@ async function atualizar() {
   }
 
   document.getElementById('total').innerText = participantesAtuais.length;
+  atualizarRanking();
   document.getElementById('totalTickets').innerText = urnaEmbaralhada.length;
 
   const grupoBadge = document.getElementById('grupoBadge');

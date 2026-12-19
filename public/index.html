@@ -79,6 +79,114 @@
       <button class="btn-whatsapp" onclick="enviarGrupo()">📢 Mandar Resultado no Grupo</button>
     </div>
 
+    <!-- EDITOR DO RANKING -->
+    <details class="queue-box" style="margin-bottom:16px;" id="rankingEditorBox">
+      <summary style="cursor:pointer; font-weight:700; font-size:14px; color:#38bdf8;">🎨 Editor do Ranking (clique para abrir)</summary>
+      <div style="margin-top:16px;">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Fundo (início)
+            <input type="color" id="cfgFundoInicio" style="height:36px; background:transparent; border:1px solid #333; border-radius:8px;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Fundo (fim)
+            <input type="color" id="cfgFundoFim" style="height:36px; background:transparent; border:1px solid #333; border-radius:8px;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Cor do título
+            <input type="color" id="cfgCorTitulo" style="height:36px; background:transparent; border:1px solid #333; border-radius:8px;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Cor do subtítulo
+            <input type="color" id="cfgCorSubtitulo" style="height:36px; background:transparent; border:1px solid #333; border-radius:8px;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Cor do nome
+            <input type="color" id="cfgCorNome" style="height:36px; background:transparent; border:1px solid #333; border-radius:8px;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Cor das msgs
+            <input type="color" id="cfgCorMsgs" style="height:36px; background:transparent; border:1px solid #333; border-radius:8px;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Cor do rodapé
+            <input type="color" id="cfgCorRodape" style="height:36px; background:transparent; border:1px solid #333; border-radius:8px;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Cor do card Top 3
+            <input type="color" id="cfgCorCardTop3" style="height:36px; background:transparent; border:1px solid #333; border-radius:8px;">
+          </label>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px;">
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Título
+            <input type="text" id="cfgTitulo" style="padding:8px; background:#0b1220; border:1px solid #333; border-radius:8px; color:#fff;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Subtítulo
+            <input type="text" id="cfgSubtitulo" style="padding:8px; background:#0b1220; border:1px solid #333; border-radius:8px; color:#fff;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Texto do rodapé
+            <input type="text" id="cfgRodapeTexto" style="padding:8px; background:#0b1220; border:1px solid #333; border-radius:8px; color:#fff;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Largura (px)
+            <input type="number" id="cfgLargura" min="400" max="1600" style="padding:8px; background:#0b1220; border:1px solid #333; border-radius:8px; color:#fff;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Altura (px)
+            <input type="number" id="cfgAltura" min="400" max="2000" style="padding:8px; background:#0b1220; border:1px solid #333; border-radius:8px; color:#fff;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Fonte do título
+            <input type="number" id="cfgFonteTitulo" min="12" max="60" style="padding:8px; background:#0b1220; border:1px solid #333; border-radius:8px; color:#fff;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Fonte do nome
+            <input type="number" id="cfgFonteNome" min="10" max="40" style="padding:8px; background:#0b1220; border:1px solid #333; border-radius:8px; color:#fff;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:12px; color:#94a3b8;">
+            Altura da linha (px)
+            <input type="number" id="cfgAlturaLinha" min="30" max="150" style="padding:8px; background:#0b1220; border:1px solid #333; border-radius:8px; color:#fff;">
+          </label>
+        </div>
+
+        <div style="display:flex; gap:16px; margin-top:12px; flex-wrap:wrap;">
+          <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:#94a3b8;">
+            <input type="checkbox" id="cfgMostrarPosicao"> Mostrar posição
+          </label>
+          <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:#94a3b8;">
+            <input type="checkbox" id="cfgMostrarMsgs"> Mostrar msgs
+          </label>
+          <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:#94a3b8;">
+            <input type="checkbox" id="cfgMostrarRodape"> Mostrar rodapé
+          </label>
+          <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:#94a3b8;">
+            <input type="checkbox" id="cfgGlowAtivo"> Glow no topo
+          </label>
+        </div>
+
+        <div style="display:flex; gap:10px; margin-top:16px;">
+          <button class="btn-primary" id="btnPreviewRanking" style="flex:1;">👁️ Atualizar Preview</button>
+          <button class="btn-primary" id="btnSalvarRanking" style="flex:1; background:linear-gradient(135deg,#059669,#10b981);">💾 Salvar Config</button>
+        </div>
+
+        <div style="margin-top:16px; text-align:center;">
+          <img id="rankingPreviewImg" style="max-width:100%; border-radius:12px; border:1px solid #333;" alt="Preview do ranking">
+        </div>
+      </div>
+    </details>
+
+    <div class="queue-box" style="margin-bottom:16px;">
+      <div class="queue-header">
+        <h3>📊 Top 10 Mais Ativos (Ranking 1h30)</h3>
+        <span class="privacy-tag" id="rankingStatus">—</span>
+      </div>
+      <ul id="rankingLista"></ul>
+    </div>
+
     <div class="queue-box">
       <div class="queue-header">
         <h3>👥 Inscritos (Top 3 = 🥇 3x • Top 4-10 = ⚡ 2x)</h3>

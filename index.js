@@ -3,10 +3,65 @@ import pino from 'pino';
 import express from 'express';
 import fs from 'fs';
 import { exec } from 'child_process';
+import crypto from 'crypto';
+import { createCanvas } from '@napi-rs/canvas';
 
 const ARQUIVO_DB = './sorteio.json';
 const ARQUIVO_RANKING = './ranking.json';
 const ARQUIVO_SEGURANCA = './seguranca.json';
+const ARQUIVO_RANKING_CONFIG = './ranking-config.json';
+
+const RANKING_CONFIG_PADRAO = {
+    fundoInicio: '#0b1220',
+    fundoFim: '#111a2e',
+    corTitulo: '#38bdf8',
+    corSubtitulo: '#94a3b8',
+    corNome: '#f8fafc',
+    corMsgs: '#38bdf8',
+    corRodape: '#64748b',
+    corCard: 'rgba(255, 255, 255, 0.04)',
+    corCardTop3: 'rgba(251, 191, 36, 0.08)',
+    corBordaTop3: '#fbbf24',
+    corBordaTop2: '#cbd5e1',
+    corBordaTop1: '#d97706',
+    corBordaNormal: '#38bdf8',
+    titulo: 'OS GURI • RANKING DE ATIVIDADE',
+    subtitulo: 'Top 10 mais ativos do grupo',
+    rodapeTexto: 'Contagem 24h',
+    largura: 720,
+    altura: 880,
+    fonteTitulo: 22,
+    fonteSubtitulo: 16,
+    fonteNome: 20,
+    fonteMsgs: 22,
+    fontePosicao: 28,
+    fonteRodape: 14,
+    raioCard: 16,
+    alturaLinha: 68,
+    margemLateral: 40,
+    mostrarPosicao: true,
+    mostrarMsgs: true,
+    mostrarRodape: true,
+    glowAtivo: true,
+    glowCor: 'rgba(56, 189, 248, 0.18)'
+};
+
+function lerRankingConfig() {
+    if (!fs.existsSync(ARQUIVO_RANKING_CONFIG)) {
+        fs.writeFileSync(ARQUIVO_RANKING_CONFIG, JSON.stringify(RANKING_CONFIG_PADRAO, null, 2));
+        return { ...RANKING_CONFIG_PADRAO };
+    }
+    try {
+        const cfg = JSON.parse(fs.readFileSync(ARQUIVO_RANKING_CONFIG, 'utf8'));
+        return { ...RANKING_CONFIG_PADRAO, ...cfg };
+    } catch (e) {
+        return { ...RANKING_CONFIG_PADRAO };
+    }
+}
+
+function salvarRankingConfig(cfg) {
+    fs.writeFileSync(ARQUIVO_RANKING_CONFIG, JSON.stringify(cfg, null, 2));
+}
 const SENHA_PAINEL = '29';
 
 const ADMINS_BOT = process.env.NUMEROS_ADMINS ? process.env.NUMEROS_ADMINS.split(',').map(n => n.trim()) : [];
@@ -97,6 +152,10 @@ function ehAdminAutorizado(msg) {
 function escreverJsonSeguro(arquivo, dados) {
     try {
         if (fs.existsSync(arquivo)) {
+            // Backup rotativo: .bak.2 <- .bak.1 <- .bak
+            if (fs.existsSync(`${arquivo}.bak.2`)) fs.unlinkSync(`${arquivo}.bak.2`);
+            if (fs.existsSync(`${arquivo}.bak.1`)) fs.copyFileSync(`${arquivo}.bak.1`, `${arquivo}.bak.2`);
+            if (fs.existsSync(`${arquivo}.bak`)) fs.copyFileSync(`${arquivo}.bak`, `${arquivo}.bak.1`);
             fs.copyFileSync(arquivo, `${arquivo}.bak`);
         }
         fs.writeFileSync(arquivo, JSON.stringify(dados, null, 2));
@@ -112,7 +171,8 @@ function lerSeguranca() {
             antilink: true,
             antinsfw: true,
             advertencias: {},
-            vinculosAdms: {}
+            vinculosAdms: {},
+            blacklist: []
         }, null, 2));
     }
     let seg = {};
@@ -124,6 +184,7 @@ function lerSeguranca() {
     }
     if (!seg.advertencias) seg.advertencias = {};
     if (!seg.vinculosAdms) seg.vinculosAdms = {};
+    if (!Array.isArray(seg.blacklist)) seg.blacklist = [];
     if (typeof seg.antilink !== 'boolean') seg.antilink = true;
     if (typeof seg.antinsfw !== 'boolean') seg.antinsfw = true;
     return seg;
@@ -232,11 +293,14 @@ function salvarDados(dados) {
 
 // Pesos: Top 3 = 3x, Top 4-10 = 2x, demais = 1x
 function calcularParticipantesComPeso(dados) {
-    const ordenadosPorMsgs = [...dados.participantes].sort((a, b) => (b.mensagens || 1) - (a.mensagens || 1));
+    let blacklist = [];
+    try { blacklist = lerSeguranca().blacklist || []; } catch (e) {}
+    const participantesPermitidos = dados.participantes.filter(p => !blacklist.includes(p.id));
+    const ordenadosPorMsgs = [...participantesPermitidos].sort((a, b) => (b.mensagens || 1) - (a.mensagens || 1));
     const top3Ids = new Set(ordenadosPorMsgs.slice(0, 3).filter(p => (p.mensagens || 1) >= 2).map(p => p.id));
     const top10Ids = new Set(ordenadosPorMsgs.slice(0, 10).filter(p => (p.mensagens || 1) >= 2).map(p => p.id));
 
-    return dados.participantes.map(p => {
+    return participantesPermitidos.map(p => {
         const ehTop3 = top3Ids.has(p.id);
         const ehTop10 = top10Ids.has(p.id);
         const peso = ehTop3 ? 3 : (ehTop10 ? 2 : 1);
@@ -315,6 +379,201 @@ function salvarRanking(rk) {
 }
 
 // Gera o ranking SEM marcações: apenas nome, sem @ e sem mentions
+function gerarImagemRanking(usuarios, tituloExtra = '') {
+    const cfg = lerRankingConfig();
+    const lista = [...usuarios]
+        .sort((a, b) => b.mensagens - a.mensagens)
+        .slice(0, 10);
+
+    const W = cfg.largura;
+    const H = cfg.altura;
+    const canvas = createCanvas(W, H);
+    const ctx = canvas.getContext('2d');
+
+    // Fundo gradiente
+    const grad = ctx.createLinearGradient(0, 0, W, H);
+    grad.addColorStop(0, cfg.fundoInicio);
+    grad.addColorStop(1, cfg.fundoFim);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Glow
+    if (cfg.glowAtivo) {
+        const glow = ctx.createRadialGradient(W / 2, 80, 20, W / 2, 80, 500);
+        glow.addColorStop(0, cfg.glowCor);
+        glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, W, H);
+    }
+
+    // Titulo
+    ctx.textAlign = 'center';
+    ctx.fillStyle = cfg.corTitulo;
+    ctx.font = `bold ${cfg.fonteTitulo}px sans-serif`;
+    ctx.fillText(cfg.titulo, W / 2, 56);
+
+    ctx.fillStyle = cfg.corSubtitulo;
+    ctx.font = `${cfg.fonteSubtitulo}px sans-serif`;
+    const sub = tituloExtra || cfg.subtitulo;
+    ctx.fillText(sub, W / 2, 84);
+
+    if (lista.length === 0) {
+        ctx.fillStyle = cfg.corNome;
+        ctx.font = 'bold 24px sans-serif';
+        ctx.fillText('Nenhuma mensagem contabilizada', W / 2, H / 2);
+        ctx.fillStyle = cfg.corSubtitulo;
+        ctx.font = '16px sans-serif';
+        ctx.fillText('O placar comeca quando alguem manda mensagem no grupo', W / 2, H / 2 + 34);
+        return canvas.toBuffer('image/png');
+    }
+
+    const coresBorda = [cfg.corBordaTop1, cfg.corBordaTop2, cfg.corBordaTop3];
+    const inicioY = 130;
+    const linhaAltura = cfg.alturaLinha;
+    const margem = cfg.margemLateral;
+
+    lista.forEach((u, i) => {
+        const y = inicioY + i * linhaAltura;
+
+        // Card
+        ctx.fillStyle = i < 3 ? cfg.corCardTop3 : cfg.corCard;
+        ctx.beginPath();
+        ctx.roundRect(margem, y, W - margem * 2, linhaAltura - 10, cfg.raioCard);
+        ctx.fill();
+
+        // Borda lateral
+        ctx.fillStyle = i < 3 ? coresBorda[i] : cfg.corBordaNormal;
+        ctx.beginPath();
+        ctx.roundRect(margem, y, 6, linhaAltura - 10, 3);
+        ctx.fill();
+
+        // Posicao
+        if (cfg.mostrarPosicao) {
+            ctx.textAlign = 'left';
+            ctx.fillStyle = i < 3 ? coresBorda[i] : cfg.corBordaNormal;
+            ctx.font = `bold ${cfg.fontePosicao}px sans-serif`;
+            ctx.fillText(String(i + 1), margem + 30, y + 42);
+        }
+
+        // Nome
+        ctx.fillStyle = cfg.corNome;
+        ctx.font = `bold ${cfg.fonteNome}px sans-serif`;
+        ctx.textAlign = 'left';
+        const nome = (u.nome || 'Sem nome').slice(0, 28);
+        ctx.fillText(nome, margem + 90, y + 32);
+
+        // Msgs
+        if (cfg.mostrarMsgs) {
+            ctx.textAlign = 'right';
+            ctx.fillStyle = cfg.corMsgs;
+            ctx.font = `bold ${cfg.fonteMsgs}px sans-serif`;
+            ctx.fillText(`${u.mensagens} msgs`, W - margem - 30, y + 42);
+        }
+    });
+
+    // Rodape
+    if (cfg.mostrarRodape) {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = cfg.corRodape;
+        ctx.font = `${cfg.fonteRodape}px sans-serif`;
+        const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+        ctx.fillText(`Atualizado em ${agora} • ${cfg.rodapeTexto}`, W / 2, H - 30);
+    }
+
+    return canvas.toBuffer('image/png');
+}
+    const lista = [...usuarios]
+        .sort((a, b) => b.mensagens - a.mensagens)
+        .slice(0, 10);
+
+    const W = 720;
+    const H = 880;
+    const canvas = createCanvas(W, H);
+    const ctx = canvas.getContext('2d');
+
+    // Fundo gradiente escuro
+    const grad = ctx.createLinearGradient(0, 0, W, H);
+    grad.addColorStop(0, '#0b1220');
+    grad.addColorStop(1, '#111a2e');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Glow decorativo
+    const glow = ctx.createRadialGradient(W / 2, 80, 20, W / 2, 80, 500);
+    glow.addColorStop(0, 'rgba(56, 189, 248, 0.18)');
+    glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+
+    // Titulo
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.fillText('OS GURI • RANKING DE ATIVIDADE', W / 2, 56);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '16px sans-serif';
+    const sub = tituloExtra ? tituloExtra : 'Top 10 mais ativos do grupo';
+    ctx.fillText(sub, W / 2, 84);
+
+    if (lista.length === 0) {
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 24px sans-serif';
+        ctx.fillText('Nenhuma mensagem contabilizada', W / 2, H / 2);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '16px sans-serif';
+        ctx.fillText('O placar comeca quando alguem manda mensagem no grupo', W / 2, H / 2 + 34);
+        return canvas.toBuffer('image/png');
+    }
+
+    const cores = ['#fbbf24', '#cbd5e1', '#d97706', '#38bdf8', '#38bdf8', '#38bdf8', '#38bdf8', '#38bdf8', '#38bdf8', '#38bdf8'];
+    const inicioY = 130;
+    const linhaAltura = 68;
+
+    lista.forEach((u, i) => {
+        const y = inicioY + i * linhaAltura;
+
+        // Card da linha
+        ctx.fillStyle = i < 3 ? 'rgba(251, 191, 36, 0.08)' : 'rgba(255, 255, 255, 0.04)';
+        ctx.beginPath();
+        ctx.roundRect(40, y, W - 80, linhaAltura - 10, 16);
+        ctx.fill();
+
+        // Borda lateral colorida
+        ctx.fillStyle = cores[i] || '#38bdf8';
+        ctx.beginPath();
+        ctx.roundRect(40, y, 6, linhaAltura - 10, 3);
+        ctx.fill();
+
+        // Posicao
+        ctx.textAlign = 'left';
+        ctx.fillStyle = cores[i] || '#38bdf8';
+        ctx.font = 'bold 28px sans-serif';
+        ctx.fillText(String(i + 1), 70, y + 42);
+
+        // Nome
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 20px sans-serif';
+        const nome = (u.nome || 'Sem nome').slice(0, 28);
+        ctx.fillText(nome, 130, y + 32);
+
+        // Msgs
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = 'bold 22px sans-serif';
+        ctx.fillText(`${u.mensagens} msgs`, W - 70, y + 42);
+    });
+
+    // Rodape
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#64748b';
+    ctx.font = '14px sans-serif';
+    const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    ctx.fillText(`Atualizado em ${agora} • Contagem 24h`, W / 2, H - 30);
+
+    return canvas.toBuffer('image/png');
+}
+
 function gerarMensagemRanking(rk, tituloExtra = '') {
     const lista = Object.values(rk.usuarios)
         .sort((a, b) => b.mensagens - a.mensagens)
@@ -419,6 +678,63 @@ app.post('/api/login', (req, res) => {
     return res.status(401).json({ erro: 'Senha inválida' });
 });
 
+app.get('/api/ranking-config', verificarSenha, (req, res) => {
+    res.json(lerRankingConfig());
+});
+
+app.post('/api/ranking-config', verificarSenha, (req, res) => {
+    const cfg = { ...RANKING_CONFIG_PADRAO, ...(req.body || {}) };
+    salvarRankingConfig(cfg);
+    res.json({ ok: true });
+});
+
+app.get('/api/ranking-preview', verificarSenha, async (req, res) => {
+    try {
+        const rk = lerRanking();
+        let usuarios = Object.values(rk.usuarios || {});
+        if (usuarios.length === 0) {
+            usuarios = [
+                { id: '5511999990001@s.whatsapp.net', nome: 'Carlos Silva', mensagens: 187 },
+                { id: '5511999990002@s.whatsapp.net', nome: 'Marina Souza', mensagens: 142 },
+                { id: '5511999990003@s.whatsapp.net', nome: 'Pedro Oliveira', mensagens: 118 },
+                { id: '5511999990004@s.whatsapp.net', nome: 'Juliana Costa', mensagens: 96 },
+                { id: '5511999990005@s.whatsapp.net', nome: 'Rafael Almeida', mensagens: 74 },
+                { id: '5511999990006@s.whatsapp.net', nome: 'Beatriz Lima', mensagens: 63 },
+                { id: '5511999990007@s.whatsapp.net', nome: 'Lucas Ferreira', mensagens: 51 },
+                { id: '5511999990008@s.whatsapp.net', nome: 'Camila Rocha', mensagens: 42 },
+                { id: '5511999990009@s.whatsapp.net', nome: 'Bruno Martins', mensagens: 35 },
+                { id: '5511999990010@s.whatsapp.net', nome: 'Amanda Nogueira', mensagens: 29 }
+            ];
+        }
+        const buffer = gerarImagemRanking(usuarios);
+        res.set('Content-Type', 'image/png');
+        res.send(buffer);
+    } catch (e) {
+        res.status(500).json({ erro: e.message });
+    }
+});
+
+app.get('/api/ranking', verificarSenha, (req, res) => {
+    const rk = lerRanking();
+    const lista = Object.values(rk.usuarios || {})
+        .sort((a, b) => b.mensagens - a.mensagens)
+        .slice(0, 10)
+        .map((u, i) => ({
+            posicao: i + 1,
+            nome: u.nome || 'Sem nome',
+            mensagens: u.mensagens,
+            numeroMascarado: mascararNumero(u.id)
+        }));
+    res.json({
+        ativo: Boolean(rk.ativo),
+        grupoConectado: Boolean(rk.grupoId),
+        horaInicio: rk.horaInicio,
+        horaFim: rk.horaFim,
+        totalUsuarios: Object.keys(rk.usuarios || {}).length,
+        top: lista
+    });
+});
+
 app.get('/api/dados', verificarSenha, (req, res) => {
     const dados = lerDados();
     const listaSegura = calcularParticipantesComPeso(dados);
@@ -456,11 +772,23 @@ app.post('/api/iniciar-giro', verificarSenha, async (req, res) => {
     const { titulo, qtd } = req.body;
 
     if (sockGlobal && dados.grupoId) {
+        // Hash de auditoria: SHA-256 da urna embaralhada + timestamp
+        // O cliente gera a mesma urna (mesma semente? nao — a urna e gerada no cliente).
+        // Aqui geramos um hash do estado atual dos participantes + timestamp para prova de existencia.
+        const snapshot = JSON.stringify({
+            participantes: calcularParticipantesComPeso(dados).map(p => ({ id: p.id, peso: p.peso })),
+            timestamp: Date.now(),
+            titulo: titulo || ''
+        });
+        const hashAuditoria = crypto.createHash('sha256').update(snapshot).digest('hex').slice(0, 16);
+
         const msgAviso = `🎡 *GIRANDO A ROLETA AGORA!*\n`
             + `${titulo ? `🎁 *Prêmio:* ${titulo}\n` : ''}`
-            + `🏆 *Vagas:* ${qtd || 1}\n\n`
+            + `🏆 *Vagas:* ${qtd || 1}\n`
+            + `🔒 *Hash de auditoria:* \`${hashAuditoria}\`\n\n`
             + `_Aguarde o vídeo oficial com o resultado..._`;
         await enviarSeguro(dados.grupoId, { text: msgAviso });
+        registrarLog('AUDITORIA', `Giro iniciado | Hash: ${hashAuditoria} | Snapshot: ${snapshot}`);
     }
 
     res.json({ ok: true });
@@ -724,6 +1052,7 @@ async function iniciarBot() {
 • *!ativarranking* — Liga placar de 1h30 em 1h30 no grupo
 • *!desativarranking* — Pausa o envio automático
 • *!ranking* — Mostra o Top 10 mais ativos agora
+• *!rankingteste* — Preview da imagem do ranking (não polui o grupo)
 • *!horarioranking 08 23* — Define janela de envio (pausa madrugada)
 • *!diasranking 0,1,2,3,4,5,6* — Define dias ativos (0=Dom..6=Sáb)
 • *!zerarranking* — Zera o placar da temporada
@@ -1016,10 +1345,135 @@ async function iniciarBot() {
                 return;
             }
 
+            // ---- DESCLASSIFICAR / BLACKLIST ----
+            if (ehGrupo && cmd.startsWith('!desclassificar')) {
+                const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+                const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
+                if (!alvoId) {
+                    await enviarSeguro(chatId, { text: '⚠️ Responda a mensagem da pessoa ou marque `@pessoa` para usar `!desclassificar`.' });
+                    return;
+                }
+                const dados = lerDados();
+                const antes = dados.participantes.length;
+                dados.participantes = dados.participantes.filter(p => p.id !== alvoId);
+                if (dados.participantes.length === antes) {
+                    await enviarSeguro(chatId, { text: 'ℹ️ Essa pessoa não está inscrita no sorteio atual.' });
+                    return;
+                }
+                salvarDados(dados);
+                const numLimpo = alvoId.split('@')[0];
+                await enviarSeguro(chatId, {
+                    text: `🚫 @${numLimpo} foi *desclassificado* do sorteio atual.`,
+                    mentions: [alvoId]
+                });
+                return;
+            }
+
+            if (ehGrupo && (cmd.startsWith('!blacklist') || cmd.startsWith('!bl'))) {
+                const seg = lerSeguranca();
+                const partes = cmd.split(' ');
+                const sub = partes[1] || '';
+                const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+                const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
+
+                if (sub === 'list' || sub === 'lista' || cmd === '!blacklist' || cmd === '!bl') {
+                    if (seg.blacklist.length === 0) {
+                        await enviarSeguro(chatId, { text: '✅ *Blacklist vazia.* Ninguém bloqueado.' });
+                        return;
+                    }
+                    const linhas = seg.blacklist.map((jid, i) => `${i + 1}. @${jid.split('@')[0]}`).join('\n');
+                    await enviarSeguro(chatId, {
+                        text: `🚫 *BLACKLIST DO SORTEIO* (${seg.blacklist.length})\n\n${linhas}`,
+                        mentions: seg.blacklist
+                    });
+                    return;
+                }
+
+                if (sub === 'add' || sub === 'adicionar' || sub === 'on') {
+                    if (!alvoId) {
+                        await enviarSeguro(chatId, { text: '⚠️ Marque `@pessoa` ou responda a mensagem para adicionar à blacklist.' });
+                        return;
+                    }
+                    if (seg.blacklist.includes(alvoId)) {
+                        await enviarSeguro(chatId, { text: `ℹ️ @${alvoId.split('@')[0]} já está na blacklist.`, mentions: [alvoId] });
+                        return;
+                    }
+                    seg.blacklist.push(alvoId);
+                    salvarSeguranca(seg);
+                    // Remove da urna atual tambem
+                    const dados = lerDados();
+                    dados.participantes = dados.participantes.filter(p => p.id !== alvoId);
+                    salvarDados(dados);
+                    await enviarSeguro(chatId, {
+                        text: `🚫 @${alvoId.split('@')[0]} adicionado à *blacklist*. Não poderá mais participar dos sorteios.`,
+                        mentions: [alvoId]
+                    });
+                    return;
+                }
+
+                if (sub === 'remove' || sub === 'remover' || sub === 'off') {
+                    if (!alvoId) {
+                        await enviarSeguro(chatId, { text: '⚠️ Marque `@pessoa` ou responda a mensagem para remover da blacklist.' });
+                        return;
+                    }
+                    const idx = seg.blacklist.indexOf(alvoId);
+                    if (idx === -1) {
+                        await enviarSeguro(chatId, { text: `ℹ️ @${alvoId.split('@')[0]} não está na blacklist.`, mentions: [alvoId] });
+                        return;
+                    }
+                    seg.blacklist.splice(idx, 1);
+                    salvarSeguranca(seg);
+                    await enviarSeguro(chatId, {
+                        text: `✅ @${alvoId.split('@')[0]} removido da blacklist.`,
+                        mentions: [alvoId]
+                    });
+                    return;
+                }
+
+                await enviarSeguro(chatId, { text: '⚠️ Use: *!blacklist list*, *!blacklist add @pessoa* ou *!blacklist remove @pessoa*.' });
+                return;
+            }
+
             // ---- COMANDOS DO RANKING ----
             if (cmd === '!ranking') {
                 const rk = lerRanking();
                 await enviarSeguro(destino, gerarMensagemRanking(rk));
+                return;
+            }
+
+            if (cmd === '!rankingteste') {
+                // Usa dados reais se existirem; senao, gera fake para preview
+                const rk = lerRanking();
+                let usuarios = Object.values(rk.usuarios || {});
+                let fake = false;
+                if (usuarios.length === 0) {
+                    fake = true;
+                    usuarios = [
+                        { id: '5511999990001@s.whatsapp.net', nome: 'Carlos Silva', mensagens: 187 },
+                        { id: '5511999990002@s.whatsapp.net', nome: 'Marina Souza', mensagens: 142 },
+                        { id: '5511999990003@s.whatsapp.net', nome: 'Pedro Oliveira', mensagens: 118 },
+                        { id: '5511999990004@s.whatsapp.net', nome: 'Juliana Costa', mensagens: 96 },
+                        { id: '5511999990005@s.whatsapp.net', nome: 'Rafael Almeida', mensagens: 74 },
+                        { id: '5511999990006@s.whatsapp.net', nome: 'Beatriz Lima', mensagens: 63 },
+                        { id: '5511999990007@s.whatsapp.net', nome: 'Lucas Ferreira', mensagens: 51 },
+                        { id: '5511999990008@s.whatsapp.net', nome: 'Camila Rocha', mensagens: 42 },
+                        { id: '5511999990009@s.whatsapp.net', nome: 'Bruno Martins', mensagens: 35 },
+                        { id: '5511999990010@s.whatsapp.net', nome: 'Amanda Nogueira', mensagens: 29 }
+                    ];
+                }
+                try {
+                    const buffer = gerarImagemRanking(usuarios, fake ? 'PREVIEW (dados fake)' : 'TESTE (dados reais)');
+                    await enviarSeguro(destino, {
+                        image: buffer,
+                        mimetype: 'image/png',
+                        caption: fake
+                            ? '📊 *RANKING DE ATIVIDADE — PREVIEW*\n_Dados fake para você ver como vai ficar._'
+                            : '📊 *RANKING DE ATIVIDADE — TESTE*\n_Dados reais do ranking atual._'
+                    });
+                } catch (e) {
+                    registrarLog('ERRO', `Falha ao gerar imagem do ranking teste: ${e.message}`);
+                    await enviarSeguro(destino, { text: `⚠️ Falha ao gerar imagem: ${e.message}` });
+                }
                 return;
             }
 
