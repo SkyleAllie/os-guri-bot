@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Os Guri • Roleta Oficial</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="ambient-light"></div>
+
+  <!-- TELA DE LOGIN -->
+  <div class="panel login-card" id="loginScreen">
+    <div class="chip">🔒 ACESSO RESTRITO</div>
+    <h2>Os Guri • Roleta Oficial</h2>
+    <p>Área exclusiva da administração.</p>
+    <input type="password" id="senhaInput" placeholder="Senha da equipe..." onkeydown="if(event.key==='Enter') fazerLogin()">
+    <button class="btn-primary full" onclick="fazerLogin()">Entrar no Painel</button>
+    <span class="error-text" id="loginErro"></span>
+  </div>
+
+  <!-- PAINEL PRINCIPAL -->
+  <div class="panel main-card" id="appScreen" style="display:none;">
+    <header>
+      <div>
+        <div class="badges-row">
+          <span class="chip">CRYPTO RNG</span>
+          <span class="chip secondary" id="grupoBadge">⚠️ Grupo não vinculado</span>
+        </div>
+        <h1>🎡 Roleta de Sorteios</h1>
+      </div>
+      <div class="header-right">
+        <button class="btn-icon" id="btnSom" onclick="alternarSom()" title="Som">🔊</button>
+        <div id="statusBadge" class="status-pill off">Carregando...</div>
+      </div>
+    </header>
+
+    <div class="metrics-grid">
+      <div class="metric-box">
+        <span class="metric-title">Participantes</span>
+        <strong class="metric-num" id="total">0</strong>
+      </div>
+      <div class="metric-box">
+        <span class="metric-title">Tickets na Urna</span>
+        <strong class="metric-num accent2" id="totalTickets">0</strong>
+      </div>
+      <div class="metric-box">
+        <span class="metric-title">Ganhadores</span>
+        <input type="number" id="qtd" value="1" min="1" max="20" class="metric-input">
+      </div>
+    </div>
+
+    <div class="actions-grid">
+      <button class="btn-open" onclick="mudarStatus(true, false)">🟢 Abrir Fila</button>
+      <button class="btn-stealth" onclick="mudarStatus(true, true)">🤫 Silencioso</button>
+      <button class="btn-close" onclick="mudarStatus(false, false)">🔴 Fechar Fila</button>
+      <button class="btn-clear" onclick="limparLista()">🗑️ Zerar</button>
+    </div>
+
+    <div class="draw-bar">
+      <input type="text" id="titulo" placeholder="Prêmio (ex: VIP, Pix R$ 20, Cargo...)">
+      <button class="btn-primary" id="btnSortear" onclick="girarRoleta()">🎡 Girar & Gravar</button>
+    </div>
+
+    <label class="checkbox-row">
+      <input type="checkbox" id="chkRemover" checked>
+      <span>Remover ganhador(es) após publicar (evita ganhar 2x seguidas)</span>
+    </label>
+
+    <!-- PALCO DA ROLETA VISUAL + GRAVAÇÃO -->
+    <div class="wheel-wrapper">
+      <div class="rec-indicator" id="recBadge" style="display:none;">🔴 GRAVANDO VÍDEO</div>
+      <canvas id="wheelCanvas" width="600" height="600"></canvas>
+    </div>
+
+    <!-- BOTÕES PÓS-SORTEIO -->
+    <div class="post-actions" id="postActions" style="display:none;">
+      <a id="btnDownloadVideo" class="btn-video" download="sorteio-os-guri.webm">⬇️ Baixar Vídeo da Roleta</a>
+      <button class="btn-whatsapp" onclick="enviarGrupo()">📢 Mandar Resultado no Grupo</button>
+    </div>
+
+    <div class="queue-box">
+      <div class="queue-header">
+        <h3>👥 Inscritos (Top 5 Mais Ativos = ⚡ 2x Chances)</h3>
+        <span class="privacy-tag">🛡️ Privacidade ativa</span>
+      </div>
+      <ul id="lista"></ul>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
