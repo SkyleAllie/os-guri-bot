@@ -86,6 +86,12 @@
     "553384567954@s.whatsapp.net": {
       "conquistas": [],
       "nome": "Sulliver"
+    },
+    "553799380652@s.whatsapp.net": {
+      "conquistas": [
+        "primeira_msg"
+      ],
+      "nome": "Lucas Felipe"
     }
   },
   "dias": {
@@ -138,6 +144,9 @@
       "2026-12-19"
     ],
     "553384567954@s.whatsapp.net": [
+      "2026-12-19"
+    ],
+    "553799380652@s.whatsapp.net": [
       "2026-12-19"
     ]
   }
