@@ -19,3 +19,4 @@ logs/
 ranking.json
 seguranca.json
 sorteio.json
+*.bak*
