@@ -1,3 +1,38 @@
+let reconnectAttempts = 0;
+import qrcode from 'qrcode-terminal';
+import { registrarMensagem, gerarInsights } from './analytics.js';
+process.on("unhandledRejection", (err) => { console.error("[ERRO FATAL]", err); process.exit(1); });
+
+// Wrapper seguro para evitar bug de rename no Android/Termux
+async function safeAuthState(dir) {
+    const { state, saveCreds } = await useMultiFileAuthState(dir);
+    
+    // Sobrescreve saveCreds com versão segura
+    const originalSave = saveCreds;
+    const safeSave = async () => {
+        try {
+            await originalSave();
+        } catch (e) {
+            if (e.code === 'ENOENT' && e.syscall === 'rename') {
+                console.log('[AUTH] Fallback: Usando copy+delete para salvar credenciais');
+                // Tenta salvar manualmente se o rename falhar
+                const fs = await import('fs');
+                const path = await import('path');
+                const tmpFile = path.join(dir, 'creds.json.tmp');
+                const finalFile = path.join(dir, 'creds.json');
+                if (fs.existsSync(tmpFile)) {
+                    fs.copyFileSync(tmpFile, finalFile);
+                    fs.unlinkSync(tmpFile);
+                }
+            } else {
+                throw e;
+            }
+        }
+    };
+    
+    return { state, saveCreds: safeSave };
+}
+
 import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import express from 'express';
@@ -980,26 +1015,86 @@ app.listen(3000, '0.0.0.0', () => {
 
 // ================= BOT WHATSAPP =================
 async function iniciarBot() {
-    const { state, saveCreds } = await useMultiFileAuthState('sessao_auth');
-    const { version } = await fetchLatestBaileysVersion();
+    console.log('[INIT] Função iniciarBot chamada');
+    reconnectAttempts = 0; // Reseta contador ao iniciar manualmente
+    console.log('[INIT] Chamando safeAuthState...');
+    const { state, saveCreds } = await safeAuthState('/data/data/com.termux/files/home/meu-bot/sessao_auth');
+    console.log('[INIT] AuthState carregado com sucesso');
+    // Versão fixa para evitar falha de rede na inicialização (v2.3000.1015901412 é estável)
 
+    console.log('[INIT] Criando socket Baileys...');
+    let version; try { const { fetchLatestBaileysVersion } = await import("@whiskeysockets/baileys"); const latest = await fetchLatestBaileysVersion(); version = latest.version; } catch (e) { console.log("[INIT] Falha ao buscar versão:", e.message); }
+    console.log('[INIT] Usando versão fixa:', version);
+    
     const sock = makeWASocket({
         version,
         logger: pino({ level: 'silent' }),
         auth: state,
-        printQRInTerminal: false
+        printQRInTerminal: true // Força QR no terminal se falhar visualmente
     });
 
     sockGlobal = sock;
+    
+    console.log('[EVENTS] Registrando eventos...');
+    
+    // Captura erros de socket brutos
+    sock.ws.on('CB:call', () => {}); // Ignora chamadas
+    
+    sock.ev.on('connection.update', async (update) => {
+        const { connection, lastDisconnect, qr } = update;
+        
+        if (qr) {
+            console.log('\n========================================');
+            console.log('[QR CODE] ESCANEIE COM SEU WHATSAPP:');
+            try { 
+                qrcode.generate(qr, { small: true }); 
+            } catch(e) { 
+                console.log('QR Code (texto):', qr); 
+            }
+            console.log('========================================\n');
+        }
+        
+        if (connection === 'connecting') {
+            console.log('[STATUS] 🔄 Tentando conectar ao WhatsApp...');
+        } else if (connection === 'open') {
+            console.log('[STATUS] ✅ SUCESSO! Bot conectado.');
+            registrarLog('CONEXAO', 'Bot conectado');
+        } else if (connection === 'close') {
+            const error = lastDisconnect?.error;
+            const reason = error?.output?.statusCode;
+            const message = error?.message || 'Sem mensagem';
+            
+            console.log(`[STATUS] ❌ Falha na conexão.`);
+            console.log(`[DEBUG] Motivo (Código): ${reason}`);
+            console.log(`[DEBUG] Mensagem de Erro: ${message}`);
+            
+            if (reason !== DisconnectReason.loggedOut) {
+                console.log('[STATUS] ⏳ Reconectando em 10 segundos...');
+                setTimeout(iniciarBot, 10000);
+            } else {
+                console.log('[ERRO] Sessão expirada. Reinicie o bot.');
+            }
+        }
+    });
+
+    sock.ev.on('creds.update', saveCreds);
     sock.ev.on('creds.update', saveCreds);
 
-    sock.ev.on('connection.update', (update) => {
-        const { connection, lastDisconnect } = update;
+    sock.ev.on('connection.update', async (update) => {
+        const { connection, lastDisconnect, qr } = update;
+        
+        if (qr) {
+            console.log('[QR CODE] Escaneie agora:');
+            // Aqui normalmente usamos qrcode-terminal, mas vamos simplificar
+            qrcode.generate(qr, { small: true });
+        }
+        
         if (connection === 'close') {
             const deveReconectar = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
             if (deveReconectar) iniciarBot();
         } else if (connection === 'open') {
             registrarLog('CONEXAO', 'Bot conectado aos servidores do WhatsApp');
+        } else if (connection === 'connecting') {
         }
     });
 
@@ -1034,6 +1129,11 @@ async function iniciarBot() {
             ? (msg.key.participantAlt || msg.key.participant)
             : (msg.key.remoteJidAlt || chatId);
         const nomeContato = msg.pushName || 'Participante';
+
+        // Registra mensagem para analytics (apenas grupos, não do bot)
+        if (ehGrupo && !msg.key.fromMe) {
+            registrarMensagem(chatId, participanteId, Number(msg.messageTimestamp || 0) * 1000);
+        }
 
         // ================= MODERAÇÃO AUTOMÁTICA EM GRUPOS =================
         if (ehGrupo && !autorizado && !msg.key.fromMe && participanteId) {
@@ -1153,6 +1253,7 @@ async function iniciarBot() {
         }
 
         // ================= COMANDO PÚBLICO: !menu =================
+        console.log('[DEBUG MENU] cmd:', cmd, '| ehGrupo:', ehGrupo, '| chatId:', chatId);
         if (ehGrupo && (cmd === '!menu' || cmd === '!comandos')) {
             const menuPublico = `🤖 *OS GURI BOT — MENU PÚBLICO* 🤖
 
@@ -1175,6 +1276,17 @@ async function iniciarBot() {
 
 _Use !menuadm para ver comandos de admin._`;
             await enviarSeguro(chatId, { text: menuPublico });
+            return;
+        }
+
+        // ================= COMANDO PÚBLICO: !insights =================
+        if (ehGrupo && (cmd === '!insights' || cmd === '!analytics')) {
+            const args = texto.toLowerCase().split(' ');
+            const periodo = args.includes('hoje') ? 'hoje' : 
+                           args.includes('mes') ? 'mes' : 
+                           args.includes('ano') ? 'ano' : 'semana';
+            const relatorio = gerarInsights(chatId, periodo);
+            await enviarSeguro(chatId, { text: relatorio });
             return;
         }
 

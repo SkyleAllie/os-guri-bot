@@ -1,25 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/bash
-
-# 1. Impede o Android de matar o Termux por economia de bateria
 termux-wake-lock
-
 cd ~/meu-bot
 
-# 2. Limpeza preventiva: mata qualquer node antigo para evitar porta 3000 ocupada
-pkill -f "node index.js" 2>/dev/null
-sleep 2
+# Limpa arquivos temporários corrompidos antes de iniciar
+rm -f sessao_auth/*.tmp 2>/dev/null
 
-# 3. Verifica dependências críticas antes de subir
-if ! command -v ffmpeg &> /dev/null; then
-    echo "⚠️ FFmpeg não encontrado! Instalando..."
-    pkg install -y ffmpeg
-fi
+# Inicia com PM2 configurado para parar após 5 falhas consecutivas
+pm2 start index.js --name meu-bot \
+  --max-restarts=5 \
+  --restart-delay=10000 \
+  --exp-backoff-restart-delay=5000 \
+  --log-date-format="YYYY-MM-DD HH:mm:ss"
 
-# 4. Inicia o bot diretamente no Node (mais leve que PM2 no celular)
-echo "🚀 Iniciando OS GURI BOT..."
-nohup node index.js > bot.log 2>&1 &
-
-# 5. Salva o PID para controle futuro
-echo $! > .bot.pid
-echo "✅ Bot iniciado com PID $(cat .bot.pid)"
-echo "📋 Logs em tempo real: tail -f bot.log"
+echo "✅ Bot iniciado com proteção contra loop infinito"
