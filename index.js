@@ -38,6 +38,30 @@ const VERSAO_WA_FALLBACK = [2, 3000, 1015901412];
 const FLUSH_INTERVAL_MS = 10000;
 const MAX_MEDIA_FIG_BYTES = 15 * 1024 * 1024;
 const confirmacaoReset = new Map();
+let timerUltimoAto = null;
+
+function limparTimerUltimoAto() {
+    if (timerUltimoAto) { clearTimeout(timerUltimoAto); timerUltimoAto = null; }
+}
+
+async function finalizarUltimoAto(motivoManual = false) {
+    limparTimerUltimoAto();
+    const dados = lerDados();
+    const chatAlvo = dados.ultimoAtoGrupoId || dados.grupoId || lerRanking().grupoId;
+    if (!dados.ultimoAtoAte) return false;
+    dados.ultimoAtoAte = 0;
+    dados.ultimoAtoGrupoId = '';
+    salvarDados(dados, true);
+    try { flushCachesPendentes(); } catch (_) {}
+    if (chatAlvo && sockGlobal) {
+        await enviarSeguro(chatAlvo, {
+            text: motivoManual
+                ? '🔒 *ÚLTIMO ATO ENCERRADO MANUALMENTE!*\n\nAnti-flood voltou, figurinhas pararam de contar e os pontos voltaram ao normal.'
+                : '🔥 *ÚLTIMO ATO ENCERRADO!* 🔥\n\nOs 3 minutos de caos acabaram! Anti-flood voltou, figurinhas não contam mais e os pontos voltaram ao normal.'
+        });
+    }
+    return true;
+}
 
 if (!fs.existsSync(PASTA_LOGS)) fs.mkdirSync(PASTA_LOGS, { recursive: true });
 
@@ -1365,11 +1389,54 @@ const schedulerInterval = setInterval(async () => {
         }
 
         const dados = lerDados();
+        if (dados.ultimoAtoAte && agoraMs >= dados.ultimoAtoAte) {
+            await finalizarUltimoAto(false);
+        }
+
+        // Programacao automatica de toda segunda-feira: entrega conquistas e reseta os dois rankings
         try {
-            const avSem = fecharSemana(lerRanking, false);
-            const chSem = lerRanking().grupoId || dados.grupoId;
-            if (avSem && chSem && sockGlobal) await enviarSeguro(chSem, avSem);
-        } catch (e) { registrarLog('ERRO', 'Fechar semana: ' + e.message); }
+            const { diaSemana: diaSeg, dataStr: dataSeg } = obterHoraSPPartes();
+            const rkSeg = lerRanking();
+            if (diaSeg === 1 && rkSeg.ultimaSegundaResetada !== dataSeg) {
+                const chatSeg = rkSeg.grupoId || dados.grupoId;
+                const cSeg = lerConquistas();
+                const entregues = [];
+
+                const listaMsgsSeg = Object.values(rkSeg.usuarios || {}).sort((a, b) => (b.mensagens || 0) - (a.mensagens || 0));
+                if (listaMsgsSeg[0] && listaMsgsSeg[0].mensagens > 0) {
+                    if (darConquista(cSeg, listaMsgsSeg[0].id, 'top1')) entregues.push({ id: listaMsgsSeg[0].id, conq: 'top1' });
+                }
+                listaMsgsSeg.slice(0, 3).forEach(u => {
+                    if (u.mensagens > 0 && darConquista(cSeg, u.id, 'top3')) entregues.push({ id: u.id, conq: 'top3' });
+                });
+
+                const listaXpSeg = listaRankingSemanal(lerRanking);
+                if (listaXpSeg[0] && listaXpSeg[0].mensagens > 0) {
+                    if (darConquista(cSeg, listaXpSeg[0].id, 'top1')) entregues.push({ id: listaXpSeg[0].id, conq: 'top1' });
+                }
+                listaXpSeg.slice(0, 3).forEach(u => {
+                    if (u.mensagens > 0 && darConquista(cSeg, u.id, 'top3')) entregues.push({ id: u.id, conq: 'top3' });
+                });
+                if (entregues.length > 0) salvarConquistas(cSeg, true);
+
+                const avSem = fecharSemana(lerRanking, true);
+                rkSeg.usuarios = {};
+                rkSeg.rankingsFechados = false;
+                rkSeg.ultimaSegundaResetada = dataSeg;
+                salvarRanking(rkSeg, true);
+
+                if (chatSeg && sockGlobal) {
+                    if (avSem) await enviarSeguro(chatSeg, avSem);
+                    for (const item of entregues) {
+                        await notificarNovasConquistas(chatSeg, item.id, [item.conq]);
+                    }
+                    await enviarSeguro(chatSeg, {
+                        text: '🔄 *SEGUNDA-FEIRA: RANKINGS RESETADOS!*\n\nO ranking de mensagens e o ranking semanal de XP foram zerados para a nova semana (e estão abertos!).'
+                    });
+                }
+                registrarLog('RANKING', `Reset automatico de segunda-feira executado (${dataSeg})`);
+            }
+        } catch (e) { registrarLog('ERRO', 'Reset segunda-feira: ' + e.message); }
         if (dados.horaDouradaAte && agoraMs > dados.horaDouradaAte) {
             dados.horaDouradaAte = 0;
             salvarDados(dados, true);
@@ -1379,7 +1446,7 @@ const schedulerInterval = setInterval(async () => {
         }
 
         try {
-            const novasRank = verificarConquistasRanking();
+            const novasRank = lerRanking().rankingsFechados ? {} : verificarConquistasRanking();
             const chatRank = lerRanking().grupoId || dados.grupoId;
             if (chatRank && sockGlobal && novasRank && Object.keys(novasRank).length > 0) {
                 for (const [uid, listaIds] of Object.entries(novasRank)) {
@@ -1391,7 +1458,7 @@ const schedulerInterval = setInterval(async () => {
         }
 
         const rk = lerRanking();
-        if (!rk.ativo || !rk.grupoId || !sockGlobal) return;
+        if (!rk.ativo || rk.rankingsFechados || !rk.grupoId || !sockGlobal) return;
 
         const { hora, minuto, diaSemana, dataStr } = obterHoraSPPartes();
         if (minuto !== 0 && minuto !== 30) return;
@@ -1991,7 +2058,9 @@ async function iniciarBot() {
             : (msg.key.remoteJidAlt || chatId);
         const nomeContato = msg.pushName || 'Participante';
 
-        if (ehGrupo && !msg.key.fromMe && participanteId && ehMensagemReal(msg)) {
+        const dadosUA = lerDados();
+        const noUltimoAtoPre = Boolean(dadosUA.ultimoAtoAte && Date.now() < dadosUA.ultimoAtoAte && (!dadosUA.ultimoAtoGrupoId || dadosUA.ultimoAtoGrupoId === chatId));
+        if (ehGrupo && !msg.key.fromMe && participanteId && ehMensagemReal(msg) && !noUltimoAtoPre) {
             registrarMensagem(chatId, participanteId, Number(msg.messageTimestamp || 0) * 1000);
         }
 
@@ -3208,6 +3277,129 @@ async function iniciarBot() {
                 return;
             }
 
+            if (cmd === '!darconquista' || cmd.startsWith('!darconquista ')) {
+                const ctxDc = extrairContextInfo(msg);
+                const rawAlvoDc = ctxDc?.mentionedJid?.[0] || ctxDc?.participant;
+                const partesDc = texto.trim().split(/\s+/).slice(1).filter(p => !p.startsWith('@'));
+                const buscaDc = (partesDc.join(' ') || '').toLowerCase().trim();
+
+                if (!rawAlvoDc || !buscaDc) {
+                    const listaIds = CONQUISTAS.map((k, i) => `${i + 1}. *${k.id}* — ${k.nome}`).join('\n');
+                    await enviarSeguro(destino, {
+                        text: `🏆 *DAR CONQUISTA MANUAL*\nUse: *!darconquista @pessoa <id_ou_numero>* _(ou responda a msg)_\n\n${listaIds}`
+                    });
+                    return;
+                }
+
+                let conqAchada = null;
+                const numIdx = parseInt(buscaDc, 10);
+                if (!isNaN(numIdx) && String(numIdx) === buscaDc && CONQUISTAS[numIdx - 1]) {
+                    conqAchada = CONQUISTAS[numIdx - 1];
+                } else {
+                    conqAchada = CONQUISTAS.find(k => k.id.toLowerCase() === buscaDc || k.nome.toLowerCase().includes(buscaDc));
+                }
+
+                if (!conqAchada) {
+                    await enviarSeguro(destino, { text: `⚠️ Conquista "${buscaDc}" não encontrada. Mande *!darconquista* para ver os IDs.` });
+                    return;
+                }
+
+                const alvoDc = await resolverJidReal(sock, chatId, rawAlvoDc).catch(() => rawAlvoDc);
+                const cDc = lerConquistas();
+                const deu = darConquista(cDc, alvoDc, conqAchada.id);
+                salvarConquistas(cDc, true);
+                if (deu) {
+                    await notificarNovasConquistas(chatId, alvoDc, [conqAchada.id]);
+                    registrarLog('CONQUISTA', `Admin deu ${conqAchada.id} manualmente para ${alvoDc}`);
+                } else {
+                    await enviarSeguro(destino, { text: `ℹ️ Essa pessoa já possui a conquista *${conqAchada.nome}*.` });
+                }
+                return;
+            }
+
+            if (ehGrupo && (cmd === '!ultimoato' || cmd === '!ultimo_ato')) {
+                const rkUa = lerRanking();
+                if (rkUa.rankingsFechados) {
+                    await enviarSeguro(chatId, { text: '⚠️ Os rankings estão fechados! Use *!abrirrankings* primeiro antes de iniciar o Último Ato.' });
+                    return;
+                }
+                const dadosUa = lerDados();
+                if (dadosUa.ultimoAtoAte && Date.now() < dadosUa.ultimoAtoAte) {
+                    const restUa = Math.ceil((dadosUa.ultimoAtoAte - Date.now()) / 1000);
+                    await enviarSeguro(chatId, { text: `🔥 O *Último Ato* já está ativo (restam *${restUa}s*)! Use *!fecharultimoato* para encerrar.` });
+                    return;
+                }
+                limparTimerUltimoAto();
+                dadosUa.ultimoAtoAte = Date.now() + 3 * 60 * 1000;
+                dadosUa.ultimoAtoGrupoId = chatId;
+                if (!dadosUa.grupoId) dadosUa.grupoId = chatId;
+                if (!rkUa.grupoId) { rkUa.grupoId = chatId; salvarRanking(rkUa, true); }
+                salvarDados(dadosUa, true);
+
+                timerUltimoAto = setTimeout(() => {
+                    finalizarUltimoAto(false).catch(e => registrarLog('ERRO', 'Timer ultimoato: ' + e.message));
+                }, 3 * 60 * 1000);
+                if (timerUltimoAto.unref) timerUltimoAto.unref();
+
+                await enviarSeguro(chatId, {
+                    text: '🔥⚡ *ÚLTIMO ATO INICIADO — 3 MINUTOS DE CAOS!* ⚡🔥\n\nDurante os próximos *3 minutos*:\n• 💬 *Spam liberado* (sem anti-flood!)\n• 🎨 *Figurinhas estão contando!*\n• ✨ *2x Mensagens* e *2x XP* em tudo!\n• 📊 *Não polui o !insights*\n\n_Valendo AGORA! (Admin fecha antes com !fecharultimoato)_'
+                });
+                registrarLog('EVENTO', `Ultimo Ato (3 min) iniciado em ${chatId}`);
+                return;
+            }
+
+            if (cmd === '!fecharultimoato' || cmd === '!fimultimoato' || cmd === '!pararultimoato') {
+                const fechou = await finalizarUltimoAto(true);
+                if (!fechou) {
+                    await enviarSeguro(destino, { text: 'ℹ️ O Último Ato não está ativo no momento.' });
+                }
+                return;
+            }
+
+            if (cmd === '!fecharrankings' || cmd === '!fecharranking' || cmd === '!fechartodoranking') {
+                const rkFr = lerRanking();
+                rkFr.rankingsFechados = true;
+                salvarRanking(rkFr, true);
+                const dFr = lerDados();
+                if (dFr.ultimoAtoAte) {
+                    limparTimerUltimoAto();
+                    dFr.ultimoAtoAte = 0;
+                    dFr.ultimoAtoGrupoId = '';
+                    salvarDados(dFr, true);
+                }
+                try { flushCachesPendentes(); } catch (_) {}
+                await enviarSeguro(destino, {
+                    text: '🔒 *OS DOIS RANKINGS FORAM FECHADOS!* 🔒\n\nA contagem de mensagens e de XP está *100% encerrada*.\n_Mensagens enviadas a partir de agora não contam mais nada! (Use !abrirrankings para reabrir)_'
+                });
+                registrarLog('RANKING', 'Rankings (Mensagens e XP) fechados pelo admin');
+                return;
+            }
+
+            if (cmd === '!abrirrankings' || cmd === '!abrirranking') {
+                const rkAr = lerRanking();
+                rkAr.rankingsFechados = false;
+                if (ehGrupo && !rkAr.grupoId) rkAr.grupoId = chatId;
+                salvarRanking(rkAr, true);
+                await enviarSeguro(destino, {
+                    text: '🟢 *OS DOIS RANKINGS FORAM REABERTOS!* 🟢\n\nA contagem de mensagens e de XP voltou a valer normalmente!'
+                });
+                registrarLog('RANKING', 'Rankings (Mensagens e XP) reabertos pelo admin');
+                return;
+            }
+
+            if (cmd === '!resetrankings' || cmd === '!zerarrankings' || cmd === '!resetranking') {
+                const rkRr = lerRanking();
+                rkRr.usuarios = {};
+                rkRr.rankingsFechados = false;
+                salvarRanking(rkRr, true);
+                iniciarSemana(lerRanking);
+                await enviarSeguro(destino, {
+                    text: '🧹 *OS DOIS RANKINGS FORAM RESETADOS!*\n\nPlacar de mensagens e placar semanal de XP zerados (e abertos!).'
+                });
+                registrarLog('RANKING', 'Reset manual dos dois rankings executado');
+                return;
+            }
+
             if (cmd === '!zerarranking') {
                 const rk = lerRanking();
                 rk.usuarios = {};
@@ -3342,24 +3534,27 @@ async function iniciarBot() {
                 conteudoMsg?.pinInChatMessage ||
                 conteudoMsg?.keepInChatMessage
             );
+            const noUltimoAto = Boolean(dados.ultimoAtoAte && Date.now() < dados.ultimoAtoAte && (!dados.ultimoAtoGrupoId || dados.ultimoAtoGrupoId === chatId));
+            const pontosRk = (naHoraDourada || noUltimoAto) ? 2 : 1;
             const ehMensagemRanking = Boolean(
-                !ehFigurinha &&
+                (noUltimoAto || !ehFigurinha) &&
                 !ehNaoMensagem &&
                 (
                     conteudoMsg?.conversation ||
                     conteudoMsg?.extendedTextMessage?.text ||
                     conteudoMsg?.imageMessage?.caption ||
                     conteudoMsg?.videoMessage?.caption ||
-                    conteudoMsg?.documentMessage?.caption
+                    conteudoMsg?.documentMessage?.caption ||
+                    (noUltimoAto && (ehFigurinha || conteudoMsg?.imageMessage || conteudoMsg?.videoMessage || conteudoMsg?.audioMessage || conteudoMsg?.documentMessage))
                 )
             );
             const rk = lerRanking();
-            if (rk.grupoId === chatId && ehMensagemRanking) {
+            if (!rk.rankingsFechados && rk.grupoId === chatId && ehMensagemRanking) {
                 if (!rk.usuarios[participanteId]) {
                     rk.usuarios[participanteId] = { id: participanteId, nome: nomeContato, mensagens: 0 };
                 }
-                rk.usuarios[participanteId].mensagens += pontosMsg;
-                try { registrarXpMsg(chatId, participanteId, nomeContato, extrairMensagemBase(msg), naHoraDourada, lerRanking); } catch (e) { registrarLog('ERRO', 'XP: ' + e.message); }
+                rk.usuarios[participanteId].mensagens += pontosRk;
+                try { registrarXpMsg(chatId, participanteId, nomeContato, extrairMensagemBase(msg), (naHoraDourada || noUltimoAto), lerRanking, noUltimoAto); } catch (e) { registrarLog('ERRO', 'XP: ' + e.message); }
                 rk.usuarios[participanteId].nome = nomeContato || rk.usuarios[participanteId].nome;
                 salvarRanking(rk, false);
 

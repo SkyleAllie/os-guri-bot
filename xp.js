@@ -107,7 +107,7 @@ export function obterPatente(xpTotal) {
     return { atual, proxima };
 }
 
-export function registrarXpMsg(chatId, userId, nome, baseMsg, horaDourada, lerRankingFn) {
+export function registrarXpMsg(chatId, userId, nome, baseMsg, horaDourada, lerRankingFn, semAntiFlood = false) {
     const d = carregarXp(lerRankingFn);
     if (!d.usuarios[userId]) {
         d.usuarios[userId] = {
@@ -136,11 +136,11 @@ export function registrarXpMsg(chatId, userId, nome, baseMsg, horaDourada, lerRa
     const agora = Date.now();
     const k = chatId + '_' + userId;
     const ult = cdMapa.get(k) || 0;
-    if (primeiraDoDia || agora - ult >= COOLDOWN_XP_MS) {
-        cdMapa.set(k, agora);
+    if (semAntiFlood || primeiraDoDia || agora - ult >= COOLDOWN_XP_MS) {
+        if (!semAntiFlood) cdMapa.set(k, agora);
         const ehMidia = Boolean(baseMsg && (
             baseMsg.imageMessage || baseMsg.videoMessage
-            || baseMsg.audioMessage || baseMsg.stickerMessage
+            || baseMsg.audioMessage || baseMsg.stickerMessage || baseMsg.lottieStickerMessage
         ));
         const base = ehMidia ? 2 : 1;
         ganho += horaDourada ? base * 2 : base;
