@@ -16,8 +16,9 @@ import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, forma
 import { executarDesaparecido } from './desaparecido.js';
 import { executarQc } from './qc.js';
 import { executarTribunal, processarComandoTribunal, processarPvTribunal } from './tribunal.js';
-import { registrarRotasPainel, processarComandoCustom } from './painel-api.js';
+
 import { executarQi } from './qi.js';
+import { registrarRotasPainel, processarComandoCustom } from './painel-api.js';
 
 const ARQUIVO_DB = './sorteio.json';
 const ARQUIVO_RANKING = './ranking.json';
@@ -1985,20 +1986,24 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
     res.json({ ok: true, videoEnviado, motivoVideo, tamanhoVideoBytes });
 });
 
-registrarRotasPainel(app, verificarSenha, {
+const httpServer = registrarRotasPainel(app, verificarSenha, {
     getSock: () => sockGlobal,
-    getUrlTunel: () => (typeof urlTunelAtual !== 'undefined' ? urlTunelAtual : null),
-    lerDados, salvarDados,
+    enviarSeguro, lerDados, salvarDados,
     lerRanking, salvarRanking,
-    lerConquistas, salvarConquistas, darConquista, notificarNovasConquistas, CONQUISTAS,
-    lerSeguranca, salvarSeguranca, lerRegistroAdv,
-    calcularParticipantesComPeso, gerarImagemRanking,
-    carregarXp, obterPatente, iniciarSemana,
-    flushCachesPendentes, finalizarUltimoAto, limparTimerUltimoAto,
-    TERMOS_BLOQUEADOS, temLinkProibido, registrarLog, enviarSeguro
+    lerRankingConfig, salvarRankingConfig, RANKING_CORES_PADRAO,
+    lerSeguranca, salvarSeguranca,
+    lerRegistroAdv: typeof lerRegistroAdv === 'function' ? lerRegistroAdv : undefined,
+    obterNomeUsuario: typeof obterNomeUsuario === 'function' ? obterNomeUsuario : undefined,
+    mascararNumero, normalizarJid,
+    lerConquistas, salvarConquistas, darConquista, CONQUISTAS, notificarNovasConquistas,
+    gerarImagemRanking, carregarXp, iniciarSemana, listaRankingSemanal, obterPatente,
+    flushCachesPendentes,
+    limparTimerUltimoAto: typeof limparTimerUltimoAto === 'function' ? limparTimerUltimoAto : undefined,
+    finalizarUltimoAto: typeof finalizarUltimoAto === 'function' ? finalizarUltimoAto : undefined,
+    registrarLog, TERMOS_BLOQUEADOS, temLinkProibido, PASTA_LOGS, resolverJidReal
 });
 
-const httpServer = app.listen(3000, '0.0.0.0', () => {
+app.listen(3000, '0.0.0.0', () => {
     console.log('Painel seguro rodando na porta 3000');
 });
 
@@ -2213,6 +2218,9 @@ async function iniciarBot() {
             }
         }
 
+        if (ehGrupo && await processarComandoCustom(msg, chatId, participanteId, cmd, autorizado, { enviarSeguro, registrarLog })) {
+            return;
+        }
         if (ehGrupo && (cmd === '!qc' || cmd.startsWith('!qc '))) {
  const aQ = Date.now();
  const kQ = chatId + '_' + participanteId + '_qc';
@@ -2285,9 +2293,7 @@ async function iniciarBot() {
  await executarDesaparecido(msg, chatId, participanteId, dDs);
  return;
  }
- if (ehGrupo && await processarComandoCustom(msg, chatId, participanteId, cmd, autorizado, { enviarSeguro, registrarLog })) {
-            return;
-        }
+ 
         if (ehGrupo && (cmd === '!reset' || cmd === '!resetar' || cmd === '!reset cancelar')) {
             const agoraR = Date.now();
             const jidRealR = await resolverJidReal(sock, chatId, participanteId).catch(() => participanteId);

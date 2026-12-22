@@ -6,7 +6,6 @@ import { obterUltimaAtividadePorChat } from './analytics.js';
 const ARQ_CUSTOM_CMDS = './comandos-custom.json';
 const ARQ_ANALYTICS = './analytics.json';
 const ARQ_TESTES = './comandos-teste.json';
-
 const cdCustom = new Map();
 
 export function lerComandosCustom() {
@@ -58,22 +57,6 @@ const CATALOGO_COMANDOS = [
     { cmd: '!statusbot / !status / !logs', cat: 'Sistema', desc: 'Saúde do bot e do servidor' }
 ];
 
-const CMD_SEGUROS = {
-    'pm2 status': 'pm2 status',
-    'pm2 logs': 'pm2 logs meu-bot --nostream --lines 40',
-    'pm2 restart': 'pm2 restart meu-bot',
-    'git status': 'git status -s',
-    'git log': 'git log -n 10 --oneline',
-    'git diff': 'git diff --stat',
-    'git pull': 'git pull --rebase --autostash origin main',
-    'check': 'node --check index.js && node --check xp.js && node --check tribunal.js && node --check painel-api.js && echo "OK: todos os arquivos válidos!"',
-    'ram': 'free -h',
-    'disco': 'df -h ~',
-    'arquivos': 'ls -lh --group-directories-first',
-    'uptime': 'uptime',
-    'auto-commit-log': 'tail -n 30 auto-commit.log 2>/dev/null || echo "(sem auto-commit.log)"'
-};
-
 export async function processarComandoCustom(msg, chatId, participanteId, cmd, autorizado, deps) {
     if (!cmd || !cmd.startsWith('!')) return false;
     const tok = cmd.trim().split(/\s+/)[0].toLowerCase();
@@ -103,84 +86,83 @@ export async function processarComandoCustom(msg, chatId, participanteId, cmd, a
 
 export function registrarRotasPainel(app, verificarSenha, deps) {
     const maskNum = (jid) => {
-        if (typeof deps.mascararNumero === 'function') return maskNum(jid);
+        if (typeof deps.mascararNumero === 'function') return deps.mascararNumero(jid);
         const s = String(jid || '');
         const n = s.split('@')[0];
         if (s.endsWith('@lid')) return 'ID-' + n.slice(-5);
         return n.length < 8 ? n : n.slice(0, 4) + '****' + n.slice(-4);
     };
-    const safeCall = (fn, fallback) => {
-        try { return typeof fn === 'function' ? fn() : fallback; } catch (_) { return fallback; }
-    };
 
     const mapaNomes = () => {
         const map = {};
-        const rk = safeCall(deps.lerRanking, { usuarios: {} });
-        for (const [id, u] of Object.entries(rk.usuarios || {})) {
-            if (u?.nome) map[id] = u.nome;
-        }
-        const conq = safeCall(deps.lerConquistas, { usuarios: {} });
-        for (const [id, u] of Object.entries(conq.usuarios || {})) {
-            if (u?.nome && !map[id]) map[id] = u.nome;
-        }
+        try {
+            const rk = deps.lerRanking();
+            for (const [id, u] of Object.entries(rk.usuarios || {})) if (u?.nome) map[id] = u.nome;
+        } catch (_) {}
+        try {
+            const conq = deps.lerConquistas();
+            for (const [id, u] of Object.entries(conq.usuarios || {})) if (u?.nome && !map[id]) map[id] = u.nome;
+        } catch (_) {}
         return map;
     };
 
     app.get('/api/painel/overview', verificarSenha, (req, res) => {
-        const dados = safeCall(deps.lerDados, {});
-        const rk = safeCall(deps.lerRanking, { usuarios: {} });
-        const seg = safeCall(deps.lerSeguranca, { advertencias: {}, blacklist: [] });
-        const conq = safeCall(deps.lerConquistas, { usuarios: {} });
-        const xp = safeCall(() => deps.carregarXp(deps.lerRanking), { usuarios: {} });
-        const hall = safeCall(carregarHall, { temporadas: [] });
-        const sock = deps.getSock?.();
+        try {
+            const dados = deps.lerDados();
+            const rk = deps.lerRanking();
+            const seg = deps.lerSeguranca();
+            const conq = deps.lerConquistas();
+            const xp = deps.carregarXp(deps.lerRanking);
+            const hall = carregarHall();
+            const sock = deps.getSock?.();
 
-        let totalAdvs = 0;
-        for (const v of Object.values(seg.advertencias || {})) {
-            const q = typeof deps.lerRegistroAdv === 'function'
-                ? deps.lerRegistroAdv(v).qtd
-                : (typeof v === 'number' ? v : Number(v?.qtd || 0));
-            if (q > 0) totalAdvs++;
+            let totalAdvs = 0;
+            for (const v of Object.values(seg.advertencias || {})) {
+                const q = typeof deps.lerRegistroAdv === 'function'
+                    ? deps.lerRegistroAdv(v).qtd
+                    : (typeof v === 'number' ? v : Number(v?.qtd || 0));
+                if (q > 0) totalAdvs++;
+            }
+
+            let ramMB = 0;
+            try { ramMB = Math.round(process.memoryUsage().rss / 1024 / 1024); } catch (_) {}
+
+            res.json({
+                botConectado: Boolean(sock?.user),
+                uptimeSeg: Math.floor(process.uptime()),
+                ramMB,
+                sorteio: {
+                    aberto: Boolean(dados.aberto),
+                    silencioso: Boolean(dados.silencioso),
+                    grupoId: dados.grupoId || '',
+                    horaDouradaAte: Number(dados.horaDouradaAte || 0),
+                    ultimoAtoAte: Number(dados.ultimoAtoAte || 0),
+                    ultimoAtoGrupoId: dados.ultimoAtoGrupoId || '',
+                    participantesCount: (dados.participantes || []).length
+                },
+                ranking: {
+                    ativo: Boolean(rk.ativo),
+                    rankingsFechados: Boolean(rk.rankingsFechados),
+                    grupoId: rk.grupoId || '',
+                    horaInicio: rk.horaInicio ?? 8,
+                    horaFim: rk.horaFim ?? 23,
+                    diasAtivos: Array.isArray(rk.diasAtivos) ? rk.diasAtivos : [0, 1, 2, 3, 4, 5, 6],
+                    totalUsuarios: Object.keys(rk.usuarios || {}).length
+                },
+                seguranca: {
+                    antilink: Boolean(seg.antilink),
+                    antinsfw: Boolean(seg.antinsfw),
+                    totalAdvs,
+                    blacklistCount: (seg.blacklist || []).length
+                },
+                xpCount: Object.keys(xp.usuarios || {}).length,
+                conquistasUsers: Object.keys(conq.usuarios || {}).length,
+                hallTemporadas: (hall.temporadas || []).length,
+                customCmdsCount: lerComandosCustom().length
+            });
+        } catch (e) {
+            res.status(500).json({ erro: e.message });
         }
-
-        let ramUsadaMB = 0;
-        try { ramUsadaMB = Math.round(process.memoryUsage().rss / 1024 / 1024); } catch (_) {}
-
-        res.json({
-            botConectado: Boolean(sock?.user),
-            uptimeSeg: Math.floor(process.uptime()),
-            ramMB: ramUsadaMB,
-            cmdLivreHabilitado: process.env.HABILITAR_CMD_PAINEL === 'true',
-            sorteio: {
-                aberto: Boolean(dados.aberto),
-                silencioso: Boolean(dados.silencioso),
-                grupoId: dados.grupoId || '',
-                horaDouradaAte: Number(dados.horaDouradaAte || 0),
-                ultimoAtoAte: Number(dados.ultimoAtoAte || 0),
-                ultimoAtoGrupoId: dados.ultimoAtoGrupoId || '',
-                participantesCount: (dados.participantes || []).length
-            },
-            ranking: {
-                ativo: Boolean(rk.ativo),
-                rankingsFechados: Boolean(rk.rankingsFechados),
-                grupoId: rk.grupoId || '',
-                horaInicio: rk.horaInicio ?? 8,
-                horaFim: rk.horaFim ?? 23,
-                diasAtivos: Array.isArray(rk.diasAtivos) ? rk.diasAtivos : [0, 1, 2, 3, 4, 5, 6],
-                ultimaSegundaResetada: rk.ultimaSegundaResetada || '',
-                totalUsuarios: Object.keys(rk.usuarios || {}).length
-            },
-            seguranca: {
-                antilink: Boolean(seg.antilink),
-                antinsfw: Boolean(seg.antinsfw),
-                totalAdvs,
-                blacklistCount: (seg.blacklist || []).length
-            },
-            xpCount: Object.keys(xp.usuarios || {}).length,
-            conquistasUsers: Object.keys(conq.usuarios || {}).length,
-            hallTemporadas: (hall.temporadas || []).length,
-            customCmdsCount: lerComandosCustom().length
-        });
     });
 
     app.get('/api/painel/grupos', verificarSenha, async (req, res) => {
@@ -199,8 +181,28 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         }
     });
 
+    app.get('/api/painel/grupo-membros', verificarSenha, async (req, res) => {
+        const sock = deps.getSock?.();
+        const rk = deps.lerRanking();
+        const dados = deps.lerDados();
+        const chatId = req.query.chatId || rk.grupoId || dados.grupoId;
+        if (!sock || !chatId || !chatId.endsWith('@g.us')) return res.json({ membros: [] });
+        try {
+            const meta = await sock.groupMetadata(chatId);
+            const nomes = mapaNomes();
+            const membros = (meta.participants || []).map(p => ({
+                id: p.id,
+                admin: p.admin === 'admin' || p.admin === 'superadmin',
+                nome: nomes[p.id] || maskNum(p.id)
+            })).sort((a, b) => (b.admin ? 1 : 0) - (a.admin ? 1 : 0));
+            res.json({ chatId, nomeGrupo: meta.subject || '', membros });
+        } catch (e) {
+            res.status(500).json({ erro: e.message });
+        }
+    });
+
     app.post('/api/painel/acao', verificarSenha, async (req, res) => {
-        const { acao, chatId, minutos, valor, texto, ativo, horaInicio, horaFim, diasAtivos } = req.body || {};
+        const { acao, chatId, minutos, valor, texto, ativo, horaInicio, horaFim, diasAtivos, targetJid } = req.body || {};
         const sock = deps.getSock?.();
         const rk = deps.lerRanking();
         const dados = deps.lerDados();
@@ -211,10 +213,8 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
             if (acao === 'fecharrankings') {
                 rk.rankingsFechados = true;
                 deps.salvarRanking(rk, true);
-                if (dados.ultimoAtoAte && typeof deps.finalizarUltimoAto === 'function') {
-                    await deps.finalizarUltimoAto(true);
-                }
-                safeCall(deps.flushCachesPendentes);
+                if (dados.ultimoAtoAte && typeof deps.finalizarUltimoAto === 'function') await deps.finalizarUltimoAto(true);
+                if (typeof deps.flushCachesPendentes === 'function') deps.flushCachesPendentes();
                 if (grupoPrincipal && sock) {
                     await deps.enviarSeguro(grupoPrincipal, { text: '🔒 *OS DOIS RANKINGS FORAM FECHADOS!* 🔒\n_Mensagens enviadas agora não contam mais nada (nem msgs, nem XP)._' });
                 }
@@ -262,7 +262,7 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
                 const alvo = chatId || grupoPrincipal;
                 if (!alvo) return res.status(400).json({ erro: 'Escolha um grupo alvo!' });
                 const mins = Math.max(1, Math.min(10, parseInt(minutos, 10) || 3));
-                safeCall(deps.limparTimerUltimoAto);
+                if (typeof deps.limparTimerUltimoAto === 'function') deps.limparTimerUltimoAto();
                 dados.ultimoAtoAte = Date.now() + mins * 60 * 1000;
                 dados.ultimoAtoGrupoId = alvo;
                 deps.salvarDados(dados, true);
@@ -329,9 +329,16 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
                 return res.json({ ok: true, msg: 'Preview do ranking enviado no grupo!' });
             }
 
+            if (acao === 'kick') {
+                const alvoGrupo = chatId || grupoPrincipal;
+                if (!targetJid || !alvoGrupo || !sock) return res.status(400).json({ erro: 'Dados incompletos para remoção.' });
+                await sock.groupParticipantsUpdate(alvoGrupo, [targetJid], 'remove');
+                return res.json({ ok: true, msg: 'Membro removido do grupo com sucesso!' });
+            }
+
             if (acao === 'backup') {
-                safeCall(deps.flushCachesPendentes);
-                return res.json({ ok: true, msg: 'Todos os caches foram salvos no disco com backup!' });
+                if (typeof deps.flushCachesPendentes === 'function') deps.flushCachesPendentes();
+                return res.json({ ok: true, msg: 'Todos os caches salvos no disco com backup!' });
             }
 
             return res.status(400).json({ erro: 'Ação desconhecida.' });
@@ -340,10 +347,11 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         }
     });
 
+    // ===== DEEP INSIGHTS (HEATMAP 24x7 + FUNIL + HORÁRIOS) =====
     app.get('/api/painel/insights', verificarSenha, (req, res) => {
         const periodo = String(req.query.periodo || 'semana');
-        const rk = safeCall(deps.lerRanking, { grupoId: '', usuarios: {} });
-        const chatAlvo = rk.grupoId || safeCall(deps.lerDados, {}).grupoId || '';
+        const rk = deps.lerRanking();
+        const chatAlvo = rk.grupoId || deps.lerDados().grupoId || '';
         const nomes = mapaNomes();
 
         let arr = [];
@@ -372,14 +380,28 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
             return !limite || Number(m.timestamp || 0) >= limite;
         });
 
+        // Heatmap: 7 linhas (dias da semana 0=Dom..6=Sáb) x 24 colunas (horas 0..23)
+        const heatmap = Array.from({ length: 7 }, () => Array(24).fill(0));
         const porHora = Array(24).fill(0);
         const porDiaSemana = Array(7).fill(0);
         const porDataMap = {};
         const porUser = {};
 
+        // Turnos
+        const turnos = { madrugada: 0, manha: 0, tarde: 0, noite: 0 };
+
         for (const m of filtradas) {
-            if (Number.isInteger(m.hora) && m.hora >= 0 && m.hora < 24) porHora[m.hora]++;
-            if (Number.isInteger(m.diaSemana) && m.diaSemana >= 0 && m.diaSemana < 7) porDiaSemana[m.diaSemana]++;
+            const h = Number(m.hora);
+            const d = Number(m.diaSemana);
+            if (h >= 0 && h < 24) {
+                porHora[h]++;
+                if (d >= 0 && d < 7) heatmap[d][h]++;
+                if (h >= 0 && h < 6) turnos.madrugada++;
+                else if (h >= 6 && h < 12) turnos.manha++;
+                else if (h >= 12 && h < 18) turnos.tarde++;
+                else turnos.noite++;
+            }
+            if (d >= 0 && d < 7) porDiaSemana[d]++;
             if (m.data) porDataMap[m.data] = (porDataMap[m.data] || 0) + 1;
             if (m.usuarioId) porUser[m.usuarioId] = (porUser[m.usuarioId] || 0) + 1;
         }
@@ -389,10 +411,26 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
             .slice(-14)
             .map(([data, qtd]) => ({ data, qtd }));
 
+        const totalUsers = Object.keys(porUser).length;
+        const diasDecorridos = Math.max(1, (agora - (limite || (iniciadoEm ? new Date(iniciadoEm).getTime() : agora - 86400000))) / 86400000);
+
+        const funil = { hiper: 0, ativos: 0, ocasionais: 0 };
+        for (const qtd of Object.values(porUser)) {
+            const mediaDia = qtd / diasDecorridos;
+            if (mediaDia >= 30) funil.hiper++;
+            else if (mediaDia >= 5) funil.ativos++;
+            else funil.ocasionais++;
+        }
+
         const topAtivos = Object.entries(porUser)
             .sort((a, b) => b[1] - a[1])
-            .slice(0, 12)
-            .map(([id, qtd]) => ({ id, nome: nomes[id] || maskNum(id), qtd }));
+            .slice(0, 15)
+            .map(([id, qtd]) => ({
+                id,
+                nome: nomes[id] || maskNum(id),
+                qtd,
+                mediaDia: Number((qtd / diasDecorridos).toFixed(1))
+            }));
 
         let sumidos = [];
         try {
@@ -401,7 +439,7 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
                 .map(([id, ts]) => ({ id, nome: nomes[id] || maskNum(id), dias: Math.floor((agora - Number(ts || 0)) / 86400000), ts: Number(ts || 0) }))
                 .filter(x => x.ts > 0)
                 .sort((a, b) => a.ts - b.ts)
-                .slice(0, 12);
+                .slice(0, 15);
         } catch (_) {}
 
         const inicioRef = Math.max(limite, iniciadoEm ? new Date(iniciadoEm).getTime() : 0) || (agora - 86400000);
@@ -411,26 +449,31 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         res.json({
             periodo,
             total: filtradas.length,
-            unicos: Object.keys(porUser).length,
+            unicos: totalUsers,
             mediaPorHora: Number((filtradas.length / horasDecorridas).toFixed(1)),
             picoHora,
             iniciadoEm,
             porHora,
             porDiaSemana,
             porData,
+            heatmap,
+            turnos,
+            funil,
             topAtivos,
             sumidos
         });
     });
 
+    // ===== XP & CONQUISTAS =====
     app.get('/api/painel/ranking-xp', verificarSenha, (req, res) => {
-        const xp = safeCall(() => deps.carregarXp(deps.lerRanking), { usuarios: {} });
-        const hall = safeCall(carregarHall, { temporadas: [] });
+        const xp = deps.carregarXp(deps.lerRanking);
+        const hall = carregarHall();
         const arr = Object.values(xp.usuarios || {});
         const sem = [...arr]
             .sort((a, b) => (b.xpSemana || 0) - (a.xpSemana || 0))
             .slice(0, 15)
             .map(u => ({
+                id: u.id,
                 nome: u.nome || 'Membro',
                 xpSemana: u.xpSemana || 0,
                 xpTotal: u.xpTotal || 0,
@@ -438,16 +481,7 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
                 ofensiva: u.ofensiva || 0,
                 patente: deps.obterPatente?.(u.xpTotal)?.atual?.nome || ''
             }));
-        const tot = [...arr]
-            .sort((a, b) => (b.xpTotal || 0) - (a.xpTotal || 0))
-            .slice(0, 15)
-            .map(u => ({
-                nome: u.nome || 'Membro',
-                xpTotal: u.xpTotal || 0,
-                msgsTotal: u.msgsTotal || 0,
-                patente: deps.obterPatente?.(u.xpTotal)?.atual?.nome || ''
-            }));
-        res.json({ semanaAtual: xp.semanaAtual || '', semanal: sem, total: tot, hall: (hall.temporadas || []).slice(-8).reverse() });
+        res.json({ semanaAtual: xp.semanaAtual || '', semanal: sem, hall: (hall.temporadas || []).slice(-8).reverse() });
     });
 
     app.get('/api/painel/conquistas-admin', verificarSenha, (req, res) => {
@@ -474,6 +508,7 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         return res.json({ ok: true, msg: `Conquista "${def.nome}" entregue!` });
     });
 
+    // ===== MODERAÇÃO =====
     app.get('/api/painel/moderacao', verificarSenha, (req, res) => {
         const seg = deps.lerSeguranca();
         const nomes = mapaNomes();
@@ -483,18 +518,13 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
                     ? deps.lerRegistroAdv(val)
                     : (typeof val === 'number' ? { qtd: val, nome: '', motivos: [] } : { qtd: Number(val?.qtd || 0), nome: val?.nome || '', motivos: val?.motivos || [] });
                 const sep = chave.indexOf('_');
-                const grupoId = sep !== -1 ? chave.slice(0, sep) : '';
                 const userId = sep !== -1 ? chave.slice(sep + 1) : chave;
-                const nome = reg.nome || nomes[userId] || (typeof deps.obterNomeUsuario === 'function' ? deps.obterNomeUsuario(userId) : '') || maskNum(userId);
-                return { chave, grupoId, userId, nome, qtd: reg.qtd, motivos: reg.motivos || [] };
+                const nome = reg.nome || nomes[userId] || maskNum(userId);
+                return { chave, userId, nome, qtd: reg.qtd, motivos: reg.motivos || [] };
             })
             .filter(a => a.qtd > 0);
 
-        const blacklist = (seg.blacklist || []).map(id => ({
-            id,
-            nome: nomes[id] || maskNum(id)
-        }));
-
+        const blacklist = (seg.blacklist || []).map(id => ({ id, nome: nomes[id] || maskNum(id) }));
         res.json({ antilink: Boolean(seg.antilink), antinsfw: Boolean(seg.antinsfw), advs, blacklist });
     });
 
@@ -505,7 +535,7 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
 
         const reg = typeof deps.lerRegistroAdv === 'function'
             ? deps.lerRegistroAdv(seg.advertencias[chave])
-            : (typeof seg.advertencias[chave] === 'number' ? { qtd: seg.advertencias[chave], nome: '', motivos: [] } : { ...seg.advertencias[chave] });
+            : { ...seg.advertencias[chave] };
 
         if (acao === 'clear') {
             delete seg.advertencias[chave];
@@ -526,7 +556,7 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
     app.post('/api/painel/moderacao/blacklist', verificarSenha, (req, res) => {
         const { acao, userId } = req.body || {};
         const seg = deps.lerSeguranca();
-        if (!userId) return res.status(400).json({ erro: 'Informe o ID/usuário.' });
+        if (!userId) return res.status(400).json({ erro: 'Informe o ID.' });
         if (acao === 'add') {
             if (!seg.blacklist.includes(userId)) seg.blacklist.push(userId);
         } else if (acao === 'remove') {
@@ -536,6 +566,7 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         res.json({ ok: true, msg: 'Blacklist atualizada!' });
     });
 
+    // ===== COMANDOS CUSTOM & NATIVOS =====
     app.get('/api/painel/comandos', verificarSenha, (req, res) => {
         res.json({ nativos: CATALOGO_COMANDOS, custom: lerComandosCustom() });
     });
@@ -559,7 +590,7 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         if (idx >= 0) lista[idx] = item;
         else lista.push(item);
         salvarComandosCustom(lista);
-        res.json({ ok: true, msg: `Comando ${trg} salvo e já valendo no WhatsApp!` });
+        res.json({ ok: true, msg: `Comando ${trg} salvo e já ativo no WhatsApp!` });
     });
 
     app.delete('/api/painel/comandos/:trigger', verificarSenha, (req, res) => {
@@ -569,6 +600,42 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         res.json({ ok: true, msg: `Comando ${trg} removido.` });
     });
 
+    // ===== EDITOR DE BANCOS JSON =====
+    const BANCOS_PERMITIDOS = {
+        ranking: './ranking.json',
+        sorteio: './sorteio.json',
+        seguranca: './seguranca.json',
+        conquistas: './conquistas.json',
+        custom: './comandos-custom.json'
+    };
+
+    app.get('/api/painel/banco/:nome', verificarSenha, (req, res) => {
+        const arq = BANCOS_PERMITIDOS[req.params.nome];
+        if (!arq || !fs.existsSync(arq)) return res.status(404).json({ erro: 'Arquivo não encontrado.' });
+        try {
+            const raw = fs.readFileSync(arq, 'utf8');
+            res.json({ ok: true, nome: req.params.nome, conteudo: raw });
+        } catch (e) {
+            res.status(500).json({ erro: e.message });
+        }
+    });
+
+    app.post('/api/painel/banco/:nome', verificarSenha, (req, res) => {
+        const arq = BANCOS_PERMITIDOS[req.params.nome];
+        if (!arq) return res.status(404).json({ erro: 'Arquivo inválido.' });
+        const { conteudo } = req.body || {};
+        try {
+            const parsed = JSON.parse(conteudo);
+            fs.copyFileSync(arq, `${arq}.bak_painel`);
+            fs.writeFileSync(arq, JSON.stringify(parsed, null, 2));
+            if (typeof deps.flushCachesPendentes === 'function') deps.flushCachesPendentes();
+            res.json({ ok: true, msg: `Arquivo ${req.params.nome}.json salvo com backup!` });
+        } catch (e) {
+            res.status(400).json({ erro: 'JSON inválido: ' + e.message });
+        }
+    });
+
+    // ===== TESTADOR, LOGS E TERMINAL / CMD =====
     app.get('/api/painel/testes-preset', verificarSenha, (req, res) => {
         try {
             if (fs.existsSync(ARQ_TESTES)) return res.json(JSON.parse(fs.readFileSync(ARQ_TESTES, 'utf8')));
@@ -586,19 +653,11 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         const customHit = lerComandosCustom().find(c => c.ativo !== false && cmd.split(/\s+/)[0] === c.trigger);
         const nativoHit = CATALOGO_COMANDOS.find(c => c.cmd.toLowerCase().includes(cmd.split(/\s+/)[0]) && cmd.startsWith('!'));
 
-        if (seg.antinsfw && nsfwHit) {
-            return res.json({ status: 'bloqueado', origem: 'Filtro Anti-NSFW', detalhe: `Bloqueado pelo termo: "${nsfwHit}"` });
-        }
-        if (seg.antilink && linkHit) {
-            return res.json({ status: 'bloqueado', origem: 'Filtro Anti-Link', detalhe: 'Link externo não permitido (redes sociais seguem liberadas).' });
-        }
-        if (customHit) {
-            return res.json({ status: 'ok', origem: `Comando Custom (${customHit.trigger})`, detalhe: customHit.resposta.replace(/\{nome\}/gi, 'TesteUser') });
-        }
-        if (nativoHit) {
-            return res.json({ status: 'ok', origem: `Comando Nativo (${nativoHit.cat})`, detalhe: `${nativoHit.cmd} — ${nativoHit.desc}` });
-        }
-        return res.json({ status: 'passou', origem: 'Mensagem Comum', detalhe: 'Passou pelos filtros sem bloqueio. Contaria normalmente no ranking/XP se abertos (e se não for figurinha).' });
+        if (seg.antinsfw && nsfwHit) return res.json({ status: 'bloqueado', origem: 'Filtro Anti-NSFW', detalhe: `Bloqueado pelo termo: "${nsfwHit}"` });
+        if (seg.antilink && linkHit) return res.json({ status: 'bloqueado', origem: 'Filtro Anti-Link', detalhe: 'Link externo não permitido.' });
+        if (customHit) return res.json({ status: 'ok', origem: `Comando Custom (${customHit.trigger})`, detalhe: customHit.resposta.replace(/\{nome\}/gi, 'TesteUser') });
+        if (nativoHit) return res.json({ status: 'ok', origem: `Comando Nativo (${nativoHit.cat})`, detalhe: `${nativoHit.cmd} — ${nativoHit.desc}` });
+        return res.json({ status: 'passou', origem: 'Mensagem Comum', detalhe: 'Passou pelos filtros sem bloqueio. Pontuaria normalmente.' });
     });
 
     app.get('/api/painel/logs', verificarSenha, (req, res) => {
@@ -607,28 +666,29 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         const dataHoje = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
         const arq = `${pasta}/bot-${dataHoje}.log`;
         if (!fs.existsSync(arq)) return res.json({ arquivo: arq, linhas: [] });
-        let linhas = fs.readFileSync(arq, 'utf8').trim().split('\n').slice(-200).reverse();
+        let linhas = fs.readFileSync(arq, 'utf8').trim().split('\n').slice(-250).reverse();
         if (cat) linhas = linhas.filter(l => l.includes(`[${cat}]`));
-        res.json({ arquivo: arq, linhas: linhas.slice(0, 120) });
+        res.json({ arquivo: arq, linhas: linhas.slice(0, 150) });
     });
 
+    // CMD 100% FUNCIONAL — Executa qualquer comando bash diretamente na pasta do bot
     app.post('/api/painel/cmd', verificarSenha, (req, res) => {
-        const entrada = String(req.body?.comando || '').trim();
-        if (!entrada) return res.status(400).json({ erro: 'Digite um comando.' });
+        const comando = String(req.body?.comando || '').trim();
+        if (!comando) return res.status(400).json({ erro: 'Comando vazio.' });
 
-        let cmdExec = CMD_SEGUROS[entrada.toLowerCase()];
-        if (!cmdExec) {
-            if (process.env.HABILITAR_CMD_PAINEL !== 'true') {
-                return res.status(403).json({
-                    erro: 'Shell livre desativado por segurança (evita risco se abrir túnel !link). Use os botões/comandos permitidos ou adicione HABILITAR_CMD_PAINEL=true no .env.'
-                });
-            }
-            cmdExec = entrada;
-        }
-
-        exec(cmdExec, { timeout: 15000, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+        exec(comando, {
+            cwd: process.cwd(),
+            timeout: 30000,
+            maxBuffer: 10 * 1024 * 1024,
+            env: { ...process.env, PATH: process.env.PATH }
+        }, (err, stdout, stderr) => {
             const saida = [stdout, stderr, err && !stderr ? err.message : ''].filter(Boolean).join('\n').trim();
-            res.json({ ok: !err, comando: entrada, saida: saida || '(sem saída)' });
+            res.json({
+                ok: !err,
+                codigo: err ? (err.code || 1) : 0,
+                comando,
+                saida: saida || '(executado sem saída)'
+            });
         });
     });
 }
