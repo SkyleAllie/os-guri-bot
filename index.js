@@ -16,6 +16,7 @@ import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, forma
 import { executarDesaparecido } from './desaparecido.js';
 import { executarQc } from './qc.js';
 import { executarTribunal, processarComandoTribunal, processarPvTribunal } from './tribunal.js';
+import { registrarPainelApi, processarComandoCustom } from './painel-api.js';
 import { executarQi } from './qi.js';
 
 const ARQUIVO_DB = './sorteio.json';
@@ -1984,7 +1985,20 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
     res.json({ ok: true, videoEnviado, motivoVideo, tamanhoVideoBytes });
 });
 
-const httpServer = app.listen(3000, '0.0.0.0', () => {
+const httpServer = registrarPainelApi(app, verificarSenha, {
+    getSock: () => sockGlobal,
+    getUrlTunel: () => (typeof urlTunelAtual !== 'undefined' ? urlTunelAtual : null),
+    lerDados, salvarDados,
+    lerRanking, salvarRanking,
+    lerConquistas, salvarConquistas, darConquista, notificarNovasConquistas, CONQUISTAS,
+    lerSeguranca, salvarSeguranca, lerRegistroAdv,
+    calcularParticipantesComPeso, gerarImagemRanking,
+    carregarXp, obterPatente, iniciarSemana,
+    flushCachesPendentes, finalizarUltimoAto, limparTimerUltimoAto,
+    TERMOS_BLOQUEADOS, temLinkProibido, registrarLog, enviarSeguro
+});
+
+app.listen(3000, '0.0.0.0', () => {
     console.log('Painel seguro rodando na porta 3000');
 });
 
@@ -2271,7 +2285,10 @@ async function iniciarBot() {
  await executarDesaparecido(msg, chatId, participanteId, dDs);
  return;
  }
- if (ehGrupo && (cmd === '!reset' || cmd === '!resetar' || cmd === '!reset cancelar')) {
+ if (ehGrupo && await processarComandoCustom(msg, chatId, participanteId, cmd, texto, autorizado, { enviarSeguro, nomeContato, ehGrupo, registrarLog })) {
+            return;
+        }
+        if (ehGrupo && (cmd === '!reset' || cmd === '!resetar' || cmd === '!reset cancelar')) {
             const agoraR = Date.now();
             const jidRealR = await resolverJidReal(sock, chatId, participanteId).catch(() => participanteId);
             const { ids: idsR } = await resolverUsuarioCompleto(jidRealR || participanteId, chatId);
