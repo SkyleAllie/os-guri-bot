@@ -16,7 +16,7 @@ import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, forma
 import { executarDesaparecido } from './desaparecido.js';
 import { executarQc } from './qc.js';
 import { executarTribunal, processarComandoTribunal, processarPvTribunal } from './tribunal.js';
-import { registrarPainelApi, processarComandoCustom } from './painel-api.js';
+import { registrarRotasPainel, processarComandoCustom } from './painel-api.js';
 import { executarQi } from './qi.js';
 
 const ARQUIVO_DB = './sorteio.json';
@@ -1909,7 +1909,7 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
 
     try {
         if (videoBase64 && typeof videoBase64 === 'string') {
-            const base64Limpo = videoBase64.replace(/^data:video\/[^;]+;base64,/, '');
+            const base64Limpo = videoBase64.includes(',') ? videoBase64.split(',')[1] : videoBase64;
             const bufIn = Buffer.from(base64Limpo, 'base64');
             if (bufIn.length < 1024) {
                 throw new Error(`Vídeo gravado vazio/muito pequeno (${bufIn.length} bytes)`);
@@ -1985,7 +1985,7 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
     res.json({ ok: true, videoEnviado, motivoVideo, tamanhoVideoBytes });
 });
 
-const httpServer = registrarPainelApi(app, verificarSenha, {
+const httpServer = registrarRotasPainel(app, verificarSenha, {
     getSock: () => sockGlobal,
     getUrlTunel: () => (typeof urlTunelAtual !== 'undefined' ? urlTunelAtual : null),
     lerDados, salvarDados,
