@@ -12,7 +12,7 @@ import { registrarMensagem, gerarInsights, flushAnalytics, obterUltimaAtividadeP
 import { resolverJidReal } from './jid.js';
 import { executarPerfil } from './perfil.js';
 import { carregarXp, obterPatente, PATENTES } from './xp.js';
-import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp } from './xp.js';
+import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp, resetarXpUsuario } from './xp.js';
 import { executarDesaparecido } from './desaparecido.js';
 import { executarQc } from './qc.js';
 import { executarTribunal } from './tribunal.js';
@@ -37,6 +37,7 @@ const INTERVALO_RANKING_MIN = 90;
 const VERSAO_WA_FALLBACK = [2, 3000, 1015901412];
 const FLUSH_INTERVAL_MS = 10000;
 const MAX_MEDIA_FIG_BYTES = 15 * 1024 * 1024;
+const confirmacaoReset = new Map();
 
 if (!fs.existsSync(PASTA_LOGS)) fs.mkdirSync(PASTA_LOGS, { recursive: true });
 
@@ -2068,7 +2069,99 @@ async function iniciarBot() {
  await executarDesaparecido(msg, chatId, participanteId, dDs);
  return;
  }
- if (ehGrupo && (cmd === '!xp' || cmd.startsWith('!xp ') || cmd === '!patente' || cmd.startsWith('!patente '))) {
+ if (ehGrupo && (cmd === '!reset' || cmd === '!resetar' || cmd === '!reset cancelar')) {
+            const agoraR = Date.now();
+            const jidRealR = await resolverJidReal(sock, chatId, participanteId).catch(() => participanteId);
+            const { ids: idsR } = await resolverUsuarioCompleto(jidRealR || participanteId, chatId);
+            const todosIdsR = [...new Set([participanteId, jidRealR, ...idsR].map(normalizarJid).filter(Boolean))];
+            const idsSetR = new Set(todosIdsR);
+            const chaveConfirmR = `${chatId}_${normalizarJid(jidRealR || participanteId)}`;
+
+            if (cmd === '!reset cancelar') {
+                if (confirmacaoReset.delete(chaveConfirmR)) {
+                    await enviarSeguro(chatId, { text: '✅ Reset cancelado. Seus pontos e conquistas continuam intactos.' });
+                } else {
+                    await enviarSeguro(chatId, { text: 'ℹ️ Você não tem nenhum pedido de reset pendente.' });
+                }
+                return;
+            }
+
+            const rkR = lerRanking();
+            const cR = lerConquistas();
+            const xpR = carregarXp(lerRanking);
+            const dadosR = lerDados();
+
+            const pendente = confirmacaoReset.get(chaveConfirmR);
+            if (pendente && (agoraR - pendente.ts) <= 60000) {
+                confirmacaoReset.delete(chaveConfirmR);
+
+                let mudouRk = false;
+                for (const k of Object.keys(rkR.usuarios || {})) {
+                    const uId = normalizarJid(rkR.usuarios[k]?.id || k);
+                    if (idsSetR.has(normalizarJid(k)) || idsSetR.has(uId)) {
+                        delete rkR.usuarios[k];
+                        mudouRk = true;
+                    }
+                }
+                if (mudouRk) salvarRanking(rkR, true);
+
+                resetarXpUsuario(todosIdsR, lerRanking);
+
+                let mudouC = false;
+                for (const k of Object.keys(cR.usuarios || {})) {
+                    if (idsSetR.has(normalizarJid(k))) { delete cR.usuarios[k]; mudouC = true; }
+                }
+                for (const k of Object.keys(cR.dias || {})) {
+                    if (idsSetR.has(normalizarJid(k))) { delete cR.dias[k]; mudouC = true; }
+                }
+                if (mudouC) salvarConquistas(cR, true);
+
+                const antesSort = (dadosR.participantes || []).length;
+                dadosR.participantes = (dadosR.participantes || []).filter(p => p.forcado || !idsSetR.has(normalizarJid(p.id)));
+                if (dadosR.participantes.length !== antesSort) salvarDados(dadosR, true);
+
+                registrarLog('RESET', `${nomeContato} (${chaveConfirmR}) resetou os proprios dados`);
+                await enviarSeguro(chatId, {
+                    text: `🧹 *TUDO RESETADO COM SUCESSO!*\n\n*${nomeContato}*, seu ranking, mensagens, XP, patente, conquistas, dias ativos e sorteio foram zerados.\n_Para recomeçar do zero, é só voltar a conversar no grupo!_`
+                });
+                return;
+            }
+
+            // Primeira etapa: calcula resumo do que a pessoa vai perder
+            let msgsRk = 0;
+            for (const [k, u] of Object.entries(rkR.usuarios || {})) {
+                if (idsSetR.has(normalizarJid(k)) || idsSetR.has(normalizarJid(u?.id))) msgsRk += Number(u?.mensagens || 0);
+            }
+            let xpTot = 0, ofensivaMax = 0;
+            for (const [k, u] of Object.entries(xpR.usuarios || {})) {
+                if (idsSetR.has(normalizarJid(k)) || idsSetR.has(normalizarJid(u?.id))) {
+                    xpTot = Math.max(xpTot, Number(u?.xpTotal || 0));
+                    ofensivaMax = Math.max(ofensivaMax, Number(u?.ofensiva || 0));
+                }
+            }
+            let conqQtd = 0, diasQtd = 0;
+            for (const [k, u] of Object.entries(cR.usuarios || {})) {
+                if (idsSetR.has(normalizarJid(k))) conqQtd = Math.max(conqQtd, (u?.conquistas || []).length);
+            }
+            for (const [k, arr] of Object.entries(cR.dias || {})) {
+                if (idsSetR.has(normalizarJid(k)) && Array.isArray(arr)) diasQtd = Math.max(diasQtd, arr.length);
+            }
+            const sortEntry = (dadosR.participantes || []).find(p => idsSetR.has(normalizarJid(p.id)));
+            const msgsSort = Number(sortEntry?.mensagens || 0);
+
+            if (msgsRk === 0 && xpTot === 0 && conqQtd === 0 && diasQtd === 0 && msgsSort === 0) {
+                await enviarSeguro(chatId, { text: `ℹ️ *${nomeContato}*, você já está zerado — não há nada para resetar.` });
+                return;
+            }
+
+            const pat = obterPatente(xpTot);
+            confirmacaoReset.set(chaveConfirmR, { ts: agoraR });
+            await enviarSeguro(chatId, {
+                text: `⚠️ *TEM CERTEZA QUE DESEJA RESETAR TUDO?* ⚠️\n\n*${nomeContato}*, você vai perder permanentemente:\n📊 *Ranking:* ${msgsRk} msg(s)\n⚡ *XP / Patente:* ${xpTot} XP (${pat?.nome || 'Iniciante'}) • Ofensiva: ${ofensivaMax} dia(s)\n🏆 *Conquistas:* ${conqQtd} conquista(s) • ${diasQtd} dia(s) ativo(s)${msgsSort > 0 ? `\n🎟️ *Sorteio atual:* ${msgsSort} msg(s)` : ''}\n\n🚨 *Isso NÃO tem volta!* _(Advertências não são apagadas.)_\n👉 Mande *!reset* novamente em até *60 segundos* para confirmar, ou *!reset cancelar*.`
+            });
+            return;
+        }
+        if (ehGrupo && (cmd === '!xp' || cmd.startsWith('!xp ') || cmd === '!patente' || cmd.startsWith('!patente '))) {
             const aX = Date.now(), kX = chatId + '_' + participanteId + '_xp';
             if (!autorizado && aX - (cooldownPublico.get(kX) || 0) < 8000) return;
             cooldownPublico.set(kX, aX);

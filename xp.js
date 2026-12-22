@@ -265,3 +265,23 @@ export function iniciarSemana(lerRankingFn) {
  ];
  return { text: linhas.join(String.fromCharCode(10)) };
 }
+
+export function resetarXpUsuario(idsAlvo, lerRankingFn) {
+    const xp = carregarXp(lerRankingFn);
+    const lista = Array.isArray(idsAlvo) ? idsAlvo : [idsAlvo];
+    const normSet = new Set(lista.map(id => (id || '').replace(/:\d+(?=@)/, '')).filter(Boolean));
+    let removeu = false;
+    for (const key of Object.keys(xp.usuarios || {})) {
+        const kNorm = key.replace(/:\d+(?=@)/, '');
+        const uId = xp.usuarios[key]?.id ? xp.usuarios[key].id.replace(/:\d+(?=@)/, '') : '';
+        if (normSet.has(kNorm) || (uId && normSet.has(uId))) {
+            delete xp.usuarios[key];
+            removeu = true;
+        }
+    }
+    if (removeu) {
+        sujoXp = true;
+        flushXp();
+    }
+    return removeu;
+}
