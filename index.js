@@ -1985,7 +1985,7 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
     res.json({ ok: true, videoEnviado, motivoVideo, tamanhoVideoBytes });
 });
 
-const httpServer = registrarRotasPainel(app, verificarSenha, {
+registrarRotasPainel(app, verificarSenha, {
     getSock: () => sockGlobal,
     getUrlTunel: () => (typeof urlTunelAtual !== 'undefined' ? urlTunelAtual : null),
     lerDados, salvarDados,
@@ -1998,7 +1998,7 @@ const httpServer = registrarRotasPainel(app, verificarSenha, {
     TERMOS_BLOQUEADOS, temLinkProibido, registrarLog, enviarSeguro
 });
 
-app.listen(3000, '0.0.0.0', () => {
+const httpServer = app.listen(3000, '0.0.0.0', () => {
     console.log('Painel seguro rodando na porta 3000');
 });
 
@@ -2285,7 +2285,7 @@ async function iniciarBot() {
  await executarDesaparecido(msg, chatId, participanteId, dDs);
  return;
  }
- if (ehGrupo && await processarComandoCustom(msg, chatId, participanteId, cmd, texto, autorizado, { enviarSeguro, nomeContato, ehGrupo, registrarLog })) {
+ if (ehGrupo && await processarComandoCustom(msg, chatId, participanteId, cmd, autorizado, { enviarSeguro, registrarLog })) {
             return;
         }
         if (ehGrupo && (cmd === '!reset' || cmd === '!resetar' || cmd === '!reset cancelar')) {
