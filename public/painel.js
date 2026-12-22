@@ -60,7 +60,7 @@ function abrirAba(id) {
   if (id === 'moderacao') carregarModeracao();
   if (id === 'comandos') carregarComandos();
   if (id === 'console') { carregarPresetsTeste(); carregarLogs(); }
-  if (id === 'estudio') { if (typeof carregarRankingCores === 'function') carregarRankingCores(); if (typeof carregarPreviewRankingBg === 'function') carregarPreviewRankingBg(); if (typeof atualizarPreviewRankingCores === 'function') atualizarPreviewRankingCores(); }
+  if (id === 'estudio') { initStudio(); if (typeof carregarRankingCores === 'function') carregarRankingCores(); if (typeof carregarPreviewRankingBg === 'function') carregarPreviewRankingBg(); if (typeof atualizarPreviewRankingCores === 'function') atualizarPreviewRankingCores(); }
 }
 
 function formatarUptime(seg) {
@@ -515,3 +515,386 @@ document.addEventListener('DOMContentLoaded', () => {
   const appEl = document.getElementById('appScreen');
   if (appEl && appEl.style.display !== 'none') bootPainel();
 });
+
+
+// ==========================================
+// ESTÚDIO DE FOTOS REAL (ENGINE COM CAMADAS)
+// ==========================================
+let studioLayers = [];
+let studioSelectedLayer = null;
+let studioBgImg = null;
+let studioIsDragging = false;
+let studioDragOffset = { x: 0, y: 0 };
+
+function initStudio() {
+  const canvas = document.getElementById('realPhotoCanvas');
+  if (!canvas) return;
+
+  canvas.onmousedown = (e) => handleStudioPointerDown(e);
+  canvas.onmousemove = (e) => handleStudioPointerMove(e);
+  canvas.onmouseup = () => { studioIsDragging = false; };
+  canvas.ontouchstart = (e) => { if (e.touches[0]) handleStudioPointerDown(e.touches[0]); };
+  canvas.ontouchmove = (e) => { if (e.touches[0]) handleStudioPointerMove(e.touches[0]); };
+  canvas.ontouchend = () => { studioIsDragging = false; };
+
+  if (studioLayers.length === 0) {
+    studioLayers = [
+      { id: 1, type: 'text', text: 'OS GURI • RANKING', x: 360, y: 70, size: 36, color: '#38bdf8', stroke: '#000000', strokeWidth: 4, scale: 1, rot: 0, font: 'sans-serif' },
+      { id: 2, type: 'icon', icon: '👑', x: 360, y: 150, size: 52, scale: 1, rot: 0 },
+      { id: 3, type: 'text', text: 'Top 10 mais ativos do grupo', x: 360, y: 220, size: 20, color: '#ffffff', stroke: '#000000', strokeWidth: 3, scale: 1, rot: 0, font: 'sans-serif' }
+    ];
+  }
+  renderizarStudio();
+}
+
+function trocarDimensaoStudio(dim) {
+  const [w, h] = dim.split('x').map(Number);
+  const canvas = document.getElementById('realPhotoCanvas');
+  if (canvas && w && h) {
+    canvas.width = w;
+    canvas.height = h;
+    renderizarStudio();
+  }
+}
+
+function resetarStudioCanvas() {
+  studioLayers = [];
+  studioBgImg = null;
+  studioSelectedLayer = null;
+  document.getElementById('studioLayerProps').style.display = 'none';
+  renderizarStudio();
+}
+
+function adicionarTextoStudio() {
+  const novo = {
+    id: Date.now(),
+    type: 'text',
+    text: 'Novo Texto',
+    x: 200,
+    y: 200,
+    size: 32,
+    color: '#ffffff',
+    stroke: '#000000',
+    strokeWidth: 3,
+    scale: 1,
+    rot: 0,
+    font: 'sans-serif'
+  };
+  studioLayers.push(novo);
+  selecionarCamadaStudio(novo);
+  renderizarStudio();
+}
+
+function adicionarIconeStudio(icone) {
+  const novo = {
+    id: Date.now(),
+    type: 'icon',
+    icon: icone,
+    x: 250,
+    y: 250,
+    size: 56,
+    scale: 1,
+    rot: 0
+  };
+  studioLayers.push(novo);
+  selecionarCamadaStudio(novo);
+  renderizarStudio();
+}
+
+function adicionarFotoLayer(input) {
+  if (!input.files || !input.files[0]) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const img = new Image();
+    img.onload = () => {
+      studioLayers.push({
+        id: Date.now(),
+        type: 'image',
+        img,
+        x: 200,
+        y: 200,
+        w: img.width,
+        h: img.height,
+        scale: 0.5,
+        rot: 0
+      });
+      renderizarStudio();
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(input.files[0]);
+}
+
+function selecionarCamadaStudio(layer) {
+  studioSelectedLayer = layer;
+  const propsWrap = document.getElementById('studioLayerProps');
+  if (!layer) {
+    propsWrap.style.display = 'none';
+    return;
+  }
+  propsWrap.style.display = 'block';
+  document.getElementById('studioSelectedTitle').textContent = layer.type === 'text' ? 'Texto: "' + layer.text.slice(0, 15) + '"' : 'Ícone / Imagem';
+  const txtWrap = document.getElementById('propTextoWrap');
+  if (layer.type === 'text') {
+    txtWrap.style.display = 'block';
+    document.getElementById('propTextoVal').value = layer.text;
+    document.getElementById('propTextoSize').value = layer.size;
+    document.getElementById('valPropSize').textContent = layer.size;
+    document.getElementById('propTextoColor').value = layer.color;
+    document.getElementById('propTextoStroke').value = layer.stroke;
+    document.getElementById('propTextoStrokeWidth').value = layer.strokeWidth;
+    document.getElementById('valPropStroke').textContent = layer.strokeWidth;
+  } else {
+    txtWrap.style.display = 'none';
+  }
+  document.getElementById('propScale').value = layer.scale || 1;
+  document.getElementById('valPropScale').textContent = layer.scale || 1;
+  document.getElementById('propRotation').value = layer.rot || 0;
+  document.getElementById('valPropRot').textContent = layer.rot || 0;
+}
+
+function excluirCamadaStudio() {
+  if (!studioSelectedLayer) return;
+  studioLayers = studioLayers.filter(l => l.id !== studioSelectedLayer.id);
+  selecionarCamadaStudio(null);
+  renderizarStudio();
+}
+
+function atualizarCamadaTexto(val) {
+  if (studioSelectedLayer && studioSelectedLayer.type === 'text') {
+    studioSelectedLayer.text = val;
+    renderizarStudio();
+  }
+}
+
+function atualizarPropTam(sz) {
+  if (studioSelectedLayer && studioSelectedLayer.type === 'text') {
+    studioSelectedLayer.size = Number(sz);
+    document.getElementById('valPropSize').textContent = sz;
+    renderizarStudio();
+  }
+}
+
+function atualizarPropCor(c) {
+  if (studioSelectedLayer && studioSelectedLayer.type === 'text') {
+    studioSelectedLayer.color = c;
+    renderizarStudio();
+  }
+}
+
+function atualizarPropStroke(c) {
+  if (studioSelectedLayer && studioSelectedLayer.type === 'text') {
+    studioSelectedLayer.stroke = c;
+    renderizarStudio();
+  }
+}
+
+function atualizarPropStrokeWidth(w) {
+  if (studioSelectedLayer && studioSelectedLayer.type === 'text') {
+    studioSelectedLayer.strokeWidth = Number(w);
+    document.getElementById('valPropStroke').textContent = w;
+    renderizarStudio();
+  }
+}
+
+function atualizarPropScale(sc) {
+  if (studioSelectedLayer) {
+    studioSelectedLayer.scale = Number(sc);
+    document.getElementById('valPropScale').textContent = sc;
+    renderizarStudio();
+  }
+}
+
+function atualizarPropRot(r) {
+  if (studioSelectedLayer) {
+    studioSelectedLayer.rot = Number(r);
+    document.getElementById('valPropRot').textContent = r;
+    renderizarStudio();
+  }
+}
+
+function handleStudioPointerDown(e) {
+  const canvas = document.getElementById('realPhotoCanvas');
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  const scaleY = canvas.height / rect.height;
+  const x = (e.clientX - rect.left) * scaleX;
+  const y = (e.clientY - rect.top) * scaleY;
+
+  for (let i = studioLayers.length - 1; i >= 0; i--) {
+    const l = studioLayers[i];
+    const dist = Math.hypot(x - l.x, y - l.y);
+    if (dist < 50) {
+      selecionarCamadaStudio(l);
+      studioIsDragging = true;
+      studioDragOffset = { x: x - l.x, y: y - l.y };
+      return;
+    }
+  }
+  selecionarCamadaStudio(null);
+}
+
+function handleStudioPointerMove(e) {
+  if (!studioIsDragging || !studioSelectedLayer) return;
+  const canvas = document.getElementById('realPhotoCanvas');
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  const scaleY = canvas.height / rect.height;
+  studioSelectedLayer.x = (e.clientX - rect.left) * scaleX - studioDragOffset.x;
+  studioSelectedLayer.y = (e.clientY - rect.top) * scaleY - studioDragOffset.y;
+  renderizarStudio();
+}
+
+function renderizarStudio() {
+  const canvas = document.getElementById('realPhotoCanvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+
+  // Filtros
+  const br = document.getElementById('filtroBrilho')?.value || 100;
+  const ct = document.getElementById('filtroContraste')?.value || 100;
+  const st = document.getElementById('filtroSat')?.value || 100;
+  const vg = document.getElementById('filtroVignette')?.value || 30;
+
+  if (document.getElementById('lblBrilho')) document.getElementById('lblBrilho').textContent = br;
+  if (document.getElementById('lblContraste')) document.getElementById('lblContraste').textContent = ct;
+  if (document.getElementById('lblSat')) document.getElementById('lblSat').textContent = st;
+  if (document.getElementById('lblVignette')) document.getElementById('lblVignette').textContent = vg;
+
+  ctx.filter = `brightness(${br}%) contrast(${ct}%) saturate(${st}%)`;
+
+  // Fundo
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, '#0b1220');
+  grad.addColorStop(1, '#111a2e');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Vinheta
+  if (vg > 0) {
+    const vig = ctx.createRadialGradient(w / 2, h / 2, w * 0.2, w / 2, h / 2, w * 0.7);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, `rgba(0,0,0,${vg / 100})`);
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  ctx.filter = 'none';
+
+  // Renderiza camadas
+  studioLayers.forEach(l => {
+    ctx.save();
+    ctx.translate(l.x, l.y);
+    if (l.rot) ctx.rotate((l.rot * Math.PI) / 180);
+    if (l.scale && l.scale !== 1) ctx.scale(l.scale, l.scale);
+
+    if (l.type === 'text') {
+      ctx.font = `bold ${l.size}px ${l.font || 'sans-serif'}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (l.strokeWidth > 0) {
+        ctx.strokeStyle = l.stroke || '#000000';
+        ctx.lineWidth = l.strokeWidth;
+        ctx.strokeText(l.text, 0, 0);
+      }
+      ctx.fillStyle = l.color || '#ffffff';
+      ctx.fillText(l.text, 0, 0);
+    } else if (l.type === 'icon') {
+      ctx.font = `${l.size}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(l.icon, 0, 0);
+    } else if (l.type === 'image' && l.img) {
+      const iw = l.w * 0.5;
+      const ih = l.h * 0.5;
+      ctx.drawImage(l.img, -iw / 2, -ih / 2, iw, ih);
+    }
+
+    if (studioSelectedLayer && studioSelectedLayer.id === l.id) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.strokeRect(-40, -30, 80, 60);
+    }
+    ctx.restore();
+  });
+}
+
+async function salvarComoFundoRankingOficial() {
+  const canvas = document.getElementById('realPhotoCanvas');
+  const base64 = canvas.toDataURL('image/png');
+  try {
+    const res = await pApi('/api/ranking-bg', 'POST', { imageBase64: base64 });
+    if (res.ok) toast('Fundo oficial do ranking atualizado com sucesso!');
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function enviarCanvasDiretoGrupo(modo = 'image') {
+  const canvas = document.getElementById('realPhotoCanvas');
+  const base64 = canvas.toDataURL('image/png');
+  const legenda = prompt('Legenda da imagem (opcional):') || '';
+  try {
+    const res = await pApi('/api/painel/enviar-canvas', 'POST', { imageBase64: base64, legenda, modo });
+    toast(res.msg);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+function baixarImagemStudio() {
+  const canvas = document.getElementById('realPhotoCanvas');
+  const a = document.createElement('a');
+  a.download = 'os-guri-canvas.png';
+  a.href = canvas.toDataURL('image/png');
+  a.click();
+}
+
+// ==========================================
+// CENTRAL DE ÍCONES E TEXTOS (bot-config.json)
+// ==========================================
+async function carregarBotConfigPainel() {
+  try {
+    const cfg = await pApi('/api/painel/bot-config');
+    if (cfg.sorteio) {
+      document.getElementById('cfgEmojiSort').value = cfg.sorteio.emojiNormal || '🎟️';
+      document.getElementById('cfgEmojiHd').value = cfg.sorteio.emojiHoraDourada || '⚡';
+    }
+    if (cfg.moderacao) {
+      document.getElementById('cfgEmojiWarn').value = cfg.moderacao.emojiWarn || '⚠️';
+      document.getElementById('cfgEmojiBan').value = cfg.moderacao.emojiBan || '🚫';
+    }
+    if (cfg.ranking) {
+      document.getElementById('cfgMed1').value = cfg.ranking.iconeTop1 || '👑';
+      document.getElementById('cfgMed2').value = cfg.ranking.iconeTop2 || '🥈';
+      document.getElementById('cfgMed3').value = cfg.ranking.iconeTop3 || '🥉';
+      document.getElementById('cfgMedDemais').value = cfg.ranking.iconeDemais || '⚡';
+      document.getElementById('cfgTituloCanvas').value = cfg.ranking.tituloCanvas || 'OS GURI • RANKING DE ATIVIDADE';
+      document.getElementById('cfgSubtituloCanvas').value = cfg.ranking.subtituloCanvas || 'Top 10 mais ativos do grupo';
+    }
+  } catch (_) {}
+}
+
+async function salvarBotConfigPainel() {
+  const cfg = {
+    sorteio: {
+      emojiNormal: document.getElementById('cfgEmojiSort').value.trim() || '🎟️',
+      emojiHoraDourada: document.getElementById('cfgEmojiHd').value.trim() || '⚡'
+    },
+    moderacao: {
+      emojiWarn: document.getElementById('cfgEmojiWarn').value.trim() || '⚠️',
+      emojiBan: document.getElementById('cfgEmojiBan').value.trim() || '🚫'
+    },
+    ranking: {
+      iconeTop1: document.getElementById('cfgMed1').value.trim() || '👑',
+      iconeTop2: document.getElementById('cfgMed2').value.trim() || '🥈',
+      iconeTop3: document.getElementById('cfgMed3').value.trim() || '🥉',
+      iconeDemais: document.getElementById('cfgMedDemais').value.trim() || '⚡',
+      tituloCanvas: document.getElementById('cfgTituloCanvas').value.trim() || 'OS GURI • RANKING DE ATIVIDADE',
+      subtituloCanvas: document.getElementById('cfgSubtituloCanvas').value.trim() || 'Top 10 mais ativos do grupo'
+    }
+  };
+  try {
+    const res = await pApi('/api/painel/bot-config', 'POST', cfg);
+    toast(res.msg);
+  } catch (e) { toast(e.message, 'err'); }
+}

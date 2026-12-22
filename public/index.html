@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Os Guri • Central de Controle</title>
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
   <div class="ambient-bg"></div>
@@ -15,7 +15,7 @@
     <div class="glass login-card">
       <div class="brand-badge">⚡ CENTRAL OFICIAL</div>
       <h1>Os Guri Bot</h1>
-      <p class="muted">Painel completo de controle, insights, moderação, estúdio visual e roleta Provably Fair.</p>
+      <p class="muted">Painel mestre: controle total do bot, deep insights, moderação, estúdio de fotos real, roleta Provably Fair e terminal.</p>
       <input type="password" id="senhaInput" class="input" placeholder="Senha da administração..." onkeydown="if(event.key==='Enter') fazerLogin()">
       <button class="btn primary full" onclick="fazerLogin()">Entrar na Central</button>
       <span class="error-text" id="loginErro"></span>
@@ -37,13 +37,15 @@
 
         <nav class="sb-nav" id="mainNav">
           <button class="nav-btn active" data-tab="dashboard" onclick="abrirAba('dashboard')"><span>🏠</span> Dashboard</button>
-          <button class="nav-btn" data-tab="insights" onclick="abrirAba('insights')"><span>📈</span> Insights</button>
+          <button class="nav-btn" data-tab="insights" onclick="abrirAba('insights')"><span>📈</span> Deep Insights</button>
           <button class="nav-btn" data-tab="roleta" onclick="abrirAba('roleta')"><span>🎡</span> Roleta &amp; Sorteio</button>
-          <button class="nav-btn" data-tab="estudio" onclick="abrirAba('estudio')"><span>🎨</span> Estúdio Visual</button>
+          <button class="nav-btn" data-tab="estudio" onclick="abrirAba('estudio')"><span>🎨</span> Estúdio de Fotos Real</button>
           <button class="nav-btn" data-tab="conquistas" onclick="abrirAba('conquistas')"><span>🏆</span> XP &amp; Conquistas</button>
           <button class="nav-btn" data-tab="moderacao" onclick="abrirAba('moderacao')"><span>🛡️</span> Moderação</button>
-          <button class="nav-btn" data-tab="comandos" onclick="abrirAba('comandos')"><span>🧩</span> Comandos</button>
-          <button class="nav-btn" data-tab="console" onclick="abrirAba('console')"><span>🧪</span> Testador &amp; CMD</button>
+          <button class="nav-btn" data-tab="comandos" onclick="abrirAba('comandos')"><span>🧩</span> Comandos &amp; Criador</button>
+          <button class="nav-btn" data-tab="config" onclick="abrirAba('config')"><span>⚙️</span> Ícones &amp; Textos</button>
+          <button class="nav-btn" data-tab="bancos" onclick="abrirAba('bancos')"><span>📁</span> Editor de Banco</button>
+          <button class="nav-btn" data-tab="console" onclick="abrirAba('console')"><span>💻</span> Terminal &amp; Testador</button>
         </nav>
 
         <div class="sb-footer">
@@ -52,7 +54,7 @@
         </div>
       </aside>
 
-      <!-- CONTEÚDO -->
+      <!-- CONTEÚDO PRINCIPAL -->
       <main class="content">
         <header class="topbar">
           <div>
@@ -67,13 +69,13 @@
           </div>
         </header>
 
-        <!-- ABA: DASHBOARD -->
+        <!-- ABA 1: DASHBOARD -->
         <section class="tab-panel active" id="tab-dashboard">
-          <div class="kpi-grid" id="dashKpis">
+          <div class="kpi-grid">
             <div class="kpi glass"><span class="kpi-label">Rankings (Msgs &amp; XP)</span><strong class="kpi-val" id="kpiRankStatus">—</strong><small id="kpiRankSub">—</small></div>
             <div class="kpi glass"><span class="kpi-label">Sorteio</span><strong class="kpi-val" id="kpiSortStatus">—</strong><small id="kpiSortSub">—</small></div>
             <div class="kpi glass"><span class="kpi-label">Eventos Ativos</span><strong class="kpi-val" id="kpiEvento">—</strong><small id="kpiEventoSub">—</small></div>
-            <div class="kpi glass"><span class="kpi-label">Segurança</span><strong class="kpi-val" id="kpiSeg">—</strong><small id="kpiSegSub">—</small></div>
+            <div class="kpi glass"><span class="kpi-label">Segurança &amp; Moderação</span><strong class="kpi-val" id="kpiSeg">—</strong><small id="kpiSegSub">—</small></div>
           </div>
 
           <div class="grid-2">
@@ -86,15 +88,15 @@
                 <button class="btn ghost" onclick="painelAcao('backup')">💾 Salvar Backup</button>
               </div>
               <hr class="sep">
-              <h4>🔥 Último Ato (Caos 2x sem anti-flood e sem insights)</h4>
+              <h4>🔥 Último Ato (Caos 2x sem anti-flood em grupo separado)</h4>
               <div class="inline-form">
-                <select id="uaGrupoSelect" class="input"><option value="">Carregando grupos...</option></select>
+                <select id="uaGrupoSelect" class="input"><option value="">Grupo Principal</option></select>
                 <input type="number" id="uaMinutos" class="input w-sm" value="3" min="1" max="10" title="Minutos">
                 <button class="btn primary" onclick="iniciarUltimoAtoPainel()">Iniciar</button>
-                <button class="btn danger" onclick="painelAcao('fecharultimoato')">Fechar</button>
+                <button class="btn danger" onclick="painelAcao('fecharultimoato')">Encerrar</button>
               </div>
               <hr class="sep">
-              <h4>🌟 Hora Dourada (2x Pontos)</h4>
+              <h4>🌟 Hora Dourada (2x Pontos no Chat Oficial)</h4>
               <div class="inline-form">
                 <input type="number" id="hdMinutos" class="input w-sm" value="30" min="1" max="240">
                 <span class="muted">minutos</span>
@@ -106,7 +108,7 @@
             <div class="glass card">
               <h3>📢 Aviso Rápido no Grupo</h3>
               <select id="msgGrupoSelect" class="input mb-sm"><option value="">Grupo Principal</option></select>
-              <textarea id="msgRapidaTexto" class="input" rows="5" placeholder="Escreva um comunicado oficial para enviar direto pelo bot..."></textarea>
+              <textarea id="msgRapidaTexto" class="input" rows="5" placeholder="Escreva um comunicado oficial para enviar direto pelo bot no WhatsApp..."></textarea>
               <div class="action-row mt-sm">
                 <button class="btn success" onclick="enviarAvisoPainel()">📤 Enviar Mensagem</button>
                 <button class="btn primary" onclick="enviarPreviewGrupo()">🖼️ Mandar Preview do Ranking</button>
@@ -116,42 +118,80 @@
 
           <div class="glass card mt-md">
             <div class="card-head">
-              <h3>📅 Ranking Automático</h3>
+              <div>
+                <h3>📅 Ranking Automático Programado</h3>
+                <small class="muted">Envio periódico de 1h30 em 1h30 no grupo oficial</small>
+              </div>
               <label class="switch">
                 <input type="checkbox" id="rkAutoAtivo" onchange="salvarAutoRanking()">
                 <span class="slider"></span>
               </label>
             </div>
-            <div class="inline-form">
-              <label class="field"><span>Início (h)</span><input type="number" id="rkHoraIni" class="input w-sm" min="0" max="23" value="8"></label>
-              <label class="field"><span>Fim (h)</span><input type="number" id="rkHoraFim" class="input w-sm" min="0" max="23" value="23"></label>
-              <button class="btn primary" onclick="salvarAutoRanking()">💾 Salvar Horário</button>
+            <div class="inline-form mt-sm">
+              <label class="field"><span>Hora Início (0–23)</span><input type="number" id="rkHoraIni" class="input w-sm" min="0" max="23" value="8"></label>
+              <label class="field"><span>Hora Fim (0–23)</span><input type="number" id="rkHoraFim" class="input w-sm" min="0" max="23" value="23"></label>
+              <button class="btn primary" onclick="salvarAutoRanking()">💾 Salvar Janela</button>
             </div>
           </div>
         </section>
 
-        <!-- ABA: INSIGHTS -->
+        <!-- ABA 2: DEEP INSIGHTS (HEATMAP 24x7 + FUNIL) -->
         <section class="tab-panel" id="tab-insights">
           <div class="card-head mb-md">
             <div class="btn-group">
               <button class="btn sm ghost active-per" data-per="hoje" onclick="carregarInsights('hoje', this)">Hoje</button>
               <button class="btn sm ghost" data-per="semana" onclick="carregarInsights('semana', this)">7 dias</button>
               <button class="btn sm ghost" data-per="mes" onclick="carregarInsights('mes', this)">30 dias</button>
-              <button class="btn sm ghost" data-per="tudo" onclick="carregarInsights('tudo', this)">Tudo</button>
+              <button class="btn sm ghost" data-per="tudo" onclick="carregarInsights('tudo', this)">Histórico Total</button>
             </div>
             <button class="btn sm primary" onclick="carregarInsights()">🔄 Atualizar</button>
           </div>
 
           <div class="kpi-grid">
             <div class="kpi glass"><span class="kpi-label">Mensagens Reais</span><strong class="kpi-val" id="insTotal">—</strong><small id="insDesde">—</small></div>
-            <div class="kpi glass"><span class="kpi-label">Membros Únicos</span><strong class="kpi-val" id="insUnicos">—</strong><small>falaram no período</small></div>
+            <div class="kpi glass"><span class="kpi-label">Membros Ativos</span><strong class="kpi-val" id="insUnicos">—</strong><small>falaram no período</small></div>
             <div class="kpi glass"><span class="kpi-label">Média / Hora</span><strong class="kpi-val" id="insMedia">—</strong><small>msgs por hora</small></div>
             <div class="kpi glass"><span class="kpi-label">Horário de Pico</span><strong class="kpi-val" id="insPico">—</strong><small>maior movimento</small></div>
           </div>
 
+          <div class="glass card mb-md">
+            <div class="card-head">
+              <div>
+                <h3>🔥 Heatmap de Atividade (24 Horas × 7 Dias da Semana)</h3>
+                <small class="muted">Veja exatamente quando o grupo explode e quando vira deserto</small>
+              </div>
+              <div class="heatmap-legend">
+                <span>Pouco</span>
+                <span class="hm-box c0"></span><span class="hm-box c1"></span><span class="hm-box c2"></span><span class="hm-box c3"></span><span class="hm-box c4"></span>
+                <span>Pico</span>
+              </div>
+            </div>
+            <div class="heatmap-wrap mt-sm" id="heatmapContainer">Carregando heatmap...</div>
+          </div>
+
           <div class="grid-2">
             <div class="glass card">
-              <h3>⏰ Atividade por Hora (00h–23h)</h3>
+              <h3>⏰ Atividade por Turno do Dia</h3>
+              <div class="turnos-grid mt-sm">
+                <div class="turno-box"><span>🌙 Madrugada (00h-06h)</span><strong id="tnMadrugada">0</strong></div>
+                <div class="turno-box"><span>🌅 Manhã (06h-12h)</span><strong id="tnManha">0</strong></div>
+                <div class="turno-box"><span>☀️ Tarde (12h-18h)</span><strong id="tnTarde">0</strong></div>
+                <div class="turno-box"><span>🌆 Noite (18h-00h)</span><strong id="tnNoite">0</strong></div>
+              </div>
+            </div>
+            <div class="glass card">
+              <h3>👥 Funil de Engajamento de Membros</h3>
+              <div class="funil-wrap mt-sm">
+                <div class="funil-row"><span>🔥 Hiperativos (&ge;30 msgs/dia):</span><strong id="fnHiper">0</strong></div>
+                <div class="funil-row"><span>💬 Ativos (5–30 msgs/dia):</span><strong id="fnAtivos">0</strong></div>
+                <div class="funil-row"><span>👀 Ocasionais (1–5 msgs/dia):</span><strong id="fnOcasionais">0</strong></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2 mt-md">
+            <div class="glass card">
+              <h3>⏰ Atividade por Hora (Gráfico 00h–23h)</h3>
               <canvas id="chartHoras" class="chart-canvas"></canvas>
             </div>
             <div class="glass card">
@@ -167,25 +207,25 @@
 
           <div class="grid-2 mt-md">
             <div class="glass card">
-              <h3>🔥 Top 12 Mais Ativos (no período)</h3>
+              <h3>🔥 Top 15 Mais Ativos (no período)</h3>
               <ul id="insTopLista" class="clean-list"></ul>
             </div>
             <div class="glass card">
-              <h3>👻 Sumidos (mais tempo sem falar)</h3>
+              <h3>👻 Sumidos / Fantasmas (mais tempo sem falar)</h3>
               <ul id="insSumidosLista" class="clean-list"></ul>
             </div>
           </div>
         </section>
 
-        <!-- ABA: ROLETA (Preserva 100% dos IDs do script.js) -->
+        <!-- ABA 3: ROLETA -->
         <section class="tab-panel" id="tab-roleta">
           <div class="glass card">
             <div class="card-head">
               <div>
-                <span class="chip">PROVABLY FAIR • SHA-256 + HMAC</span>
+                <span class="chip">PROVABLY FAIR • COMMIT-REVEAL (SHA-256 + HMAC)</span>
                 <h3 class="mt-xs">🎡 Roleta Oficial de Sorteios</h3>
               </div>
-              <span class="muted">Gravação MP4 blindada com Commit-Reveal</span>
+              <span class="muted">Gravação MP4 blindada no servidor</span>
             </div>
 
             <div class="metrics-grid mt-md">
@@ -231,63 +271,109 @@
           </div>
         </section>
 
-        <!-- ABA: ESTÚDIO VISUAL (Preserva IDs do script.js + Sliders e Temas) -->
+        <!-- ABA 4: ESTÚDIO DE FOTOS REAL (CANVAS COM CAMADAS, ÍCONES, FILTROS) -->
         <section class="tab-panel" id="tab-estudio">
-          <div class="grid-2">
-            <div class="glass card" id="rankingBgBox">
-              <h3>🖼️ Imagem de Fundo do Ranking</h3>
-              <p class="muted mb-sm">PNG ou JPG (até 8MB). Fica atrás dos cards do Top 10.</p>
-              <input type="file" id="rankingBgInput" accept="image/png,image/jpeg" class="input mb-sm">
-              <div class="action-row">
-                <button class="btn success" id="btnSalvarRankingBg">💾 Salvar Fundo</button>
-                <button class="btn danger" id="btnRemoverRankingBg">🗑️ Remover</button>
-              </div>
-              <div class="preview-box mt-sm">
-                <img id="rankingBgPreview" style="display:none; max-width:100%; border-radius:12px;" alt="Fundo atual">
+          <div class="estudio-grid">
+            <!-- PAINEL LATERAL DE FERRAMENTAS -->
+            <div class="glass card studio-tools">
+              <div class="card-head">
+                <h3>🛠️ Ferramentas &amp; Camadas</h3>
+                <div class="btn-group">
+                  <button class="btn sm primary" onclick="adicionarTextoStudio()">+ Texto</button>
+                  <label class="btn sm ghost" style="cursor:pointer;">+ Foto<input type="file" id="studioUploadImg" accept="image/*" style="display:none;" onchange="adicionarFotoLayer(this)"></label>
+                </div>
               </div>
 
-              <hr class="sep">
-              <div id="rankingCoresBox">
-                <h3>🎨 Paleta &amp; Temas Rápidos</h3>
-                <div class="action-row mb-sm">
-                  <button class="btn ghost sm" id="btnTextoBranco">⚪ Texto Branco</button>
-                  <button class="btn ghost sm" id="btnTextoEscuro">⚫ Texto Escuro</button>
-                  <button class="btn warn sm" id="btnResetCores">🔄 Padrão</button>
+              <!-- PRESETS DE TAMANHO -->
+              <div class="inline-form mt-sm">
+                <span class="muted" style="font-size:12px;">Tamanho:</span>
+                <select id="studioPresetDim" class="input" onchange="trocarDimensaoStudio(this.value)">
+                  <option value="720x880">720 × 880 (Ranking Oficial)</option>
+                  <option value="512x512">512 × 512 (Figurinha WhatsApp)</option>
+                  <option value="1080x1080">1080 × 1080 (Card Quadrado)</option>
+                  <option value="1200x630">1200 × 630 (Banner Horizontal)</option>
+                </select>
+              </div>
+
+              <!-- ÍCONES E ADESIVOS RÁPIDOS -->
+              <h4 class="mt-sm">✨ Inserir Ícone / Adesivo Rápido</h4>
+              <div class="chip-wrap" id="studioStickerChips">
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('👑')">👑 Coroa</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('🏆')">🏆 Troféu</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('🥇')">🥇 1º</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('🥈')">🥈 2º</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('🥉')">🥉 3º</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('⚡')">⚡ Raio</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('🎟️')">🎟️ Ticket</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('⚠️')">⚠️ Warn</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('🚫')">🚫 Ban</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('🛡️')">🛡️ Escudo</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('🔥')">🔥 Fogo</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('💀')">💀 Caveira</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('🐸')">🐸 Sapo</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('🤡')">🤡 Fuji</button>
+                <button class="btn sm ghost" onclick="adicionarIconeStudio('🚗')">🚗 Rondônia</button>
+              </div>
+
+              <!-- CONTROLE DA CAMADA SELECIONADA -->
+              <div id="studioLayerProps" class="mt-sm" style="display:none; background:var(--inner); border:1px solid var(--border); border-radius:12px; padding:12px;">
+                <div class="card-head">
+                  <strong id="studioSelectedTitle">Camada Selecionada</strong>
+                  <button class="btn sm danger" onclick="excluirCamadaStudio()">🗑️ Excluir</button>
                 </div>
-                <div class="action-row mb-sm">
-                  <button class="btn sm ghost" onclick="aplicarTemaRanking('cyber')">Cyber Azul</button>
-                  <button class="btn sm ghost" onclick="aplicarTemaRanking('ouro')">Ouro Imperial</button>
-                  <button class="btn sm ghost" onclick="aplicarTemaRanking('roxo')">Roxo Neon</button>
-                  <button class="btn sm ghost" onclick="aplicarTemaRanking('gremio')">Grêmio Tricolor</button>
+
+                <div id="propTextoWrap" class="mt-xs">
+                  <input type="text" id="propTextoVal" class="input mb-sm" oninput="atualizarCamadaTexto(this.value)" placeholder="Texto da camada...">
+                  <div class="grid-2">
+                    <label class="field"><span>Tamanho: <b id="valPropSize">28</b>px</span><input type="range" id="propTextoSize" min="12" max="110" value="28" oninput="atualizarPropTam(this.value)"></label>
+                    <label class="field"><span>Cor Texto</span><input type="color" id="propTextoColor" value="#ffffff" onchange="atualizarPropCor(this.value)" style="height:34px; border-radius:8px; width:100%;"></label>
+                  </div>
+                  <div class="grid-2 mt-xs">
+                    <label class="field"><span>Contorno (Stroke)</span><input type="color" id="propTextoStroke" value="#000000" onchange="atualizarPropStroke(this.value)" style="height:34px; border-radius:8px; width:100%;"></label>
+                    <label class="field"><span>Espessura Contorno: <b id="valPropStroke">3</b>px</span><input type="range" id="propTextoStrokeWidth" min="0" max="12" value="3" oninput="atualizarPropStrokeWidth(this.value)"></label>
+                  </div>
                 </div>
-                <div class="color-grid">
-                  <label class="color-item">Título<input type="color" id="rcCorTitulo"></label>
-                  <label class="color-item">Subtítulo<input type="color" id="rcCorSubtitulo"></label>
-                  <label class="color-item">Nome<input type="color" id="rcCorNome"></label>
-                  <label class="color-item">Mensagens<input type="color" id="rcCorMsgs"></label>
-                  <label class="color-item">Rodapé<input type="color" id="rcCorRodape"></label>
-                  <label class="color-item">Posição 4–10<input type="color" id="rcCorPosicao"></label>
+
+                <!-- CONTROLE DE POSIÇÃO / ROTAÇÃO / ESCALA -->
+                <div class="grid-2 mt-xs">
+                  <label class="field"><span>Escala: <b id="valPropScale">1.0</b>x</span><input type="range" id="propScale" min="0.3" max="3.0" step="0.1" value="1.0" oninput="atualizarPropScale(this.value)"></label>
+                  <label class="field"><span>Rotação: <b id="valPropRot">0</b>°</span><input type="range" id="propRotation" min="-180" max="180" value="0" oninput="atualizarPropRot(this.value)"></label>
                 </div>
-                <div class="action-row mt-sm">
-                  <button class="btn primary" id="btnAtualizarPreviewCores">👁️ Atualizar Preview</button>
-                  <button class="btn success" id="btnSalvarCores">💾 Salvar Cores</button>
-                </div>
+              </div>
+
+              <!-- FILTROS GLOBAIS DA IMAGEM -->
+              <h4 class="mt-sm">🎛️ Filtros &amp; Iluminação da Foto</h4>
+              <div class="grid-2">
+                <label class="field"><span>Brilho (<b id="lblBrilho">100</b>%)</span><input type="range" id="filtroBrilho" min="40" max="180" value="100" oninput="renderizarStudio()"></label>
+                <label class="field"><span>Contraste (<b id="lblContraste">100</b>%)</span><input type="range" id="filtroContraste" min="40" max="180" value="100" oninput="renderizarStudio()"></label>
+                <label class="field"><span>Saturação (<b id="lblSat">100</b>%)</span><input type="range" id="filtroSat" min="0" max="200" value="100" oninput="renderizarStudio()"></label>
+                <label class="field"><span>Vinheta Escura (<b id="lblVignette">30</b>%)</span><input type="range" id="filtroVignette" min="0" max="90" value="30" oninput="renderizarStudio()"></label>
+              </div>
+
+              <!-- EXPORTAÇÃO DIRETA -->
+              <h4 class="mt-sm">🚀 Ações no WhatsApp &amp; Servidor</h4>
+              <div class="action-row">
+                <button class="btn success" onclick="salvarComoFundoRankingOficial()">💾 Definir como Fundo do Ranking</button>
+                <button class="btn primary" onclick="enviarCanvasDiretoGrupo('image')">📤 Enviar Imagem no Grupo</button>
+                <button class="btn purple" onclick="enviarCanvasDiretoGrupo('sticker')">🎨 Enviar como Figurinha</button>
+                <button class="btn ghost" onclick="baixarImagemStudio()">⬇️ Baixar PNG</button>
               </div>
             </div>
 
-            <div class="glass card">
+            <!-- CANVAS DE EDIÇÃO INTERATIVO -->
+            <div class="glass card studio-viewport">
               <div class="card-head">
-                <h3>👁️ Preview ao Vivo da Imagem</h3>
-                <button class="btn sm primary" onclick="enviarPreviewGrupo()">📤 Mandar no Grupo</button>
+                <strong id="studioStatusTxt">Clique e arraste elementos no canvas para posicionar</strong>
+                <button class="btn sm ghost" onclick="resetarStudioCanvas()">🔄 Limpar Canvas</button>
               </div>
-              <div class="preview-box mt-sm">
-                <img id="rankingCoresPreview" style="max-width:100%; border-radius:14px; border:1px solid var(--border);" alt="Preview Ranking">
+              <div class="studio-canvas-container mt-sm">
+                <canvas id="realPhotoCanvas" width="720" height="880"></canvas>
               </div>
             </div>
           </div>
         </section>
 
-        <!-- ABA: XP & CONQUISTAS -->
+        <!-- ABA 5: XP & CONQUISTAS -->
         <section class="tab-panel" id="tab-conquistas">
           <div class="glass card mb-md">
             <h3>🎁 Dar Conquista Manualmente</h3>
@@ -322,13 +408,13 @@
               <ul id="conquistasLista" class="clean-list"></ul>
             </div>
             <div class="glass card">
-              <h3>👑 Hall da Fama</h3>
+              <h3>👑 Hall da Fama (Temporadas)</h3>
               <div id="hallLista" class="hall-list"></div>
             </div>
           </div>
         </section>
 
-        <!-- ABA: MODERAÇÃO -->
+        <!-- ABA 6: MODERAÇÃO -->
         <section class="tab-panel" id="tab-moderacao">
           <div class="grid-2 mb-md">
             <div class="glass card card-head">
@@ -361,28 +447,39 @@
             <div id="advsContainer" class="stack mt-sm"></div>
           </div>
 
-          <div class="glass card">
-            <h3>🚫 Blacklist do Sorteio</h3>
-            <div class="inline-form mb-sm">
-              <select id="blSelect" class="input"><option value="">Escolha um membro...</option></select>
-              <button class="btn danger" onclick="addBlacklistPainel()">+ Bloquear</button>
+          <div class="grid-2">
+            <div class="glass card">
+              <h3>🚫 Blacklist do Sorteio</h3>
+              <div class="inline-form mb-sm">
+                <select id="blSelect" class="input"><option value="">Escolha um membro...</option></select>
+                <button class="btn danger" onclick="addBlacklistPainel()">+ Bloquear</button>
+              </div>
+              <ul id="blLista" class="clean-list"></ul>
             </div>
-            <ul id="blLista" class="clean-list"></ul>
+
+            <div class="glass card">
+              <div class="card-head">
+                <h3>👥 Membros do Grupo Conectado</h3>
+                <button class="btn sm ghost" onclick="carregarMembrosGrupo()">🔄 Carregar</button>
+              </div>
+              <p class="muted" id="membrosGrupoInfo">Clique para carregar a lista de membros do grupo.</p>
+              <ul id="membrosGrupoLista" class="clean-list"></ul>
+            </div>
           </div>
         </section>
 
-        <!-- ABA: COMANDOS & CRIADOR -->
+        <!-- ABA 7: COMANDOS & CRIADOR -->
         <section class="tab-panel" id="tab-comandos">
           <div class="glass card mb-md">
-            <h3>✨ Criador de Comandos Personalizados (Sem Reiniciar!)</h3>
-            <p class="muted mb-sm">Use <code>{nome}</code>, <code>{data}</code> ou <code>{hora}</code> na resposta. Salvo e ativado na hora no WhatsApp.</p>
+            <h3>✨ Criador de Comandos Personalizados (Ativo na Hora!)</h3>
+            <p class="muted mb-sm">Use <code>{nome}</code>, <code>{data}</code> ou <code>{hora}</code> na resposta. Não precisa reiniciar o bot.</p>
             <div class="inline-form mb-sm">
               <input type="text" id="ccTrigger" class="input w-md" placeholder="!pix, !regras, !discord...">
               <input type="number" id="ccCooldown" class="input w-sm" value="5" min="0" max="3600" title="Cooldown (s)">
               <label class="checkbox-row"><input type="checkbox" id="ccAdmin"><span>Só Admin</span></label>
               <button class="btn success" onclick="salvarComandoCustom()">💾 Salvar Comando</button>
             </div>
-            <textarea id="ccResposta" class="input" rows="3" placeholder="Resposta que o bot vai enviar quando alguém mandar o comando..."></textarea>
+            <textarea id="ccResposta" class="input" rows="3" placeholder="Resposta que o bot vai enviar no WhatsApp..."></textarea>
             <div id="customCmdsList" class="stack mt-md"></div>
           </div>
 
@@ -392,7 +489,77 @@
           </div>
         </section>
 
-        <!-- ABA: TESTADOR & CMD -->
+        <!-- ABA 8: CENTRAL DE ÍCONES & TEXTOS (bot-config.json) -->
+        <section class="tab-panel" id="tab-config">
+          <div class="glass card">
+            <div class="card-head">
+              <div>
+                <h3>⚙️ Personalização de Ícones, Emojis &amp; Textos do Bot</h3>
+                <small class="muted">Altere emojis do sorteio, medalhas e títulos sem mexer em código</small>
+              </div>
+              <button class="btn success" onclick="salvarBotConfigPainel()">💾 Salvar Configurações</button>
+            </div>
+
+            <div class="grid-2 mt-md">
+              <div class="glass card">
+                <h4>🎟️ Ícones &amp; Reações do Sorteio</h4>
+                <div class="grid-2 mt-xs">
+                  <label class="field"><span>Emoji Sorteio Normal</span><input type="text" id="cfgEmojiSort" class="input" value="🎟️"></label>
+                  <label class="field"><span>Emoji Hora Dourada</span><input type="text" id="cfgEmojiHd" class="input" value="⚡"></label>
+                </div>
+
+                <h4 class="mt-md">⚠️ Ícones de Moderação</h4>
+                <div class="grid-2 mt-xs">
+                  <label class="field"><span>Emoji Advertência</span><input type="text" id="cfgEmojiWarn" class="input" value="⚠️"></label>
+                  <label class="field"><span>Emoji Ban / Kick</span><input type="text" id="cfgEmojiBan" class="input" value="🚫"></label>
+                </div>
+              </div>
+
+              <div class="glass card">
+                <h4>📊 Medalhas &amp; Ícones do Ranking</h4>
+                <div class="grid-2 mt-xs">
+                  <label class="field"><span>1º Lugar</span><input type="text" id="cfgMed1" class="input" value="👑"></label>
+                  <label class="field"><span>2º Lugar</span><input type="text" id="cfgMed2" class="input" value="🥈"></label>
+                  <label class="field"><span>3º Lugar</span><input type="text" id="cfgMed3" class="input" value="🥉"></label>
+                  <label class="field"><span>4º ao 10º Lugar</span><input type="text" id="cfgMedDemais" class="input" value="⚡"></label>
+                </div>
+
+                <h4 class="mt-md">🏷️ Títulos da Imagem do Ranking</h4>
+                <label class="field mt-xs"><span>Título Principal</span><input type="text" id="cfgTituloCanvas" class="input" value="OS GURI • RANKING DE ATIVIDADE"></label>
+                <label class="field mt-xs"><span>Subtítulo</span><input type="text" id="cfgSubtituloCanvas" class="input" value="Top 10 mais ativos do grupo"></label>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ABA 9: EDITOR DE BANCO DE DADOS -->
+        <section class="tab-panel" id="tab-bancos">
+          <div class="glass card">
+            <div class="card-head">
+              <div>
+                <h3>📁 Editor de Banco de Dados (.JSON)</h3>
+                <small class="muted">Edite configurações e listas com backup automático de segurança</small>
+              </div>
+              <div class="btn-group">
+                <button class="btn sm ghost active-per" data-banco="ranking" onclick="carregarBancoJson('ranking', this)">ranking.json</button>
+                <button class="btn sm ghost" data-banco="sorteio" onclick="carregarBancoJson('sorteio', this)">sorteio.json</button>
+                <button class="btn sm ghost" data-banco="seguranca" onclick="carregarBancoJson('seguranca', this)">seguranca.json</button>
+                <button class="btn sm ghost" data-banco="conquistas" onclick="carregarBancoJson('conquistas', this)">conquistas.json</button>
+                <button class="btn sm ghost" data-banco="custom" onclick="carregarBancoJson('custom', this)">comandos-custom.json</button>
+                <button class="btn sm ghost" data-banco="config" onclick="carregarBancoJson('config', this)">bot-config.json</button>
+              </div>
+            </div>
+
+            <textarea id="bancoJsonEditor" class="input mono mt-md" rows="18" spellcheck="false" style="font-size:12.5px;"></textarea>
+
+            <div class="card-head mt-sm">
+              <span class="muted" id="bancoStatusAviso">Carregando arquivo...</span>
+              <button class="btn success" onclick="salvarBancoJson()">💾 Salvar com Backup</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ABA 10: TESTADOR & TERMINAL 100% -->
         <section class="tab-panel" id="tab-console">
           <div class="grid-2">
             <div class="glass card">
@@ -406,30 +573,31 @@
             </div>
 
             <div class="glass card">
-              <h3>💻 Console / Terminal Integrado</h3>
-              <p class="muted mb-sm" id="cmdModoAviso">Use os botões rápidos abaixo ou digite um comando autorizado.</p>
+              <div class="card-head">
+                <h3>💻 Terminal / Console do Servidor (Termux)</h3>
+                <button class="btn sm ghost" onclick="document.getElementById('cmdSaida').textContent='$ Pronto.'">🧹 Limpar</button>
+              </div>
+              <p class="muted mb-sm">Comandos executam diretamente na pasta do bot no Termux.</p>
               <div class="chip-wrap mb-sm">
                 <button class="btn sm ghost" onclick="executarCmd('pm2 status')">pm2 status</button>
-                <button class="btn sm ghost" onclick="executarCmd('pm2 logs')">pm2 logs</button>
-                <button class="btn sm ghost" onclick="executarCmd('check')">node --check</button>
-                <button class="btn sm ghost" onclick="executarCmd('git status')">git status</button>
-                <button class="btn sm ghost" onclick="executarCmd('git log')">git log</button>
-                <button class="btn sm ghost" onclick="executarCmd('ram')">RAM</button>
-                <button class="btn sm ghost" onclick="executarCmd('disco')">Disco</button>
-                <button class="btn sm ghost" onclick="executarCmd('auto-commit-log')">auto-commit</button>
-                <button class="btn sm danger" onclick="executarCmd('pm2 restart')">↻ Reiniciar Bot</button>
+                <button class="btn sm ghost" onclick="executarCmd('pm2 logs meu-bot --nostream --lines 30')">logs pm2</button>
+                <button class="btn sm ghost" onclick="executarCmd('node --check index.js && node --check painel-api.js')">node check</button>
+                <button class="btn sm ghost" onclick="executarCmd('git status -s')">git status</button>
+                <button class="btn sm ghost" onclick="executarCmd('free -h')">RAM livre</button>
+                <button class="btn sm ghost" onclick="executarCmd('df -h ~')">Disco</button>
+                <button class="btn sm danger" onclick="executarCmd('pm2 restart meu-bot')">↻ Reiniciar Bot</button>
               </div>
               <div class="inline-form">
-                <input type="text" id="cmdInput" class="input mono" placeholder="pm2 status, git status, check..." onkeydown="if(event.key==='Enter') executarCmd()">
+                <input type="text" id="cmdInput" class="input mono" placeholder="Digite qualquer comando bash..." onkeydown="tratarCmdKey(event)">
                 <button class="btn primary" onclick="executarCmd()">Executar</button>
               </div>
-              <pre id="cmdSaida" class="terminal-box mt-sm">$ Pronto.</pre>
+              <pre id="cmdSaida" class="terminal-box mt-sm tall">$ Terminal pronto. Digite ou clique em um atalho.</pre>
             </div>
           </div>
 
           <div class="glass card mt-md">
             <div class="card-head">
-              <h3>📄 Logs do Dia</h3>
+              <h3>📄 Logs do Bot (Hoje)</h3>
               <div class="inline-form">
                 <select id="logFiltro" class="input w-md" onchange="carregarLogs()">
                   <option value="">Todos</option>
@@ -438,6 +606,7 @@
                   <option value="SORTEIO">Sorteio</option>
                   <option value="RANKING">Ranking</option>
                   <option value="CONEXAO">Conexão</option>
+                  <option value="CUSTOM">Custom</option>
                 </select>
                 <button class="btn sm primary" onclick="carregarLogs()">🔄 Atualizar</button>
               </div>
@@ -449,7 +618,7 @@
     </div>
   </div>
 
-  <script src="script.js?v=4"></script>
-  <script src="painel.js?v=4"></script>
+  <script src="script.js?v=6"></script>
+  <script src="painel.js?v=6"></script>
 </body>
 </html>
