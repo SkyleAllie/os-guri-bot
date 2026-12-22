@@ -102,6 +102,13 @@ export async function processarComandoCustom(msg, chatId, participanteId, cmd, a
 }
 
 export function registrarRotasPainel(app, verificarSenha, deps) {
+    const maskNum = (jid) => {
+        if (typeof deps.mascararNumero === 'function') return maskNum(jid);
+        const s = String(jid || '');
+        const n = s.split('@')[0];
+        if (s.endsWith('@lid')) return 'ID-' + n.slice(-5);
+        return n.length < 8 ? n : n.slice(0, 4) + '****' + n.slice(-4);
+    };
     const safeCall = (fn, fallback) => {
         try { return typeof fn === 'function' ? fn() : fallback; } catch (_) { return fallback; }
     };
@@ -385,13 +392,13 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         const topAtivos = Object.entries(porUser)
             .sort((a, b) => b[1] - a[1])
             .slice(0, 12)
-            .map(([id, qtd]) => ({ id, nome: nomes[id] || deps.mascararNumero(id), qtd }));
+            .map(([id, qtd]) => ({ id, nome: nomes[id] || maskNum(id), qtd }));
 
         let sumidos = [];
         try {
             const ultMap = obterUltimaAtividadePorChat(chatAlvo) || {};
             sumidos = Object.entries(ultMap)
-                .map(([id, ts]) => ({ id, nome: nomes[id] || deps.mascararNumero(id), dias: Math.floor((agora - Number(ts || 0)) / 86400000), ts: Number(ts || 0) }))
+                .map(([id, ts]) => ({ id, nome: nomes[id] || maskNum(id), dias: Math.floor((agora - Number(ts || 0)) / 86400000), ts: Number(ts || 0) }))
                 .filter(x => x.ts > 0)
                 .sort((a, b) => a.ts - b.ts)
                 .slice(0, 12);
@@ -478,14 +485,14 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
                 const sep = chave.indexOf('_');
                 const grupoId = sep !== -1 ? chave.slice(0, sep) : '';
                 const userId = sep !== -1 ? chave.slice(sep + 1) : chave;
-                const nome = reg.nome || nomes[userId] || (typeof deps.obterNomeUsuario === 'function' ? deps.obterNomeUsuario(userId) : '') || deps.mascararNumero(userId);
+                const nome = reg.nome || nomes[userId] || (typeof deps.obterNomeUsuario === 'function' ? deps.obterNomeUsuario(userId) : '') || maskNum(userId);
                 return { chave, grupoId, userId, nome, qtd: reg.qtd, motivos: reg.motivos || [] };
             })
             .filter(a => a.qtd > 0);
 
         const blacklist = (seg.blacklist || []).map(id => ({
             id,
-            nome: nomes[id] || deps.mascararNumero(id)
+            nome: nomes[id] || maskNum(id)
         }));
 
         res.json({ antilink: Boolean(seg.antilink), antinsfw: Boolean(seg.antinsfw), advs, blacklist });
