@@ -20,6 +20,7 @@ import { executarTribunal, processarComandoTribunal, processarPvTribunal } from 
 import { executarQi } from './qi.js';
 import { registrarRotasPainel, processarComandoCustom } from './painel-api.js';
 
+
 const ARQUIVO_DB = './sorteio.json';
 const ARQUIVO_RANKING = './ranking.json';
 const ARQUIVO_SEGURANCA = './seguranca.json';
@@ -2218,6 +2219,7 @@ async function iniciarBot() {
             }
         }
 
+        
         if (ehGrupo && await processarComandoCustom(msg, chatId, participanteId, cmd, autorizado, { enviarSeguro, registrarLog })) {
             return;
         }

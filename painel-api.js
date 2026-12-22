@@ -6,7 +6,18 @@ import { obterUltimaAtividadePorChat } from './analytics.js';
 const ARQ_CUSTOM_CMDS = './comandos-custom.json';
 const ARQ_ANALYTICS = './analytics.json';
 const ARQ_TESTES = './comandos-teste.json';
+const ARQ_BOT_CONFIG = './bot-config.json';
 const cdCustom = new Map();
+
+export function lerBotConfig() {
+    if (!fs.existsSync(ARQ_BOT_CONFIG)) return {};
+    try { return JSON.parse(fs.readFileSync(ARQ_BOT_CONFIG, 'utf8')); }
+    catch (_) { return {}; }
+}
+
+export function salvarBotConfig(cfg) {
+    fs.writeFileSync(ARQ_BOT_CONFIG, JSON.stringify(cfg, null, 2));
+}
 
 export function lerComandosCustom() {
     if (!fs.existsSync(ARQ_CUSTOM_CMDS)) {
@@ -201,6 +212,50 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         }
     });
 
+    // BOT CONFIG (Livremente editável pelo painel)
+    app.get('/api/painel/bot-config', verificarSenha, (req, res) => {
+        res.json(lerBotConfig());
+    });
+
+    app.post('/api/painel/bot-config', verificarSenha, (req, res) => {
+        try {
+            salvarBotConfig(req.body || {});
+            res.json({ ok: true, msg: 'Configurações de ícones e textos salvas com sucesso!' });
+        } catch (e) {
+            res.status(500).json({ erro: e.message });
+        }
+    });
+
+    // ENVIO DE IMAGEM / FIGURINHA DO EDITOR REAL DE FOTOS
+    app.post('/api/painel/enviar-canvas', verificarSenha, async (req, res) => {
+        const { imageBase64, legenda, modo, chatId } = req.body || {};
+        const sock = deps.getSock?.();
+        const rk = deps.lerRanking();
+        const dados = deps.lerDados();
+        const alvo = chatId || rk.grupoId || dados.grupoId;
+
+        if (!sock || !alvo) return res.status(400).json({ erro: 'Nenhum grupo vinculado para envio.' });
+        if (!imageBase64 || typeof imageBase64 !== 'string') return res.status(400).json({ erro: 'Imagem base64 inválida.' });
+
+        try {
+            const rawBase64 = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
+            const buffer = Buffer.from(rawBase64, 'base64');
+
+            if (modo === 'sticker') {
+                await sock.sendMessage(alvo, { sticker: buffer });
+            } else {
+                await sock.sendMessage(alvo, {
+                    image: buffer,
+                    mimetype: 'image/png',
+                    caption: legenda || ''
+                });
+            }
+            res.json({ ok: true, msg: modo === 'sticker' ? 'Figurinha enviada no grupo!' : 'Imagem enviada no grupo!' });
+        } catch (e) {
+            res.status(500).json({ erro: 'Falha ao enviar no WhatsApp: ' + e.message });
+        }
+    });
+
     app.post('/api/painel/acao', verificarSenha, async (req, res) => {
         const { acao, chatId, minutos, valor, texto, ativo, horaInicio, horaFim, diasAtivos, targetJid } = req.body || {};
         const sock = deps.getSock?.();
@@ -347,7 +402,7 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         }
     });
 
-    // ===== DEEP INSIGHTS (HEATMAP 24x7 + FUNIL + HORÁRIOS) =====
+    // DEEP INSIGHTS (HEATMAP 24x7 + FUNIL)
     app.get('/api/painel/insights', verificarSenha, (req, res) => {
         const periodo = String(req.query.periodo || 'semana');
         const rk = deps.lerRanking();
@@ -380,14 +435,11 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
             return !limite || Number(m.timestamp || 0) >= limite;
         });
 
-        // Heatmap: 7 linhas (dias da semana 0=Dom..6=Sáb) x 24 colunas (horas 0..23)
         const heatmap = Array.from({ length: 7 }, () => Array(24).fill(0));
         const porHora = Array(24).fill(0);
         const porDiaSemana = Array(7).fill(0);
         const porDataMap = {};
         const porUser = {};
-
-        // Turnos
         const turnos = { madrugada: 0, manha: 0, tarde: 0, noite: 0 };
 
         for (const m of filtradas) {
@@ -464,7 +516,6 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         });
     });
 
-    // ===== XP & CONQUISTAS =====
     app.get('/api/painel/ranking-xp', verificarSenha, (req, res) => {
         const xp = deps.carregarXp(deps.lerRanking);
         const hall = carregarHall();
@@ -508,7 +559,6 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         return res.json({ ok: true, msg: `Conquista "${def.nome}" entregue!` });
     });
 
-    // ===== MODERAÇÃO =====
     app.get('/api/painel/moderacao', verificarSenha, (req, res) => {
         const seg = deps.lerSeguranca();
         const nomes = mapaNomes();
@@ -566,7 +616,6 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         res.json({ ok: true, msg: 'Blacklist atualizada!' });
     });
 
-    // ===== COMANDOS CUSTOM & NATIVOS =====
     app.get('/api/painel/comandos', verificarSenha, (req, res) => {
         res.json({ nativos: CATALOGO_COMANDOS, custom: lerComandosCustom() });
     });
@@ -600,13 +649,13 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         res.json({ ok: true, msg: `Comando ${trg} removido.` });
     });
 
-    // ===== EDITOR DE BANCOS JSON =====
     const BANCOS_PERMITIDOS = {
         ranking: './ranking.json',
         sorteio: './sorteio.json',
         seguranca: './seguranca.json',
         conquistas: './conquistas.json',
-        custom: './comandos-custom.json'
+        custom: './comandos-custom.json',
+        config: './bot-config.json'
     };
 
     app.get('/api/painel/banco/:nome', verificarSenha, (req, res) => {
@@ -635,7 +684,6 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         }
     });
 
-    // ===== TESTADOR, LOGS E TERMINAL / CMD =====
     app.get('/api/painel/testes-preset', verificarSenha, (req, res) => {
         try {
             if (fs.existsSync(ARQ_TESTES)) return res.json(JSON.parse(fs.readFileSync(ARQ_TESTES, 'utf8')));
@@ -671,7 +719,7 @@ export function registrarRotasPainel(app, verificarSenha, deps) {
         res.json({ arquivo: arq, linhas: linhas.slice(0, 150) });
     });
 
-    // CMD 100% FUNCIONAL — Executa qualquer comando bash diretamente na pasta do bot
+    // CMD 100% LIBERADO DIRETAMENTE NA PASTA DO BOT NO TERMUX
     app.post('/api/painel/cmd', verificarSenha, (req, res) => {
         const comando = String(req.body?.comando || '').trim();
         if (!comando) return res.status(400).json({ erro: 'Comando vazio.' });
