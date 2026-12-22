@@ -2004,11 +2004,11 @@ const httpServer = registrarRotasPainel(app, verificarSenha, {
     registrarLog, TERMOS_BLOQUEADOS, temLinkProibido, PASTA_LOGS, resolverJidReal
 });
 
-httpServer = app.listen(3000, '0.0.0.0', () => {
+const expressServer = app.listen(3000, '0.0.0.0', () => {
     console.log('Painel seguro rodando na porta 3000');
 });
 
-if (httpServer) httpServer.on('error', (err) => {
+expressServer.on('error', (err) => {
     console.error('[EXPRESS] Erro no servidor HTTP:', err.message);
     registrarLog('ERRO', `Express listen error: ${err.message}`);
 });
