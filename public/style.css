@@ -21,7 +21,7 @@ body {
   padding: 20px;
   min-height: 100vh;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
 }
 
@@ -38,6 +38,7 @@ body {
 
 .panel {
   position: relative;
+  margin: auto;
   background: var(--bg-panel);
   backdrop-filter: blur(18px);
   border: 1px solid var(--border);

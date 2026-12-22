@@ -1,90 +1,216 @@
 import fs from 'fs';
+import path from 'path';
 
 const ANALYTICS_FILE = './analytics.json';
+const TIMEZONE_BR = 'America/Sao_Paulo';
+const DEBOUNCE_MS = 30000;
+const DIAS_RETENCAO = 365;
+const MAX_EVENTOS = 50000;
 
-function lerAnalytics() {
+let cacheAnalytics = null;
+let analyticsDirty = false;
+let flushTimer = null;
+
+function obterPartesBR(ts) {
+    const dt = new Date(ts);
+    const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: TIMEZONE_BR,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        weekday: 'short',
+        hour12: false
+    });
+    const parts = {};
+    for (const p of fmt.formatToParts(dt)) {
+        parts[p.type] = p.value;
+    }
+    const mapaDias = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+    const hora = parseInt(parts.hour, 10) % 24;
+    const diaSemana = mapaDias[parts.weekday] ?? dt.getDay();
+    const data = `${parts.year}-${parts.month}-${parts.day}`;
+    return { hora, diaSemana, data };
+}
+
+function escreverAtomico(arquivo, dados) {
+    const abs = path.resolve(arquivo);
+    const tmp = `${abs}.tmp.${process.pid}`;
+    const conteudo = JSON.stringify(dados);
+    fs.writeFileSync(tmp, conteudo, 'utf8');
     try {
-        return JSON.parse(fs.readFileSync(ANALYTICS_FILE, 'utf8'));
-    } catch {
-        return { mensagens: [], iniciadoEm: new Date().toISOString() };
+        fs.renameSync(tmp, abs);
+    } catch (e) {
+        fs.copyFileSync(tmp, abs);
+        try { fs.unlinkSync(tmp); } catch (_) {}
     }
 }
 
-function salvarAnalytics(dados) {
-    fs.writeFileSync(ANALYTICS_FILE, JSON.stringify(dados, null, 2));
+function carregarAnalytics() {
+    if (cacheAnalytics) return cacheAnalytics;
+
+    const candidatos = [ANALYTICS_FILE, `${ANALYTICS_FILE}.bak`];
+    for (const arq of candidatos) {
+        if (!fs.existsSync(arq)) continue;
+        try {
+            const parsed = JSON.parse(fs.readFileSync(arq, 'utf8'));
+            if (parsed && Array.isArray(parsed.mensagens)) {
+                cacheAnalytics = {
+                    mensagens: parsed.mensagens,
+                    iniciadoEm: parsed.iniciadoEm || new Date().toISOString()
+                };
+                return cacheAnalytics;
+            }
+        } catch (e) {
+            console.error(`[ANALYTICS] Falha ao ler ${arq}:`, e.message);
+        }
+    }
+
+    cacheAnalytics = { mensagens: [], iniciadoEm: new Date().toISOString() };
+    try {
+        escreverAtomico(ANALYTICS_FILE, cacheAnalytics);
+    } catch (e) {
+        console.error('[ANALYTICS] Erro ao inicializar arquivo:', e.message);
+    }
+    return cacheAnalytics;
+}
+
+export function flushAnalytics() {
+    if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+    }
+    if (!analyticsDirty || !cacheAnalytics) return;
+
+    try {
+        if (fs.existsSync(ANALYTICS_FILE)) {
+            try { fs.copyFileSync(ANALYTICS_FILE, `${ANALYTICS_FILE}.bak`); } catch (_) {}
+        }
+        escreverAtomico(ANALYTICS_FILE, cacheAnalytics);
+        analyticsDirty = false;
+    } catch (e) {
+        console.error('[ANALYTICS] Erro ao salvar em lote:', e.message);
+    }
+}
+
+function agendarFlush() {
+    if (flushTimer) return;
+    flushTimer = setTimeout(() => {
+        flushTimer = null;
+        flushAnalytics();
+    }, DEBOUNCE_MS);
+    if (typeof flushTimer.unref === 'function') {
+        flushTimer.unref();
+    }
 }
 
 export function registrarMensagem(chatId, usuarioId, timestamp) {
-    const dados = lerAnalytics();
+    if (!chatId || !usuarioId) return;
+
+    const dados = carregarAnalytics();
+    const tsNum = Number(timestamp);
+    const tsValido = Number.isFinite(tsNum) && tsNum > 0 ? tsNum : Date.now();
+    const { hora, diaSemana, data } = obterPartesBR(tsValido);
+
     dados.mensagens.push({
         chatId,
         usuarioId,
-        timestamp: timestamp || Date.now(),
-        hora: new Date(timestamp || Date.now()).getHours(),
-        diaSemana: new Date(timestamp || Date.now()).getDay(),
-        data: new Date(timestamp || Date.now()).toISOString().split('T')[0]
+        timestamp: tsValido,
+        hora,
+        diaSemana,
+        data
     });
-    
-    // Mantém apenas últimos 365 dias pra não pesar
-    const limite = Date.now() - (365 * 24 * 60 * 60 * 1000);
-    dados.mensagens = dados.mensagens.filter(m => m.timestamp > limite);
-    
-    salvarAnalytics(dados);
+
+    const limite = Date.now() - (DIAS_RETENCAO * 24 * 60 * 60 * 1000);
+    if (dados.mensagens.length > MAX_EVENTOS || dados.mensagens[0]?.timestamp < limite) {
+        dados.mensagens = dados.mensagens.filter(m => m.timestamp > limite);
+        if (dados.mensagens.length > MAX_EVENTOS) {
+            dados.mensagens = dados.mensagens.slice(-MAX_EVENTOS);
+        }
+    }
+
+    analyticsDirty = true;
+    agendarFlush();
 }
 
-export function gerarInsights(chatId, periodo = 'semana') {
-    const dados = lerAnalytics();
+export function obterUltimaAtividadePorChat(chatId) {
+    const dados = carregarAnalytics();
+    const mapa = {};
+    for (const m of dados.mensagens) {
+        if (m.chatId !== chatId || !m.usuarioId) continue;
+        if (!mapa[m.usuarioId] || m.timestamp > mapa[m.usuarioId]) {
+            mapa[m.usuarioId] = m.timestamp;
+        }
+    }
+    return mapa;
+}
+
+export function gerarInsights(chatId, periodo = 'semana', nomesPorId = {}) {
+    const dados = carregarAnalytics();
     const agora = Date.now();
     let diasFiltro;
-    
-    switch(periodo) {
+
+    switch (periodo) {
         case 'hoje': diasFiltro = 1; break;
         case 'mes': diasFiltro = 30; break;
         case 'ano': diasFiltro = 365; break;
-        default: diasFiltro = 7; // semana
+        default: diasFiltro = 7;
     }
-    
-    const limite = agora - (diasFiltro * 24 * 60 * 60 * 1000);
-    const msgs = dados.mensagens.filter(m => 
+
+    const hojeBR = obterPartesBR(agora).data;
+    const inicioHojeMs = new Date(`${hojeBR}T00:00:00-03:00`).getTime();
+    const limite = (periodo === 'hoje' && Number.isFinite(inicioHojeMs))
+        ? inicioHojeMs
+        : agora - (diasFiltro * 24 * 60 * 60 * 1000);
+    const msgs = dados.mensagens.filter(m =>
         m.chatId === chatId && m.timestamp > limite
     );
-    
+
     if (msgs.length === 0) {
         return `📊 *INSIGHTS (${periodo.toUpperCase()})*\n\nNenhuma mensagem registrada neste período.`;
     }
-    
-    // Total de mensagens
+
     const total = msgs.length;
-    
-    // Horários de pico
+
     const horas = {};
-    msgs.forEach(m => { horas[m.hora] = (horas[m.hora] || 0) + 1; });
+    msgs.forEach(m => {
+        const h = Number.isInteger(m.hora) ? m.hora : obterPartesBR(m.timestamp).hora;
+        horas[h] = (horas[h] || 0) + 1;
+    });
     const topHoras = Object.entries(horas)
-        .sort((a,b) => b[1] - a[1])
+        .sort((a, b) => b[1] - a[1])
         .slice(0, 3)
-        .map(([h, qtd]) => `${h.padStart(2,'0')}h (${qtd} msgs)`)
+        .map(([h, qtd]) => `${String(h).padStart(2, '0')}h (${qtd} msgs)`)
         .join(', ');
-    
-    // Dia da semana mais ativo
-    const dias = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
+
+    const dias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
     const diasCount = {};
-    msgs.forEach(m => { diasCount[m.diaSemana] = (diasCount[m.diaSemana] || 0) + 1; });
+    msgs.forEach(m => {
+        const d = Number.isInteger(m.diaSemana) ? m.diaSemana : obterPartesBR(m.timestamp).diaSemana;
+        diasCount[d] = (diasCount[d] || 0) + 1;
+    });
     const topDia = Object.entries(diasCount)
-        .sort((a,b) => b[1] - a[1])[0];
-    
-    // Top 5 membros
+        .sort((a, b) => b[1] - a[1])[0];
+
     const usuarios = {};
-    msgs.forEach(m => { usuarios[m.usuarioId] = (usuarios[m.usuarioId] || 0) + 1; });
+    msgs.forEach(m => {
+        if (!m.usuarioId) return;
+        usuarios[m.usuarioId] = (usuarios[m.usuarioId] || 0) + 1;
+    });
     const topUsers = Object.entries(usuarios)
-        .sort((a,b) => b[1] - a[1])
+        .sort((a, b) => b[1] - a[1])
         .slice(0, 5)
-        .map(([uid, qtd], i) => `${i+1}º ${uid.split('@')[0]}: ${qtd} msgs`)
+        .map(([uid, qtd], i) => {
+            const nome = nomesPorId[uid]?.nome || uid.split('@')[0];
+            return `${i + 1}º ${nome}: ${qtd} msgs`;
+        })
         .join('\n');
-    
-    // Média por hora
-    const horasUnicas = new Set(msgs.map(m => m.hora)).size || 1;
-    const mediaPorHora = (total / (diasFiltro * 24)).toFixed(1);
-    
+
+    const inicioRef = Math.max(limite, new Date(dados.iniciadoEm).getTime() || limite);
+    const horasDecorridas = Math.max(1, (agora - inicioRef) / (60 * 60 * 1000));
+    const mediaPorHora = (total / horasDecorridas).toFixed(1);
+
     return `📊 *INSIGHTS DO GRUPO (${periodo.toUpperCase()})* 📊
 
 📈 *Total:* ${total} mensagens
@@ -95,5 +221,5 @@ export function gerarInsights(chatId, periodo = 'semana') {
 👥 *TOP 5 ATIVOS:*
 ${topUsers}
 
-_Bot coletando dados desde: ${new Date(dados.iniciadoEm).toLocaleDateString('pt-BR')}_`;
+_Bot coletando dados desde: ${new Date(dados.iniciadoEm).toLocaleDateString('pt-BR', { timeZone: TIMEZONE_BR })}_`;
 }

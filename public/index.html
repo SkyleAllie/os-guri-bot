@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Os Guri • Roleta Oficial</title>
-  <link rel="stylesheet" href="style.css?v=1797692030435">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
   <div class="ambient-light"></div>
@@ -59,7 +59,7 @@
 
     <div class="draw-bar">
       <input type="text" id="titulo" placeholder="Prêmio (ex: VIP, Pix R$ 20, Cargo...)">
-      <button class="btn-primary" id="btnSortear" onclick="girarRoleta()">🎡 Girar & Gravar</button>
+      <button class="btn-primary" id="btnSortear" onclick="girarRoleta()">🎡 Girar &amp; Gravar</button>
     </div>
 
     <label class="checkbox-row">
@@ -70,7 +70,7 @@
     <!-- PALCO DA ROLETA VISUAL + GRAVAÇÃO -->
     <div class="wheel-wrapper">
       <div class="rec-indicator" id="recBadge" style="display:none;">🔴 GRAVANDO VÍDEO</div>
-      <canvas id="wheelCanvas" width="600" height="600"></canvas>
+      <canvas id="wheelCanvas" width="480" height="480"></canvas>
     </div>
 
     <!-- BOTÕES PÓS-SORTEIO -->
@@ -79,9 +79,6 @@
       <button class="btn-whatsapp" onclick="enviarGrupo()">📢 Mandar Resultado no Grupo</button>
     </div>
 
-    <!-- EDITOR DO RANKING -->
-    <!-- IMAGEM DE FUNDO DO RANKING -->
-    
     <!-- 🖼️ IMAGEM DE FUNDO DO RANKING -->
     <details class="queue-box" style="margin-bottom:16px;" id="rankingBgBox">
       <summary style="cursor:pointer; font-weight:700; font-size:14px; color:#38bdf8;">🖼️ Imagem de Fundo do Ranking</summary>
@@ -93,6 +90,9 @@
         <div style="display:flex; gap:10px;">
           <button class="btn-primary" id="btnSalvarRankingBg" style="flex:1; background:linear-gradient(135deg,#059669,#10b981);">💾 Salvar Imagem</button>
           <button class="btn-primary" id="btnRemoverRankingBg" style="flex:1; background:linear-gradient(135deg,#b91c1c,#ef4444);">🗑️ Remover Imagem</button>
+        </div>
+        <div style="text-align:center; margin-top:12px;">
+          <img id="rankingBgPreview" style="display:none; max-width:100%; border-radius:12px; border:1px solid #333;" alt="Fundo atual do Ranking">
         </div>
       </div>
     </details>
@@ -145,7 +145,7 @@
       </div>
     </details>
 
-        <!-- 🏆 CONQUISTAS -->
+    <!-- 🏆 CONQUISTAS -->
     <details class="queue-box" style="margin-bottom:16px;" id="conquistasBox">
       <summary style="cursor:pointer; font-weight:700; font-size:14px; color:#38bdf8;">🏆 Conquistas dos Membros</summary>
       <div style="margin-top:16px;">
@@ -170,6 +170,6 @@
     </div>
   </div>
 
-  <script src="script.js?v=1797692030435"></script>
+  <script src="script.js?v=2"></script>
 </body>
 </html>

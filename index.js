@@ -1,46 +1,22 @@
-let reconnectAttempts = 0;
-import qrcode from 'qrcode-terminal';
-import { registrarMensagem, gerarInsights } from './analytics.js';
-process.on("unhandledRejection", (err) => { console.error("[ERRO FATAL]", err); process.exit(1); });
-
-// Wrapper seguro para evitar bug de rename no Android/Termux
-async function safeAuthState(dir) {
-    const { state, saveCreds } = await useMultiFileAuthState(dir);
-    
-    // Sobrescreve saveCreds com versão segura
-    const originalSave = saveCreds;
-    const safeSave = async () => {
-        try {
-            await originalSave();
-        } catch (e) {
-            if (e.code === 'ENOENT' && e.syscall === 'rename') {
-                console.log('[AUTH] Fallback: Usando copy+delete para salvar credenciais');
-                // Tenta salvar manualmente se o rename falhar
-                const fs = await import('fs');
-                const path = await import('path');
-                const tmpFile = path.join(dir, 'creds.json.tmp');
-                const finalFile = path.join(dir, 'creds.json');
-                if (fs.existsSync(tmpFile)) {
-                    fs.copyFileSync(tmpFile, finalFile);
-                    fs.unlinkSync(tmpFile);
-                }
-            } else {
-                throw e;
-            }
-        }
-    };
-    
-    return { state, saveCreds: safeSave };
-}
-
-import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } from '@whiskeysockets/baileys';
+import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, downloadMediaMessage } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import express from 'express';
 import fs from 'fs';
-import { exec } from 'child_process';
+import path from 'path';
+import { exec, execFile, spawn } from 'child_process';
 import crypto from 'crypto';
+import qrcode from 'qrcode-terminal';
 import { createCanvas, Image } from '@napi-rs/canvas';
 import 'dotenv/config';
+import { registrarMensagem, gerarInsights, flushAnalytics, obterUltimaAtividadePorChat } from './analytics.js';
+import { resolverJidReal } from './jid.js';
+import { executarPerfil } from './perfil.js';
+import { carregarXp, obterPatente, PATENTES } from './xp.js';
+import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp } from './xp.js';
+import { executarDesaparecido } from './desaparecido.js';
+import { executarQc } from './qc.js';
+import { executarTribunal } from './tribunal.js';
+import { executarQi } from './qi.js';
 
 const ARQUIVO_DB = './sorteio.json';
 const ARQUIVO_RANKING = './ranking.json';
@@ -48,8 +24,44 @@ const ARQUIVO_SEGURANCA = './seguranca.json';
 const ARQUIVO_RANKING_BG = './ranking-bg.png';
 const ARQUIVO_RANKING_CONFIG = './ranking-config.json';
 const ARQUIVO_CONQUISTAS = './conquistas.json';
+const PASTA_LOGS = './logs';
+const SESSAO_DIR = path.resolve('./sessao_auth');
 
-const CONQUISTAS = [
+const SENHA_PAINEL = process.env.SENHA_PAINEL || '29';
+const ADMINS_BOT = (process.env.NUMEROS_ADMINS || '')
+    .split(',')
+    .map(n => n.replace(/\D/g, '').trim())
+    .filter(Boolean);
+
+const INTERVALO_RANKING_MIN = 90;
+const VERSAO_WA_FALLBACK = [2, 3000, 1015901412];
+const FLUSH_INTERVAL_MS = 10000;
+const MAX_MEDIA_FIG_BYTES = 15 * 1024 * 1024;
+
+if (!fs.existsSync(PASTA_LOGS)) fs.mkdirSync(PASTA_LOGS, { recursive: true });
+
+function registrarLog(categoria, detalhe) {
+    try {
+        const agoraStr = new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+        const dataHoje = agoraStr.split(' ')[0];
+        const arquivo = `${PASTA_LOGS}/bot-${dataHoje}.log`;
+        fs.appendFileSync(arquivo, `[${agoraStr}] [${categoria}] ${detalhe}\n`, 'utf8');
+    } catch (e) {}
+}
+
+process.on('unhandledRejection', (err) => {
+    const msg = err?.stack || err?.message || String(err);
+    console.error('[ERRO NÃO TRATADO - PROMISE]', msg);
+    registrarLog('ERRO', `unhandledRejection: ${msg}`);
+});
+
+process.on('uncaughtException', (err) => {
+    const msg = err?.stack || err?.message || String(err);
+    console.error('[EXCEÇÃO NÃO CAPTURADA]', msg);
+    registrarLog('ERRO', `uncaughtException: ${msg}`);
+});
+
+export const CONQUISTAS = [
     { id: 'primeira_msg', nome: '🐣 Se chocou', desc: 'Manda a primeira mensagem no grupo' },
     { id: '100_msgs', nome: '💬 Gurizinho', desc: 'Manda 100 mensagens' },
     { id: '500_msgs', nome: '🗣️ Guri', desc: 'Manda 500 mensagens' },
@@ -60,76 +72,13 @@ const CONQUISTAS = [
     { id: 'participante', nome: '🎟️ Raridade k k k k', desc: 'Entra em um sorteio' },
     { id: 'madrugador', nome: '🌙 Vagabundo.', desc: 'Manda mensagem entre 00h e 05h' },
     { id: 'ativo_7dias', nome: '📅 Guri do Grêmio Vambora', desc: 'Manda mensagem em 7 dias diferentes' },
-    { id: 'adv', nome: '⚠️ Irresponsável', desc: 'Toma uma advertência' }
+    { id: 'adv', nome: '⚠️ Irresponsável', desc: 'Toma uma advertência' },
+    { id: 'seq_3dias', nome: '🔥 Sequência Insana', desc: 'Manda mensagem em 3 dias seguidos', secreta: true },
+    { id: 'artista_fig', nome: '🎨 Artista', desc: 'Cria a primeira figurinha usando !fig ou !figsom', secreta: true },
+    { id: 'velocista', nome: '⚡ Velocista', desc: 'Primeiro a garantir vaga após abrir o sorteio', secreta: true },
+    { id: 'sobrevivente', nome: '💀 Sobrevivente', desc: 'Fica por um triz com 2/3 advertências', secreta: true },
+    { id: 'tagarela_2000', nome: '🎙️ Tagarela Supremo', desc: 'Atinge 2.000 mensagens no grupo', secreta: true }
 ];
-
-function lerConquistas() {
-    if (!fs.existsSync(ARQUIVO_CONQUISTAS)) {
-        fs.writeFileSync(ARQUIVO_CONQUISTAS, JSON.stringify({ usuarios: {}, dias: {} }, null, 2));
-    }
-    try {
-        const c = JSON.parse(fs.readFileSync(ARQUIVO_CONQUISTAS, 'utf8'));
-        if (!c.usuarios) c.usuarios = {};
-        if (!c.dias) c.dias = {};
-        return c;
-    } catch (e) {
-        return { usuarios: {}, dias: {} };
-    }
-}
-
-function salvarConquistas(c) {
-    escreverJsonSeguro(ARQUIVO_CONQUISTAS, c);
-}
-
-function darConquista(c, userId, conquistaId) {
-    if (!c.usuarios[userId]) c.usuarios[userId] = { conquistas: [] };
-    if (!c.usuarios[userId].conquistas.includes(conquistaId)) {
-        c.usuarios[userId].conquistas.push(conquistaId);
-        return true;
-    }
-    return false;
-}
-
-function verificarConquistasMensagem(userId, nome, totalMsgs, horaAtual) {
-    const c = lerConquistas();
-    if (!c.usuarios[userId]) c.usuarios[userId] = { conquistas: [] };
-    c.usuarios[userId].nome = nome || c.usuarios[userId].nome || 'Participante';
-    const novas = [];
-
-    if (totalMsgs === 1 && darConquista(c, userId, 'primeira_msg')) novas.push('primeira_msg');
-    if (totalMsgs >= 100 && darConquista(c, userId, '100_msgs')) novas.push('100_msgs');
-    if (totalMsgs >= 500 && darConquista(c, userId, '500_msgs')) novas.push('500_msgs');
-    if (totalMsgs >= 1000 && darConquista(c, userId, '1000_msgs')) novas.push('1000_msgs');
-    if (horaAtual >= 0 && horaAtual < 5 && darConquista(c, userId, 'madrugador')) novas.push('madrugador');
-
-    const hoje = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
-    if (!c.dias[userId]) c.dias[userId] = [];
-    if (!c.dias[userId].includes(hoje)) {
-        c.dias[userId].push(hoje);
-        if (c.dias[userId].length >= 7 && darConquista(c, userId, 'ativo_7dias')) novas.push('ativo_7dias');
-    }
-
-    salvarConquistas(c);
-    return novas;
-}
-
-function verificarConquistasRanking() {
-    const rk = lerRanking();
-    const lista = Object.values(rk.usuarios || {}).sort((a, b) => b.mensagens - a.mensagens);
-    const c = lerConquistas();
-    const novas = {};
-    if (lista[0]) {
-        if (darConquista(c, lista[0].id, 'top1')) novas[lista[0].id] = ['top1'];
-    }
-    lista.slice(0, 3).forEach(p => {
-        if (darConquista(c, p.id, 'top3')) {
-            if (!novas[p.id]) novas[p.id] = [];
-            novas[p.id].push('top3');
-        }
-    });
-    salvarConquistas(c);
-    return novas;
-}
 
 const RANKING_CORES_PADRAO = {
     fundoInicio: '#0b1220',
@@ -160,41 +109,283 @@ const RANKING_CORES_PADRAO = {
     alturaLinha: 68
 };
 
-function lerRankingConfig() {
-    if (!fs.existsSync(ARQUIVO_RANKING_CONFIG)) {
-        fs.writeFileSync(ARQUIVO_RANKING_CONFIG, JSON.stringify(RANKING_CORES_PADRAO, null, 2));
-        return { ...RANKING_CORES_PADRAO };
+function lerJsonComRecuperacao(arquivo, criarPadrao) {
+    const candidatos = [arquivo, `${arquivo}.bak`, `${arquivo}.bak.1`, `${arquivo}.bak.2`];
+    for (const arq of candidatos) {
+        if (!fs.existsSync(arq)) continue;
+        try {
+            const raw = fs.readFileSync(arq, 'utf8');
+            if (!raw.trim()) continue;
+            const parsed = JSON.parse(raw);
+            if (arq !== arquivo) {
+                registrarLog('RECUPERACAO', `${arquivo} corrompido; restaurado a partir de ${arq}`);
+                escreverJsonSeguro(arquivo, parsed);
+            }
+            return parsed;
+        } catch (e) {
+            registrarLog('ERRO', `Falha ao ler ${arq}: ${e.message}`);
+        }
     }
+
+    const padrao = criarPadrao();
+    escreverJsonSeguro(arquivo, padrao);
+    return padrao;
+}
+
+function escreverJsonSeguro(arquivo, dados) {
     try {
-        const cfg = JSON.parse(fs.readFileSync(ARQUIVO_RANKING_CONFIG, 'utf8'));
-        return { ...RANKING_CORES_PADRAO, ...cfg };
+        if (fs.existsSync(arquivo)) {
+            if (fs.existsSync(`${arquivo}.bak.2`)) fs.unlinkSync(`${arquivo}.bak.2`);
+            if (fs.existsSync(`${arquivo}.bak.1`)) fs.copyFileSync(`${arquivo}.bak.1`, `${arquivo}.bak.2`);
+            if (fs.existsSync(`${arquivo}.bak`)) fs.copyFileSync(`${arquivo}.bak`, `${arquivo}.bak.1`);
+            fs.copyFileSync(arquivo, `${arquivo}.bak`);
+        }
+        const tmp = `${arquivo}.tmp.${process.pid}`;
+        fs.writeFileSync(tmp, JSON.stringify(dados, null, 2), 'utf8');
+        try {
+            fs.renameSync(tmp, arquivo);
+        } catch (e) {
+            fs.copyFileSync(tmp, arquivo);
+            try { fs.unlinkSync(tmp); } catch (_) {}
+        }
     } catch (e) {
-        return { ...RANKING_CORES_PADRAO };
+        registrarLog('ERRO', `Falha ao salvar ${arquivo}: ${e.message}`);
     }
+}
+
+let cacheConquistas = null;
+let conquistasDirty = false;
+
+let cacheRanking = null;
+let rankingDirty = false;
+
+let cacheDados = null;
+let dadosDirty = false;
+
+let cacheSeguranca = null;
+let cacheRankingConfig = null;
+let cacheRankingBgBuffer = undefined;
+
+function flushCachesPendentes() {
+    if (rankingDirty && cacheRanking) {
+        escreverJsonSeguro(ARQUIVO_RANKING, cacheRanking);
+        rankingDirty = false;
+    }
+    if (dadosDirty && cacheDados) {
+        escreverJsonSeguro(ARQUIVO_DB, cacheDados);
+        dadosDirty = false;
+    }
+    if (conquistasDirty && cacheConquistas) {
+        escreverJsonSeguro(ARQUIVO_CONQUISTAS, cacheConquistas);
+        conquistasDirty = false;
+    }
+}
+
+function flushTudo() {
+    flushCachesPendentes();
+    flushAnalytics();
+    flushXp();
+}
+
+const flushInterval = setInterval(flushCachesPendentes, FLUSH_INTERVAL_MS);
+if (typeof flushInterval.unref === 'function') flushInterval.unref();
+
+function lerConquistas() {
+    if (!cacheConquistas) {
+        const c = lerJsonComRecuperacao(ARQUIVO_CONQUISTAS, () => ({ usuarios: {}, dias: {} }));
+        if (!c.usuarios || typeof c.usuarios !== 'object') c.usuarios = {};
+        if (!c.dias || typeof c.dias !== 'object') c.dias = {};
+        cacheConquistas = c;
+    }
+    return cacheConquistas;
+}
+
+function salvarConquistas(c, imediato = false) {
+    cacheConquistas = c;
+    if (imediato) {
+        escreverJsonSeguro(ARQUIVO_CONQUISTAS, c);
+        conquistasDirty = false;
+    } else {
+        conquistasDirty = true;
+    }
+}
+
+export function darConquista(c, userId, conquistaId) {
+    if (!c.usuarios[userId]) c.usuarios[userId] = { conquistas: [] };
+    if (!Array.isArray(c.usuarios[userId].conquistas)) c.usuarios[userId].conquistas = [];
+    if (!c.usuarios[userId].conquistas.includes(conquistaId)) {
+        c.usuarios[userId].conquistas.push(conquistaId);
+        return true;
+    }
+    return false;
+}
+
+export function temSequenciaConsecutiva(diasArray, tamanho = 3) {
+    if (!Array.isArray(diasArray) || diasArray.length < tamanho) return false;
+    const diasUnicos = [...new Set(diasArray)]
+        .map(d => Math.floor(Date.parse(`${d}T00:00:00Z`) / 86400000))
+        .filter(n => Number.isFinite(n))
+        .sort((a, b) => a - b);
+
+    let seq = 1;
+    for (let i = 1; i < diasUnicos.length; i++) {
+        if (diasUnicos[i] === diasUnicos[i - 1] + 1) {
+            seq += 1;
+            if (seq >= tamanho) return true;
+        } else {
+            seq = 1;
+        }
+    }
+    return false;
+}
+
+function verificarConquistasMensagem(userId, nome, totalMsgs, horaAtual) {
+    const c = lerConquistas();
+    if (!c.usuarios[userId]) c.usuarios[userId] = { conquistas: [] };
+    const nomeAnterior = c.usuarios[userId].nome;
+    const novoNome = nome || nomeAnterior || 'Participante';
+    let mudou = nomeAnterior !== novoNome;
+    c.usuarios[userId].nome = novoNome;
+
+    const novas = [];
+    if (totalMsgs === 1 && darConquista(c, userId, 'primeira_msg')) novas.push('primeira_msg');
+    if (totalMsgs >= 100 && darConquista(c, userId, '100_msgs')) novas.push('100_msgs');
+    if (totalMsgs >= 500 && darConquista(c, userId, '500_msgs')) novas.push('500_msgs');
+    if (totalMsgs >= 1000 && darConquista(c, userId, '1000_msgs')) novas.push('1000_msgs');
+    if (totalMsgs >= 2000 && darConquista(c, userId, 'tagarela_2000')) novas.push('tagarela_2000');
+    if (horaAtual >= 0 && horaAtual < 5 && darConquista(c, userId, 'madrugador')) novas.push('madrugador');
+
+    const hoje = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+    if (!Array.isArray(c.dias[userId])) c.dias[userId] = [];
+    if (!c.dias[userId].includes(hoje)) {
+        c.dias[userId].push(hoje);
+        mudou = true;
+        if (c.dias[userId].length >= 7 && darConquista(c, userId, 'ativo_7dias')) novas.push('ativo_7dias');
+        if (temSequenciaConsecutiva(c.dias[userId], 3) && darConquista(c, userId, 'seq_3dias')) novas.push('seq_3dias');
+    }
+
+    if (mudou || novas.length > 0) {
+        salvarConquistas(c, false);
+    }
+    return novas;
+}
+
+function verificarConquistasRanking() {
+    const rk = lerRanking();
+    const lista = Object.values(rk.usuarios || {}).sort((a, b) => b.mensagens - a.mensagens);
+    if (lista.length === 0) return {};
+
+    const c = lerConquistas();
+    const novas = {};
+    if (lista[0] && darConquista(c, lista[0].id, 'top1')) {
+        novas[lista[0].id] = ['top1'];
+    }
+    lista.slice(0, 3).forEach(p => {
+        if (darConquista(c, p.id, 'top3')) {
+            if (!novas[p.id]) novas[p.id] = [];
+            novas[p.id].push('top3');
+        }
+    });
+
+    if (Object.keys(novas).length > 0) {
+        salvarConquistas(c, false);
+    }
+    return novas;
+}
+
+async function notificarNovasConquistas(chatId, userId, ids) {
+    if (!ids || ids.length === 0) return;
+    for (const nid of ids) {
+        const def = CONQUISTAS.find(c => c.id === nid);
+        if (!def) continue;
+        const prefixoSecreta = def.secreta ? '🤫 *CONQUISTA SECRETA DESBLOQUEADA!*' : '🏆 *NOVA CONQUISTA!*';
+        await enviarSeguro(chatId, {
+            text: `${prefixoSecreta}\n\n@${userId.split('@')[0]} desbloqueou: *${def.nome}*\n_${def.desc}_`,
+            mentions: [userId]
+        });
+    }
+}
+
+function lerRankingConfig() {
+    if (!cacheRankingConfig) {
+        const cfg = lerJsonComRecuperacao(ARQUIVO_RANKING_CONFIG, () => ({ ...RANKING_CORES_PADRAO }));
+        cacheRankingConfig = { ...RANKING_CORES_PADRAO, ...cfg };
+    }
+    return cacheRankingConfig;
+}
+
+function sanitizarCor(valor, fallback) {
+    if (typeof valor !== 'string') return fallback;
+    const v = valor.trim();
+    if (/^#[0-9a-fA-F]{3,8}$/.test(v) || /^rgba?\([\d\s.,%]+\)$/i.test(v)) {
+        return v;
+    }
+    return fallback;
+}
+
+function clampNumero(valor, min, max, fallback) {
+    const n = Number(valor);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(n)));
 }
 
 function salvarRankingConfig(cfg) {
-    const merged = { ...RANKING_CORES_PADRAO, ...cfg };
-    fs.writeFileSync(ARQUIVO_RANKING_CONFIG, JSON.stringify(merged, null, 2));
+    const atual = lerRankingConfig();
+    const body = cfg || {};
+    const merged = {
+        ...RANKING_CORES_PADRAO,
+        ...atual,
+        fundoInicio: sanitizarCor(body.fundoInicio, atual.fundoInicio),
+        fundoFim: sanitizarCor(body.fundoFim, atual.fundoFim),
+        corTitulo: sanitizarCor(body.corTitulo, atual.corTitulo),
+        corSubtitulo: sanitizarCor(body.corSubtitulo, atual.corSubtitulo),
+        corNome: sanitizarCor(body.corNome, atual.corNome),
+        corMsgs: sanitizarCor(body.corMsgs, atual.corMsgs),
+        corPosicao: sanitizarCor(body.corPosicao, atual.corPosicao),
+        corPosicaoTop1: sanitizarCor(body.corPosicaoTop1, atual.corPosicaoTop1),
+        corPosicaoTop2: sanitizarCor(body.corPosicaoTop2, atual.corPosicaoTop2),
+        corPosicaoTop3: sanitizarCor(body.corPosicaoTop3, atual.corPosicaoTop3),
+        corRodape: sanitizarCor(body.corRodape, atual.corRodape),
+        corCard: sanitizarCor(body.corCard, atual.corCard),
+        corCardTop3: sanitizarCor(body.corCardTop3, atual.corCardTop3),
+        corBordaTop1: sanitizarCor(body.corBordaTop1, atual.corBordaTop1),
+        corBordaTop2: sanitizarCor(body.corBordaTop2, atual.corBordaTop2),
+        corBordaTop3: sanitizarCor(body.corBordaTop3, atual.corBordaTop3),
+        corBordaNormal: sanitizarCor(body.corBordaNormal, atual.corBordaNormal),
+        fonteTitulo: clampNumero(body.fonteTitulo, 10, 64, atual.fonteTitulo),
+        fonteSubtitulo: clampNumero(body.fonteSubtitulo, 10, 48, atual.fonteSubtitulo),
+        fonteNome: clampNumero(body.fonteNome, 10, 48, atual.fonteNome),
+        fonteMsgs: clampNumero(body.fonteMsgs, 10, 48, atual.fonteMsgs),
+        fontePosicao: clampNumero(body.fontePosicao, 10, 64, atual.fontePosicao),
+        fonteRodape: clampNumero(body.fonteRodape, 8, 36, atual.fonteRodape),
+        largura: clampNumero(body.largura, 400, 1600, atual.largura),
+        altura: clampNumero(body.altura, 400, 2000, atual.altura),
+        alturaLinha: clampNumero(body.alturaLinha, 30, 150, atual.alturaLinha)
+    };
+    cacheRankingConfig = merged;
+    escreverJsonSeguro(ARQUIVO_RANKING_CONFIG, merged);
 }
-const SENHA_PAINEL = process.env.SENHA_PAINEL || '29';
 
-const ADMINS_BOT = process.env.NUMEROS_ADMINS ? process.env.NUMEROS_ADMINS.split(',').map(n => n.trim()) : [];
-
-// Intervalo do ranking automático: 90 minutos (1h30)
-const INTERVALO_RANKING_MIN = 90;
-
-// ================= LOGS LOCAIS SILENCIOSOS =================
-const PASTA_LOGS = './logs';
-if (!fs.existsSync(PASTA_LOGS)) fs.mkdirSync(PASTA_LOGS, { recursive: true });
-
-function registrarLog(categoria, detalhe) {
+function obterBufferRankingBg() {
+    if (cacheRankingBgBuffer !== undefined) return cacheRankingBgBuffer;
+    if (!fs.existsSync(ARQUIVO_RANKING_BG)) {
+        cacheRankingBgBuffer = null;
+        return null;
+    }
     try {
-        const agoraStr = new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' });
-        const dataHoje = agoraStr.split(' ')[0];
-        const arquivo = `${PASTA_LOGS}/bot-${dataHoje}.log`;
-        fs.appendFileSync(arquivo, `[${agoraStr}] [${categoria}] ${detalhe}\n`, 'utf8');
-    } catch (e) {}
+        cacheRankingBgBuffer = fs.readFileSync(ARQUIVO_RANKING_BG);
+    } catch (e) {
+        registrarLog('ERRO', `Falha ao ler ${ARQUIVO_RANKING_BG}: ${e.message}`);
+        cacheRankingBgBuffer = null;
+    }
+    return cacheRankingBgBuffer;
+}
+
+function ehImagemValidaBuffer(buf) {
+    if (!Buffer.isBuffer(buf) || buf.length < 8) return false;
+    const ehPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47;
+    const ehJpg = buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF;
+    return ehPng || ehJpg;
 }
 
 const TERMOS_BLOQUEADOS = [
@@ -205,14 +396,10 @@ const TERMOS_BLOQUEADOS = [
 ];
 
 const REDES_SOCIAIS_LIBERADAS = [
-    'instagram.com', 'tiktok.com', 'tiktok.com', 'tiktok.com',
-    'youtube.com', 'youtu.be', 'youtube.com',
-    'x.com', 'twitter.com',
-    'facebook.com', 'fb.watch',
-    'twitch.tv', 'clips.twitch.tv',
-    'spotify.com', 'spotify.com',
-    'pinterest.com', 'pin.it',
-    'kwai.com', 'kwai-video.com'
+    'instagram.com', 'tiktok.com', 'youtube.com', 'youtu.be',
+    'x.com', 'twitter.com', 'facebook.com', 'fb.watch',
+    'twitch.tv', 'clips.twitch.tv', 'spotify.com',
+    'pinterest.com', 'pin.it', 'kwai.com', 'kwai-video.com'
 ];
 
 const REGEX_URLS = /(?:https?:\/\/|www\.)[^\s]+|(?:chat\.whatsapp\.com|wa\.me|t\.me|discord\.gg|bit\.ly|tinyurl\.com)\/[^\s]*/gi;
@@ -236,11 +423,28 @@ function temLinkProibido(texto) {
     return false;
 }
 
+function extrairMensagemBase(msg) {
+    return msg?.message?.ephemeralMessage?.message
+        || msg?.message?.viewOnceMessage?.message
+        || msg?.message?.viewOnceMessageV2?.message
+        || msg?.message?.documentWithCaptionMessage?.message
+        || msg?.message?.deviceSentMessage?.message
+        || msg?.message
+        || null;
+}
+
+function unwrapObjetoMensagem(m) {
+    return m?.ephemeralMessage?.message
+        || m?.viewOnceMessage?.message
+        || m?.viewOnceMessageV2?.message
+        || m?.documentWithCaptionMessage?.message
+        || m?.deviceSentMessage?.message
+        || m
+        || null;
+}
+
 function extrairTexto(msg) {
-    const m = msg.message?.ephemeralMessage?.message
-        || msg.message?.viewOnceMessage?.message
-        || msg.message?.deviceSentMessage?.message
-        || msg.message;
+    const m = extrairMensagemBase(msg);
     if (!m) return '';
     return (
         m.conversation ||
@@ -252,66 +456,67 @@ function extrairTexto(msg) {
     ).trim();
 }
 
+function extrairContextInfo(msg) {
+    const m = extrairMensagemBase(msg);
+    if (!m) return null;
+    return (
+        m.extendedTextMessage?.contextInfo ||
+        m.imageMessage?.contextInfo ||
+        m.videoMessage?.contextInfo ||
+        m.documentMessage?.contextInfo ||
+        m.audioMessage?.contextInfo ||
+        m.stickerMessage?.contextInfo ||
+        null
+    );
+}
+
+function extrairNumeroLimpo(jid) {
+    if (!jid || typeof jid !== 'string') return '';
+    return jid.split('@')[0].split(':')[0].replace(/\D/g, '');
+}
+
 function ehAdminAutorizado(msg) {
-    if (msg.key.fromMe) return true;
-    const ids = [
-        msg.key.remoteJid,
-        msg.key.remoteJidAlt,
-        msg.key.participant,
-        msg.key.participantAlt
-    ].filter(Boolean);
-    return ids.some(id => ADMINS_BOT.some(adm => id.startsWith(adm)));
+    if (msg?.key?.fromMe) return true;
+    if (ADMINS_BOT.length === 0) return false;
+
+    const chatId = msg?.key?.remoteJid || '';
+    const ehGrupo = chatId.endsWith('@g.us');
+    const candidatos = ehGrupo
+        ? [msg.key.participant, msg.key.participantAlt]
+        : [msg.key.remoteJid, msg.key.remoteJidAlt];
+
+    return candidatos
+        .filter(Boolean)
+        .some(id => {
+            const num = extrairNumeroLimpo(id);
+            return num.length > 0 && ADMINS_BOT.includes(num);
+        });
 }
 
-// ================= BACKUP SEGURO DOS JSONs =================
-function escreverJsonSeguro(arquivo, dados) {
-    try {
-        if (fs.existsSync(arquivo)) {
-            // Backup rotativo: .bak.2 <- .bak.1 <- .bak
-            if (fs.existsSync(`${arquivo}.bak.2`)) fs.unlinkSync(`${arquivo}.bak.2`);
-            if (fs.existsSync(`${arquivo}.bak.1`)) fs.copyFileSync(`${arquivo}.bak.1`, `${arquivo}.bak.2`);
-            if (fs.existsSync(`${arquivo}.bak`)) fs.copyFileSync(`${arquivo}.bak`, `${arquivo}.bak.1`);
-            fs.copyFileSync(arquivo, `${arquivo}.bak`);
-        }
-        fs.writeFileSync(arquivo, JSON.stringify(dados, null, 2));
-    } catch (e) {
-        registrarLog('ERRO', `Falha ao salvar ${arquivo}: ${e.message}`);
-    }
-}
-
-// ================= BANCO DE SEGURANÇA =================
 function lerSeguranca() {
-    if (!fs.existsSync(ARQUIVO_SEGURANCA)) {
-        fs.writeFileSync(ARQUIVO_SEGURANCA, JSON.stringify({
+    if (!cacheSeguranca) {
+        const seg = lerJsonComRecuperacao(ARQUIVO_SEGURANCA, () => ({
             antilink: true,
             antinsfw: true,
             advertencias: {},
             vinculosAdms: {},
             blacklist: []
-        }, null, 2));
+        }));
+        if (!seg.advertencias || typeof seg.advertencias !== 'object') seg.advertencias = {};
+        if (!seg.vinculosAdms || typeof seg.vinculosAdms !== 'object') seg.vinculosAdms = {};
+        if (!Array.isArray(seg.blacklist)) seg.blacklist = [];
+        if (typeof seg.antilink !== 'boolean') seg.antilink = true;
+        if (typeof seg.antinsfw !== 'boolean') seg.antinsfw = true;
+        cacheSeguranca = seg;
     }
-    let seg = {};
-    try {
-        seg = JSON.parse(fs.readFileSync(ARQUIVO_SEGURANCA, 'utf8'));
-    } catch (e) {
-        registrarLog('ERRO', `seguranca.json corrompido, recriando: ${e.message}`);
-        seg = {};
-    }
-    if (!seg.advertencias) seg.advertencias = {};
-    if (!seg.vinculosAdms) seg.vinculosAdms = {};
-    if (!Array.isArray(seg.blacklist)) seg.blacklist = [];
-    if (typeof seg.antilink !== 'boolean') seg.antilink = true;
-    if (typeof seg.antinsfw !== 'boolean') seg.antinsfw = true;
-    return seg;
+    return cacheSeguranca;
 }
 
 function salvarSeguranca(seg) {
+    cacheSeguranca = seg;
     escreverJsonSeguro(ARQUIVO_SEGURANCA, seg);
 }
 
-// Resolve em qual grupo a moderacao opera.
-// Se o chat atual tem vinculo em vinculosAdms (grupo de admins), usa o grupo alvo.
-// Senao, opera no proprio chatId.
 function resolverGrupoModeracao(chatId) {
     try {
         const seg = lerSeguranca();
@@ -328,16 +533,21 @@ async function aplicarAdvertencia(chatId, alvoId, motivo, chatResposta = null, q
     const seg = lerSeguranca();
     const chave = `${chatId}_${alvoId}`;
     seg.advertencias[chave] = (seg.advertencias[chave] || 0) + quantidade;
+    const totalAdv = seg.advertencias[chave];
+
     try {
         const c = lerConquistas();
-        if (darConquista(c, alvoId, 'adv')) salvarConquistas(c);
+        let mudouC = darConquista(c, alvoId, 'adv');
+        if (totalAdv === 2 && darConquista(c, alvoId, 'sobrevivente')) {
+            mudouC = true;
+            await notificarNovasConquistas(responderEm, alvoId, ['sobrevivente']);
+        }
+        if (mudouC) salvarConquistas(c, false);
     } catch (e) {}
-    const totalAdv = seg.advertencias[chave];
+
     const numLimpo = alvoId.split('@')[0];
 
     if (totalAdv >= 3) {
-        // Tenta remover ANTES de apagar a advertencia.
-        // Se a remocao falhar, mantem em 3/3 para o admin tentar de novo.
         await enviarSeguro(responderEm, {
             text: `🚫 *@${numLimpo} atingiu ${totalAdv}/3 advertências!*\n📌 *Último motivo:* ${motivo}\n👋 Removendo do grupo...`,
             mentions: [alvoId]
@@ -385,32 +595,37 @@ async function aplicarAdvertencia(chatId, alvoId, motivo, chatResposta = null, q
     }
 }
 
-// ================= BANCO DO SORTEIO =================
 function lerDados() {
-    if (!fs.existsSync(ARQUIVO_DB)) {
-        fs.writeFileSync(ARQUIVO_DB, JSON.stringify({
+    if (!cacheDados) {
+        const d = lerJsonComRecuperacao(ARQUIVO_DB, () => ({
             aberto: false,
             silencioso: false,
             horaDouradaAte: 0,
+            aguardandoVelocista: false,
             grupoId: '',
             participantes: []
-        }, null, 2));
+        }));
+        if (!Array.isArray(d.participantes)) d.participantes = [];
+        if (typeof d.aberto !== 'boolean') d.aberto = false;
+        if (typeof d.silencioso !== 'boolean') d.silencioso = false;
+        if (typeof d.horaDouradaAte !== 'number') d.horaDouradaAte = 0;
+        if (typeof d.aguardandoVelocista !== 'boolean') d.aguardandoVelocista = false;
+        if (typeof d.grupoId !== 'string') d.grupoId = '';
+        cacheDados = d;
     }
-    try {
-        return JSON.parse(fs.readFileSync(ARQUIVO_DB, 'utf8'));
-    } catch (e) {
-        registrarLog('ERRO', `sorteio.json corrompido, recriando: ${e.message}`);
-        const padrao = { aberto: false, silencioso: false, horaDouradaAte: 0, grupoId: '', participantes: [] };
-        fs.writeFileSync(ARQUIVO_DB, JSON.stringify(padrao, null, 2));
-        return padrao;
+    return cacheDados;
+}
+
+function salvarDados(dados, imediato = false) {
+    cacheDados = dados;
+    if (imediato) {
+        escreverJsonSeguro(ARQUIVO_DB, dados);
+        dadosDirty = false;
+    } else {
+        dadosDirty = true;
     }
 }
 
-function salvarDados(dados) {
-    escreverJsonSeguro(ARQUIVO_DB, dados);
-}
-
-// Pesos: Top 3 = 3x, Top 4-10 = 2x, demais = 1x
 function calcularParticipantesComPeso(dados) {
     let blacklist = [];
     try { blacklist = lerSeguranca().blacklist || []; } catch (e) {}
@@ -472,10 +687,9 @@ function gerarResumoFechamento(dados) {
     return { text: texto, mentions: mencoes };
 }
 
-// ================= BANCO DO RANKING =================
 function lerRanking() {
-    if (!fs.existsSync(ARQUIVO_RANKING)) {
-        fs.writeFileSync(ARQUIVO_RANKING, JSON.stringify({
+    if (!cacheRanking) {
+        const rk = lerJsonComRecuperacao(ARQUIVO_RANKING, () => ({
             ativo: false,
             grupoId: '',
             horaInicio: 8,
@@ -483,23 +697,26 @@ function lerRanking() {
             diasAtivos: [0, 1, 2, 3, 4, 5, 6],
             ultimoSlotEnviado: '',
             usuarios: {}
-        }, null, 2));
+        }));
+        if (!rk.usuarios || typeof rk.usuarios !== 'object') rk.usuarios = {};
+        if (!Array.isArray(rk.diasAtivos)) rk.diasAtivos = [0, 1, 2, 3, 4, 5, 6];
+        if (typeof rk.horaInicio !== 'number') rk.horaInicio = 8;
+        if (typeof rk.horaFim !== 'number') rk.horaFim = 23;
+        cacheRanking = rk;
     }
-    try {
-        return JSON.parse(fs.readFileSync(ARQUIVO_RANKING, 'utf8'));
-    } catch (e) {
-        registrarLog('ERRO', `ranking.json corrompido, recriando: ${e.message}`);
-        const padrao = { ativo: false, grupoId: '', horaInicio: 8, horaFim: 23, diasAtivos: [0,1,2,3,4,5,6], ultimoSlotEnviado: '', usuarios: {} };
-        fs.writeFileSync(ARQUIVO_RANKING, JSON.stringify(padrao, null, 2));
-        return padrao;
+    return cacheRanking;
+}
+
+function salvarRanking(rk, imediato = false) {
+    cacheRanking = rk;
+    if (imediato) {
+        escreverJsonSeguro(ARQUIVO_RANKING, rk);
+        rankingDirty = false;
+    } else {
+        rankingDirty = true;
     }
 }
 
-function salvarRanking(rk) {
-    escreverJsonSeguro(ARQUIVO_RANKING, rk);
-}
-
-// Gera o ranking SEM marcações: apenas nome, sem @ e sem mentions
 function gerarImagemRanking(usuarios, tituloExtra = '') {
     const cfg = lerRankingConfig();
     const lista = [...usuarios]
@@ -511,11 +728,10 @@ function gerarImagemRanking(usuarios, tituloExtra = '') {
     const canvas = createCanvas(W, H);
     const ctx = canvas.getContext('2d');
 
-    // Fundo: imagem se existir; senao gradiente
     let usouImagem = false;
-    if (fs.existsSync(ARQUIVO_RANKING_BG)) {
+    const bgBuffer = obterBufferRankingBg();
+    if (bgBuffer) {
         try {
-            const bgBuffer = fs.readFileSync(ARQUIVO_RANKING_BG);
             const img = new Image();
             img.src = bgBuffer;
             ctx.drawImage(img, 0, 0, W, H);
@@ -538,20 +754,20 @@ function gerarImagemRanking(usuarios, tituloExtra = '') {
         ctx.fillStyle = glow;
         ctx.fillRect(0, 0, W, H);
     } else {
-        // leve escurecimento apenas atras dos cards/titulo para legibilidade
         ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
         ctx.fillRect(0, 0, W, H);
     }
 
-    // Titulo
     ctx.textAlign = 'center';
     ctx.fillStyle = cfg.corTitulo;
     ctx.font = `bold ${cfg.fonteTitulo}px sans-serif`;
-    ctx.fillText('OS GURI • RANKING DE ATIVIDADE', W / 2, 56);
+    ctx.shadowColor = 'rgba(0,0,0,0.92)'; ctx.shadowBlur = 10;
+ ctx.fillText('OS GURI • RANKING DE ATIVIDADE', W / 2, 56);
 
     ctx.fillStyle = cfg.corSubtitulo;
     ctx.font = `${cfg.fonteSubtitulo}px sans-serif`;
     ctx.fillText(tituloExtra ? tituloExtra : 'Top 10 mais ativos do grupo', W / 2, 84);
+ ctx.shadowBlur = 0;
 
     if (lista.length === 0) {
         ctx.fillStyle = cfg.corNome;
@@ -571,43 +787,150 @@ function gerarImagemRanking(usuarios, tituloExtra = '') {
     lista.forEach((u, i) => {
         const y = inicioY + i * linhaAltura;
 
-        // Card
         ctx.fillStyle = i < 3 ? cfg.corCardTop3 : cfg.corCard;
         ctx.beginPath();
         ctx.roundRect(40, y, W - 80, linhaAltura - 10, 16);
         ctx.fill();
 
-        // Borda lateral
         ctx.fillStyle = i < 3 ? coresBorda[i] : cfg.corBordaNormal;
         ctx.beginPath();
         ctx.roundRect(40, y, 6, linhaAltura - 10, 3);
         ctx.fill();
 
-        // Posicao
         ctx.textAlign = 'left';
         ctx.fillStyle = i < 3 ? coresPos[i] : cfg.corPosicao;
         ctx.font = `bold ${cfg.fontePosicao}px sans-serif`;
         ctx.fillText(String(i + 1), 70, y + 42);
 
-        // Nome
         ctx.fillStyle = cfg.corNome;
         ctx.font = `bold ${cfg.fonteNome}px sans-serif`;
         const nome = (u.nome || 'Sem nome').slice(0, 28);
-        ctx.fillText(nome, 130, y + 32);
+        const nSplit = String(u.nome || 'Sem nome').split(' • ');
+ const nomeP = nSplit[0].slice(0, 22);
+ const patP = nSplit.slice(1).join(' • ');
+ if (patP) {
+ ctx.fillText(nomeP, 130, y + 29, W - 300);
+ ctx.fillStyle = i < 3 ? '#fde68a' : '#cbd5e1';
+ ctx.font = 'bold 13px sans-serif';
+ ctx.fillText(patP, 130, y + 48, W - 300);
+ } else {
+ ctx.fillText(nomeP, 130, y + 39, W - 300);
+ }
 
-        // Msgs
         ctx.textAlign = 'right';
         ctx.fillStyle = cfg.corMsgs;
         ctx.font = `bold ${cfg.fonteMsgs}px sans-serif`;
-        ctx.fillText(`${u.mensagens} msgs`, W - 70, y + 42);
+        const unidRk = String(tituloExtra || '').includes('XP') ? ' XP' : ' msgs'; ctx.fillText(u.mensagens + unidRk, W - 70, y + 42);
     });
 
-    // Rodape
     ctx.textAlign = 'center';
     ctx.fillStyle = cfg.corRodape;
     ctx.font = `${cfg.fonteRodape}px sans-serif`;
     const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
     ctx.fillText(`Atualizado em ${agora} • Contagem 24h`, W / 2, H - 30);
+
+    return canvas.toBuffer('image/png');
+}
+
+export function gerarImagemPerfil(stats) {
+    const cfg = lerRankingConfig();
+    const W = 720;
+    const H = 480;
+    const canvas = createCanvas(W, H);
+    const ctx = canvas.getContext('2d');
+
+    let usouImagem = false;
+    const bgBuffer = obterBufferRankingBg();
+    if (bgBuffer) {
+        try {
+            const img = new Image();
+            img.src = bgBuffer;
+            ctx.drawImage(img, 0, 0, W, H);
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+            ctx.fillRect(0, 0, W, H);
+            usouImagem = true;
+        } catch (e) {}
+    }
+
+    if (!usouImagem) {
+        const grad = ctx.createLinearGradient(0, 0, W, H);
+        grad.addColorStop(0, cfg.fundoInicio);
+        grad.addColorStop(1, cfg.fundoFim);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+
+        const glow = ctx.createRadialGradient(W / 2, 60, 20, W / 2, 60, 420);
+        glow.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
+        glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, W, H);
+    }
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.beginPath();
+    ctx.roundRect(32, 32, W - 64, H - 64, 24);
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = cfg.corTitulo;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = cfg.corSubtitulo;
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText('OS GURI • FICHA DO MEMBRO', 60, 74);
+
+    ctx.fillStyle = cfg.corNome;
+    ctx.font = 'bold 30px sans-serif';
+    ctx.fillText(String(stats.nome || 'Participante').slice(0, 26), 60, 114);
+
+    ctx.fillStyle = cfg.corTitulo;
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText(stats.subtituloRank || 'Sem posição no ranking ainda', 60, 144);
+
+    const caixas = [
+        { label: 'MENSAGENS', valor: String(stats.mensagens), cor: cfg.corMsgs },
+        { label: 'DIAS ATIVOS', valor: `${stats.diasAtivos} dia(s)`, cor: '#10b981' },
+        { label: 'CONQUISTAS', valor: `${stats.totalConquistas}/${stats.maxConquistas}`, cor: '#fbbf24' },
+        { label: 'ADVERTÊNCIAS', valor: `${stats.advs}/3`, cor: stats.advs >= 2 ? '#f43f5e' : '#cbd5e1' }
+    ];
+
+    const boxW = 285;
+    const boxH = 92;
+    caixas.forEach((cxItem, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const x = 60 + col * (boxW + 30);
+        const y = 175 + row * (boxH + 18);
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+        ctx.beginPath();
+        ctx.roundRect(x, y, boxW, boxH, 16);
+        ctx.fill();
+
+        ctx.fillStyle = cxItem.cor;
+        ctx.beginPath();
+        ctx.roundRect(x, y, 6, boxH, 3);
+        ctx.fill();
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = cfg.corSubtitulo;
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillText(cxItem.label, x + 20, y + 30);
+
+        ctx.fillStyle = cfg.corNome;
+        ctx.font = 'bold 28px sans-serif';
+        ctx.fillText(cxItem.valor, x + 20, y + 70);
+    });
+
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+    ctx.beginPath();
+    ctx.roundRect(60, 396, W - 120, 34, 10);
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = cfg.corTitulo;
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText(stats.sorteioTexto || 'Sorteio: não inscrito no ciclo atual', W / 2, 418);
 
     return canvas.toBuffer('image/png');
 }
@@ -633,6 +956,7 @@ function gerarMensagemRanking(rk, tituloExtra = '') {
 }
 
 function mascararNumero(jid) {
+    if (!jid) return 'Desconhecido';
     const num = jid.split('@')[0];
     if (jid.endsWith('@lid')) return 'ID-' + num.slice(-5);
     if (num.length < 8) return num;
@@ -640,105 +964,368 @@ function mascararNumero(jid) {
 }
 
 let sockGlobal = null;
+let botConectado = false;
 let urlTunelAtual = null;
+let cloudflaredProc = null;
 const cooldownPublico = new Map();
 
 async function enviarSeguro(jid, conteudo) {
     try {
-        if (sockGlobal) await sockGlobal.sendMessage(jid, typeof conteudo === 'string' ? { text: conteudo } : conteudo);
+        if (sockGlobal && jid) {
+            await sockGlobal.sendMessage(jid, typeof conteudo === 'string' ? { text: conteudo } : conteudo);
+        }
     } catch (e) {
         console.error('Aviso ao enviar mensagem:', e.message);
     }
 }
 
-// ================= AGENDADOR DO RANKING + HORA DOURADA =================
-setInterval(async () => {
-    const agoraStr = new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' });
-    const agora = new Date(agoraStr);
+function obterHoraSPPartes(date = new Date()) {
+    const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        weekday: 'short',
+        hour12: false
+    });
+    const parts = {};
+    for (const p of fmt.formatToParts(date)) {
+        parts[p.type] = p.value;
+    }
+    const mapaDias = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+    const hora = parseInt(parts.hour, 10) % 24;
+    const minuto = parseInt(parts.minute, 10);
+    const diaSemana = mapaDias[parts.weekday] ?? date.getDay();
+    const dataStr = `${parts.year}-${parts.month}-${parts.day}`;
+    return { hora, minuto, diaSemana, dataStr };
+}
 
-    // 1. Checa se a Hora Dourada expirou
-    const dados = lerDados();
-    if (dados.horaDouradaAte && Date.now() > dados.horaDouradaAte) {
-        dados.horaDouradaAte = 0;
-        salvarDados(dados);
-        if (dados.grupoId && sockGlobal) {
-            await enviarSeguro(dados.grupoId, { text: '⏰ *A Hora Dourada encerrou!* Os pontos voltaram ao normal.' });
-        }
+let filaConversaoFig = Promise.resolve();
+
+function executarFfmpeg(args, timeoutMs = 45000) {
+    return new Promise((resolve, reject) => {
+        execFile('ffmpeg', args, { timeout: timeoutMs }, (err, stdout, stderr) => {
+            if (err) {
+                reject(new Error(stderr || err.message));
+            } else {
+                resolve();
+            }
+        });
+    });
+}
+
+function localizarMidiaParaFigurinha(msg) {
+    const base = extrairMensagemBase(msg);
+    if (base?.imageMessage) {
+        return {
+            tipo: 'imagem',
+            mediaObj: base.imageMessage,
+            msgDownload: msg
+        };
+    }
+    if (base?.videoMessage) {
+        return {
+            tipo: 'video',
+            mediaObj: base.videoMessage,
+            msgDownload: msg
+        };
     }
 
-    // 1.5. Verifica conquistas de ranking (top1/top3) a cada ciclo
+    const ctx = extrairContextInfo(msg);
+    const quotedRaw = unwrapObjetoMensagem(ctx?.quotedMessage);
+    if (quotedRaw?.imageMessage) {
+        return {
+            tipo: 'imagem',
+            mediaObj: quotedRaw.imageMessage,
+            msgDownload: {
+                key: {
+                    remoteJid: msg.key.remoteJid,
+                    id: ctx.stanzaId,
+                    participant: ctx.participant
+                },
+                message: quotedRaw
+            }
+        };
+    }
+    if (quotedRaw?.videoMessage) {
+        return {
+            tipo: 'video',
+            mediaObj: quotedRaw.videoMessage,
+            msgDownload: {
+                key: {
+                    remoteJid: msg.key.remoteJid,
+                    id: ctx.stanzaId,
+                    participant: ctx.participant
+                },
+                message: quotedRaw
+            }
+        };
+    }
+    return null;
+}
+
+function obterTamanhoArquivo(mediaObj) {
+    const raw = mediaObj?.fileLength;
+    if (typeof raw === 'number') return raw;
+    if (raw && typeof raw.toNumber === 'function') return raw.toNumber();
+    return Number(raw || 0);
+}
+
+async function processarPedidoFigurinha(msg, chatId, participanteId, comSom = false) {
+    const alvoMidia = localizarMidiaParaFigurinha(msg);
+    if (!alvoMidia) {
+        await enviarSeguro(chatId, {
+            text: `🎨 *COMO FAZER FIGURINHA*\n\nMande ou responda uma *foto, GIF ou vídeo* com *!fig*${comSom ? ' (ou responda um vídeo com som usando *!figsom*)' : ''}.`
+        });
+        return;
+    }
+
+    const tamanhoBytes = obterTamanhoArquivo(alvoMidia.mediaObj);
+    if (tamanhoBytes > MAX_MEDIA_FIG_BYTES) {
+        await enviarSeguro(chatId, { text: '⚠️ Arquivo muito grande! Envie foto ou vídeo de até *15 MB*.' });
+        return;
+    }
+
+    await enviarSeguro(chatId, { react: { text: '⏳', key: msg.key } });
+
+    const uid = `${Date.now()}_${process.pid}_${Math.floor(Math.random() * 1000)}`;
+    const ext = alvoMidia.tipo === 'imagem' ? 'jpg' : 'mp4';
+    const tempIn = `./temp_fig_in_${uid}.${ext}`;
+    const tempWebp = `./temp_fig_out_${uid}.webp`;
+    const tempOgg = `./temp_fig_aud_${uid}.ogg`;
+
     try {
-        const novasRank = verificarConquistasRanking();
-        const chatRank = (lerRanking().grupoId) || (lerDados().grupoId);
-        if (chatRank && sockGlobal && novasRank && Object.keys(novasRank).length > 0) {
-            for (const [uid, listaIds] of Object.entries(novasRank)) {
-                for (const nid of listaIds) {
-                    const def = CONQUISTAS.find(c => c.id === nid);
-                    if (def) {
-                        await enviarSeguro(chatRank, {
-                            text: `🏆 *NOVA CONQUISTA!*\n\n@${uid.split('@')[0]} desbloqueou: *${def.nome}*\n_${def.desc}_`,
-                            mentions: [uid]
-                        });
-                    }
-                }
+        const buffer = await downloadMediaMessage(
+            alvoMidia.msgDownload,
+            'buffer',
+            {},
+            {
+                logger: pino({ level: 'silent' }),
+                reuploadRequest: sockGlobal.updateMediaMessage
+            }
+        );
+
+        if (!buffer || buffer.length === 0) {
+            throw new Error('Mídia vazia ao baixar do WhatsApp.');
+        }
+        if (buffer.length > MAX_MEDIA_FIG_BYTES) {
+            throw new Error('Arquivo excedeu o limite de 15 MB.');
+        }
+
+        fs.writeFileSync(tempIn, buffer);
+
+        if (alvoMidia.tipo === 'imagem') {
+            await executarFfmpeg([
+                '-y', '-i', tempIn,
+                '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
+                '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '75', '-preset', 'default', '-an',
+                tempWebp
+            ], 30000);
+        } else {
+            await executarFfmpeg([
+                '-y', '-t', '6', '-i', tempIn,
+                '-vf', 'fps=12,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
+                '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '60', '-loop', '0', '-preset', 'default', '-an',
+                tempWebp
+            ], 45000);
+
+            if (fs.existsSync(tempWebp) && fs.statSync(tempWebp).size > 500 * 1024) {
+                await executarFfmpeg([
+                    '-y', '-t', '4', '-i', tempIn,
+                    '-vf', 'fps=10,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
+                    '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '40', '-loop', '0', '-preset', 'default', '-an',
+                    tempWebp
+                ], 45000);
             }
         }
-    } catch (e) { registrarLog('ERRO', `Conquistas ranking: ${e.message}`); }
 
-    // 2. Checa disparo do Ranking a cada 90 min (1h30)
-    const rk = lerRanking();
-    if (!rk.ativo || !rk.grupoId || !sockGlobal) return;
+        const webpBuffer = fs.readFileSync(tempWebp);
+        await sockGlobal.sendMessage(chatId, { sticker: webpBuffer }, { quoted: msg });
 
-    const hora = agora.getHours();
-    const minuto = agora.getMinutes();
-    const diaSemana = agora.getDay();
+        let audioEnviado = false;
+        if (comSom && alvoMidia.tipo === 'video') {
+            try {
+                await executarFfmpeg([
+                    '-y', '-t', '15', '-i', tempIn,
+                    '-vn', '-c:a', 'libopus', '-b:a', '64k', '-ar', '48000', '-ac', '1',
+                    tempOgg
+                ], 30000);
+                if (fs.existsSync(tempOgg) && fs.statSync(tempOgg).size > 500) {
+                    const audBuffer = fs.readFileSync(tempOgg);
+                    await sockGlobal.sendMessage(chatId, {
+                        audio: audBuffer,
+                        mimetype: 'audio/ogg; codecs=opus',
+                        ptt: true
+                    }, { quoted: msg });
+                    audioEnviado = true;
+                }
+            } catch (_) {
+                audioEnviado = false;
+            }
+            if (!audioEnviado) {
+                await enviarSeguro(chatId, { text: 'ℹ️ Figurinha animada enviada! _(O vídeo não possuía faixa de áudio válida)_' });
+            }
+        }
 
-    if (minuto !== 0) return;
-    const minutosDoDia = hora * 60 + minuto;
-    if (minutosDoDia % INTERVALO_RANKING_MIN !== 0) return;
+        await enviarSeguro(chatId, { react: { text: audioEnviado ? '🔊' : '✅', key: msg.key } });
 
-    if (!rk.diasAtivos.includes(diaSemana)) return;
+        try {
+            const c = lerConquistas();
+            if (darConquista(c, participanteId, 'artista_fig')) {
+                salvarConquistas(c, false);
+                await notificarNovasConquistas(chatId, participanteId, ['artista_fig']);
+            }
+        } catch (_) {}
+    } catch (e) {
+        registrarLog('ERRO', `Erro ao gerar figurinha: ${e.message}`);
+        await enviarSeguro(chatId, { react: { text: '❌', key: msg.key } });
+        await enviarSeguro(chatId, { text: `❌ Não consegui criar a figurinha: ${e.message}` });
+    } finally {
+        for (const f of [tempIn, tempWebp, tempOgg]) {
+            try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch (_) {}
+        }
+    }
+}
 
-    const dentroDoHorario = rk.horaInicio <= rk.horaFim
-        ? (hora >= rk.horaInicio && hora <= rk.horaFim)
-        : (hora >= rk.horaInicio || hora <= rk.horaFim);
+let isSchedulerRunning = false;
 
-    if (!dentroDoHorario) return;
+const schedulerInterval = setInterval(async () => {
+    if (isSchedulerRunning) return;
+    isSchedulerRunning = true;
 
-    const slotAtual = `${agora.toDateString()}-${hora}:${minuto}`;
-    if (rk.ultimoSlotEnviado === slotAtual) return;
-
-    rk.ultimoSlotEnviado = slotAtual;
-    salvarRanking(rk);
-
-    const horaFormatada = `${String(hora).padStart(2, '0')}:${String(minuto).padStart(2, '0')}`;
     try {
-        const usuarios = Object.values(rk.usuarios || {});
-        if (usuarios.length > 0) {
-            const buffer = gerarImagemRanking(usuarios, `Atualizado ${horaFormatada}`);
-            await enviarSeguro(rk.grupoId, {
-                image: buffer,
-                mimetype: 'image/png',
-                caption: `📊 *RANKING DE ATIVIDADE (${horaFormatada})*\n_Top 10 mais ativos do grupo_`
-            });
-        } else {
+        const agoraMs = Date.now();
+        for (const [k, ts] of cooldownPublico.entries()) {
+            if (agoraMs - ts > 60000) cooldownPublico.delete(k);
+        }
+
+        const dados = lerDados();
+        try {
+            const avSem = fecharSemana(lerRanking, false);
+            const chSem = lerRanking().grupoId || dados.grupoId;
+            if (avSem && chSem && sockGlobal) await enviarSeguro(chSem, avSem);
+        } catch (e) { registrarLog('ERRO', 'Fechar semana: ' + e.message); }
+        if (dados.horaDouradaAte && agoraMs > dados.horaDouradaAte) {
+            dados.horaDouradaAte = 0;
+            salvarDados(dados, true);
+            if (dados.grupoId && sockGlobal) {
+                await enviarSeguro(dados.grupoId, { text: '⏰ *A Hora Dourada encerrou!* Os pontos voltaram ao normal.' });
+            }
+        }
+
+        try {
+            const novasRank = verificarConquistasRanking();
+            const chatRank = lerRanking().grupoId || dados.grupoId;
+            if (chatRank && sockGlobal && novasRank && Object.keys(novasRank).length > 0) {
+                for (const [uid, listaIds] of Object.entries(novasRank)) {
+                    await notificarNovasConquistas(chatRank, uid, listaIds);
+                }
+            }
+        } catch (e) {
+            registrarLog('ERRO', `Conquistas ranking: ${e.message}`);
+        }
+
+        const rk = lerRanking();
+        if (!rk.ativo || !rk.grupoId || !sockGlobal) return;
+
+        const { hora, minuto, diaSemana, dataStr } = obterHoraSPPartes();
+        if (minuto !== 0 && minuto !== 30) return;
+
+        const minutosDoDia = hora * 60 + minuto;
+        if (minutosDoDia % INTERVALO_RANKING_MIN !== 0) return;
+
+        if (!rk.diasAtivos.includes(diaSemana)) return;
+
+        const dentroDoHorario = rk.horaInicio <= rk.horaFim
+            ? (hora >= rk.horaInicio && hora <= rk.horaFim)
+            : (hora >= rk.horaInicio || hora <= rk.horaFim);
+
+        if (!dentroDoHorario) return;
+
+        const slotAtual = `${dataStr}-${hora}:${minuto}`;
+        if (rk.ultimoSlotEnviado === slotAtual) return;
+
+        rk.ultimoSlotEnviado = slotAtual;
+        salvarRanking(rk, true);
+
+        const horaFormatada = `${String(hora).padStart(2, '0')}:${String(minuto).padStart(2, '0')}`;
+        try {
+            const usuarios = Object.values(rk.usuarios || {});
+            if (usuarios.length > 0) {
+                const lSemA = listaRankingSemanal(lerRanking);
+                const uSemA = lSemA.length > 0;
+                const buffer = gerarImagemRanking(uSemA ? lSemA : usuarios, (uSemA ? 'Semana XP • ' : 'Atualizado ') + horaFormatada);
+                await enviarSeguro(rk.grupoId, {
+                    image: buffer,
+                    mimetype: 'image/png',
+                    caption: `📊 *RANKING DE ATIVIDADE (${horaFormatada})*\n_Top 10 mais ativos do grupo_`
+                });
+            } else {
+                const payload = gerarMensagemRanking(rk, `(${horaFormatada})`);
+                await enviarSeguro(rk.grupoId, payload);
+            }
+        } catch (e) {
+            registrarLog('ERRO', `Falha ao gerar imagem do ranking automatico: ${e.message}`);
             const payload = gerarMensagemRanking(rk, `(${horaFormatada})`);
             await enviarSeguro(rk.grupoId, payload);
         }
     } catch (e) {
-        registrarLog('ERRO', `Falha ao gerar imagem do ranking automatico: ${e.message}`);
-        const payload = gerarMensagemRanking(rk, `(${horaFormatada})`);
-        await enviarSeguro(rk.grupoId, payload);
+        registrarLog('ERRO', `Erro no agendador: ${e.message}`);
+    } finally {
+        isSchedulerRunning = false;
     }
 }, 15000);
 
-// ================= SERVIDOR WEB COM SENHA =================
 const app = express();
 app.use(express.json({ limit: '25mb' }));
 
+const tentativasAuthPorIp = new Map();
+const AUTH_JANELA_MS = 5 * 60 * 1000;
+const AUTH_MAX_FALHAS = 10;
+
+function compararSenhaSegura(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string') return false;
+    const hashA = crypto.createHash('sha256').update(a).digest();
+    const hashB = crypto.createHash('sha256').update(b).digest();
+    return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function ipBloqueadoPorRateLimit(ip) {
+    const agora = Date.now();
+    const reg = tentativasAuthPorIp.get(ip);
+    if (!reg) return false;
+    if (agora > reg.resetEm) {
+        tentativasAuthPorIp.delete(ip);
+        return false;
+    }
+    return reg.falhas >= AUTH_MAX_FALHAS;
+}
+
+function registrarFalhaAuth(ip) {
+    const agora = Date.now();
+    const reg = tentativasAuthPorIp.get(ip);
+    if (!reg || agora > reg.resetEm) {
+        tentativasAuthPorIp.set(ip, { falhas: 1, resetEm: agora + AUTH_JANELA_MS });
+    } else {
+        reg.falhas += 1;
+    }
+    if (tentativasAuthPorIp.size > 500) {
+        for (const [k, v] of tentativasAuthPorIp.entries()) {
+            if (agora > v.resetEm) tentativasAuthPorIp.delete(k);
+        }
+    }
+}
+
 function verificarSenha(req, res, next) {
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    if (ipBloqueadoPorRateLimit(ip)) {
+        return res.status(429).json({ erro: 'Muitas tentativas. Aguarde alguns minutos.' });
+    }
     const senha = req.headers['x-senha'] || req.query.senha;
-    if (senha !== SENHA_PAINEL) {
+    if (!compararSenhaSegura(String(senha || ''), SENHA_PAINEL)) {
+        registrarFalhaAuth(ip);
         return res.status(401).json({ erro: 'Senha incorreta!' });
     }
     next();
@@ -746,8 +1333,24 @@ function verificarSenha(req, res, next) {
 
 app.use(express.static('public'));
 
+app.get('/api/health', (req, res) => {
+    res.json({
+        ok: true,
+        uptime: Math.floor(process.uptime()),
+        connected: botConectado
+    });
+});
+
 app.post('/api/login', (req, res) => {
-    if (req.body.senha === SENHA_PAINEL) return res.json({ ok: true });
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    if (ipBloqueadoPorRateLimit(ip)) {
+        return res.status(429).json({ erro: 'Muitas tentativas. Aguarde 5 minutos.' });
+    }
+    if (compararSenhaSegura(String(req.body?.senha || ''), SENHA_PAINEL)) {
+        tentativasAuthPorIp.delete(ip);
+        return res.json({ ok: true });
+    }
+    registrarFalhaAuth(ip);
     return res.status(401).json({ erro: 'Senha inválida' });
 });
 
@@ -772,25 +1375,31 @@ app.get('/api/ranking', verificarSenha, (req, res) => {
     });
 });
 
-app.get('/api/ranking-bg', verificarSenha, (req, res) => {
-    // Sem senha: a imagem de fundo e publica (o <img> do preview precisa carregar)
-    if (!fs.existsSync(ARQUIVO_RANKING_BG)) return res.status(404).json({ erro: 'Sem imagem de fundo' });
-    res.set('Content-Type', 'image/png');
-    res.send(fs.readFileSync(ARQUIVO_RANKING_BG));
+app.get('/api/ranking-bg', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const buf = obterBufferRankingBg();
+    if (!buf) return res.status(404).json({ erro: 'Sem imagem de fundo' });
+    const ehJpg = buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF;
+    res.set('Content-Type', ehJpg ? 'image/jpeg' : 'image/png');
+    res.send(buf);
 });
 
 app.post('/api/ranking-bg', verificarSenha, (req, res) => {
     try {
         const { imageBase64 } = req.body || {};
         if (!imageBase64 || typeof imageBase64 !== 'string') {
-            return res.status(400).json({ erro: 'imageBase64 obrigatorio' });
+            return res.status(400).json({ erro: 'imageBase64 obrigatório' });
         }
         const base64Limpo = imageBase64.replace(/^data:image\/[^;]+;base64,/, '');
         const buffer = Buffer.from(base64Limpo, 'base64');
         if (buffer.length > 8 * 1024 * 1024) {
-            return res.status(400).json({ erro: 'Imagem muito grande (max 8MB)' });
+            return res.status(400).json({ erro: 'Imagem muito grande (máx 8MB)' });
+        }
+        if (!ehImagemValidaBuffer(buffer)) {
+            return res.status(400).json({ erro: 'Formato inválido. Envie apenas PNG ou JPG válido.' });
         }
         fs.writeFileSync(ARQUIVO_RANKING_BG, buffer);
+        cacheRankingBgBuffer = buffer;
         registrarLog('RANKING', `Imagem de fundo atualizada (${buffer.length} bytes)`);
         res.json({ ok: true, tamanho: buffer.length });
     } catch (e) {
@@ -801,6 +1410,7 @@ app.post('/api/ranking-bg', verificarSenha, (req, res) => {
 app.delete('/api/ranking-bg', verificarSenha, (req, res) => {
     try {
         if (fs.existsSync(ARQUIVO_RANKING_BG)) fs.unlinkSync(ARQUIVO_RANKING_BG);
+        cacheRankingBgBuffer = null;
         res.json({ ok: true });
     } catch (e) {
         res.status(500).json({ erro: e.message });
@@ -814,7 +1424,7 @@ app.get('/api/ranking-config', verificarSenha, (req, res) => {
 app.post('/api/ranking-config', verificarSenha, (req, res) => {
     try {
         salvarRankingConfig(req.body || {});
-        res.json({ ok: true });
+        res.json({ ok: true, config: lerRankingConfig() });
     } catch (e) {
         res.status(500).json({ erro: e.message });
     }
@@ -822,8 +1432,9 @@ app.post('/api/ranking-config', verificarSenha, (req, res) => {
 
 app.post('/api/ranking-config/reset', verificarSenha, (req, res) => {
     try {
-        salvarRankingConfig(RANKING_CORES_PADRAO);
-        res.json({ ok: true, config: RANKING_CORES_PADRAO });
+        cacheRankingConfig = { ...RANKING_CORES_PADRAO };
+        escreverJsonSeguro(ARQUIVO_RANKING_CONFIG, cacheRankingConfig);
+        res.json({ ok: true, config: cacheRankingConfig });
     } catch (e) {
         res.status(500).json({ erro: e.message });
     }
@@ -884,9 +1495,14 @@ app.post('/api/status', verificarSenha, async (req, res) => {
     const dados = lerDados();
     if (!dados.grupoId) return res.status(400).json({ erro: 'Mande !abrir ou !abrirsilencioso no grupo primeiro!' });
     const estavaAberto = dados.aberto;
-    dados.aberto = Boolean(req.body.aberto);
-    dados.silencioso = Boolean(req.body.silencioso);
-    salvarDados(dados);
+    dados.aberto = Boolean(req.body?.aberto);
+    dados.silencioso = Boolean(req.body?.silencioso);
+    if (dados.aberto && !estavaAberto) {
+        dados.aguardandoVelocista = true;
+    } else if (!dados.aberto) {
+        dados.aguardandoVelocista = false;
+    }
+    salvarDados(dados, true);
 
     if (sockGlobal) {
         if (dados.aberto && !dados.silencioso) {
@@ -899,14 +1515,11 @@ app.post('/api/status', verificarSenha, async (req, res) => {
 });
 
 app.post('/api/iniciar-giro', verificarSenha, async (req, res) => {
-    registrarLog('SORTEIO', `Giro iniciado | Premio: ${req.body.titulo || 'N/A'} | Vagas: ${req.body.qtd || 1}`);
+    const { titulo, qtd } = req.body || {};
+    registrarLog('SORTEIO', `Giro iniciado | Premio: ${titulo || 'N/A'} | Vagas: ${qtd || 1}`);
     const dados = lerDados();
-    const { titulo, qtd } = req.body;
 
     if (sockGlobal && dados.grupoId) {
-        // Hash de auditoria: SHA-256 da urna embaralhada + timestamp
-        // O cliente gera a mesma urna (mesma semente? nao — a urna e gerada no cliente).
-        // Aqui geramos um hash do estado atual dos participantes + timestamp para prova de existencia.
         const snapshot = JSON.stringify({
             participantes: calcularParticipantesComPeso(dados).map(p => ({ id: p.id, peso: p.peso })),
             timestamp: Date.now(),
@@ -930,13 +1543,18 @@ app.post('/api/limpar', verificarSenha, (req, res) => {
     const dados = lerDados();
     dados.participantes = [];
     dados.horaDouradaAte = 0;
-    salvarDados(dados);
+    dados.aguardandoVelocista = false;
+    salvarDados(dados, true);
     res.json({ ok: true });
 });
 
 app.post('/api/anunciar', verificarSenha, async (req, res) => {
-    registrarLog('SORTEIO', `Resultado anunciado | Ganhadores: ${(req.body.ganhadores || []).map(g => g.nome).join(', ')}`);
-    const { ganhadores, titulo, removerGanhadores, videoBase64 } = req.body;
+    const { ganhadores, titulo, removerGanhadores, videoBase64 } = req.body || {};
+    if (!Array.isArray(ganhadores) || ganhadores.length === 0) {
+        return res.status(400).json({ erro: 'Lista de ganhadores inválida ou vazia.' });
+    }
+
+    registrarLog('SORTEIO', `Resultado anunciado | Ganhadores: ${ganhadores.map(g => g?.nome || 'N/A').join(', ')}`);
     const dados = lerDados();
 
     if (!sockGlobal || !dados.grupoId) {
@@ -947,13 +1565,14 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
     const totalTickets = listaCompleta.reduce((acc, p) => acc + p.peso, 0);
     const horaBR = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 
-    let texto = `🎉 *RESULTADO OFICIAL DO SORTEIO${titulo ? ': ' + titulo.toUpperCase() : ''}* 🎉\n\n`;
+    let texto = `🎉 *RESULTADO OFICIAL DO SORTEIO${titulo ? ': ' + String(titulo).toUpperCase() : ''}* 🎉\n\n`;
     const mencoes = [];
 
     ganhadores.forEach((g, idx) => {
-        const numLimpo = g.id.split('@')[0];
+        if (!g?.id) return;
+        const numLimpo = String(g.id).split('@')[0];
         const tagBonus = g.peso === 3 ? ' 🥇_(3x)_' : (g.peso === 2 ? ' ⚡_(2x)_' : '');
-        texto += `🏆 *${idx + 1}º Lugar:* @${numLimpo} (${g.nome})${tagBonus}\n`;
+        texto += `🏆 *${idx + 1}º Lugar:* @${numLimpo} (${g.nome || 'Participante'})${tagBonus}\n`;
         mencoes.push(g.id);
     });
 
@@ -962,18 +1581,24 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
     texto += `• *Participantes:* ${listaCompleta.length} (${totalTickets} tickets na roleta)\n`;
     texto += `\nParabéns aos vencedores! 🥳`;
 
+    const tempWebm = `./temp_${Date.now()}_${process.pid}.webm`;
+    const tempMp4 = `./temp_${Date.now()}_${process.pid}.mp4`;
+
     try {
-        if (videoBase64) {
+        if (videoBase64 && typeof videoBase64 === 'string') {
             const base64Limpo = videoBase64.replace(/^data:video\/[^;]+;base64,/, '');
-            const tempWebm = `./temp_${Date.now()}.webm`;
-            const tempMp4 = `./temp_${Date.now()}.mp4`;
             fs.writeFileSync(tempWebm, Buffer.from(base64Limpo, 'base64'));
 
             await new Promise((resolve, reject) => {
-                exec(`ffmpeg -y -i ${tempWebm} -c:v libx264 -preset ultrafast -pix_fmt yuv420p -movflags +faststart ${tempMp4}`, (err) => {
-                    if (err) reject(err);
-                    else resolve();
-                });
+                execFile(
+                    'ffmpeg',
+                    ['-y', '-i', tempWebm, '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', tempMp4],
+                    { timeout: 60000 },
+                    (err) => {
+                        if (err) reject(err);
+                        else resolve();
+                    }
+                );
             });
 
             const bufferMp4 = fs.readFileSync(tempMp4);
@@ -983,144 +1608,217 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
                 caption: texto,
                 mentions: mencoes
             });
-
-            try { fs.unlinkSync(tempWebm); fs.unlinkSync(tempMp4); } catch (e) {}
         } else {
             await enviarSeguro(dados.grupoId, { text: texto, mentions: mencoes });
         }
     } catch (err) {
         console.error('Erro video MP4:', err.message);
+        registrarLog('ERRO', `Falha no envio do video MP4: ${err.message}`);
         await enviarSeguro(dados.grupoId, { text: texto, mentions: mencoes });
+    } finally {
+        try { if (fs.existsSync(tempWebm)) fs.unlinkSync(tempWebm); } catch (_) {}
+        try { if (fs.existsSync(tempMp4)) fs.unlinkSync(tempMp4); } catch (_) {}
     }
 
     try {
         const c = lerConquistas();
-        ganhadores.forEach(g => { darConquista(c, g.id, 'sortudo'); });
-        dados.participantes.forEach(p => { darConquista(c, p.id, 'participante'); });
-        salvarConquistas(c);
-    } catch (e) { registrarLog('ERRO', `Conquistas anunciar: ${e.message}`); }
+        ganhadores.forEach(g => { if (g?.id) darConquista(c, g.id, 'sortudo'); });
+        dados.participantes.forEach(p => { if (p?.id) darConquista(c, p.id, 'participante'); });
+        salvarConquistas(c, true);
+    } catch (e) {
+        registrarLog('ERRO', `Conquistas anunciar: ${e.message}`);
+    }
 
     if (removerGanhadores) {
-        const idsRemover = ganhadores.map(g => g.id);
+        const idsRemover = ganhadores.map(g => g?.id).filter(Boolean);
         dados.participantes = dados.participantes.filter(p => !idsRemover.includes(p.id));
-        salvarDados(dados);
+        salvarDados(dados, true);
     }
 
     res.json({ ok: true });
 });
 
-app.listen(3000, '0.0.0.0', () => {
+const httpServer = app.listen(3000, '0.0.0.0', () => {
     console.log('Painel seguro rodando na porta 3000');
 });
 
-// ================= BOT WHATSAPP =================
-async function iniciarBot() {
-    console.log('[INIT] Função iniciarBot chamada');
-    reconnectAttempts = 0; // Reseta contador ao iniciar manualmente
-    console.log('[INIT] Chamando safeAuthState...');
-    const { state, saveCreds } = await safeAuthState('/data/data/com.termux/files/home/meu-bot/sessao_auth');
-    console.log('[INIT] AuthState carregado com sucesso');
-    // Versão fixa para evitar falha de rede na inicialização (v2.3000.1015901412 é estável)
+httpServer.on('error', (err) => {
+    console.error('[EXPRESS] Erro no servidor HTTP:', err.message);
+    registrarLog('ERRO', `Express listen error: ${err.message}`);
+});
 
-    console.log('[INIT] Criando socket Baileys...');
-    let version; try { const { fetchLatestBaileysVersion } = await import("@whiskeysockets/baileys"); const latest = await fetchLatestBaileysVersion(); version = latest.version; } catch (e) { console.log("[INIT] Falha ao buscar versão:", e.message); }
-    console.log('[INIT] Usando versão fixa:', version);
-    
+async function safeAuthState(dir) {
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const { state, saveCreds } = await useMultiFileAuthState(dir);
+    let saveQueue = Promise.resolve();
+
+    const safeSave = () => {
+        saveQueue = saveQueue.then(async () => {
+            try {
+                await saveCreds();
+            } catch (e) {
+                if (e.code === 'ENOENT' && e.syscall === 'rename') {
+                    console.log('[AUTH] Fallback: Usando copy+delete para salvar credenciais');
+                    const tmpFile = path.join(dir, 'creds.json.tmp');
+                    const finalFile = path.join(dir, 'creds.json');
+                    if (fs.existsSync(tmpFile)) {
+                        fs.copyFileSync(tmpFile, finalFile);
+                        try { fs.unlinkSync(tmpFile); } catch (_) {}
+                    }
+                } else {
+                    registrarLog('ERRO', `Erro ao salvar credenciais: ${e.message}`);
+                }
+            }
+        });
+        return saveQueue;
+    };
+
+    return { state, saveCreds: safeSave };
+}
+
+let isReconnecting = false;
+let reconnectTimer = null;
+let reconnectAttempts = 0;
+let sockAtual = null;
+
+function encerrarSocketAnterior(sock) {
+    if (!sock) return;
+    try { sock.ev.removeAllListeners(); } catch (_) {}
+    try { sock.end(undefined); } catch (_) {}
+    try { sock.ws?.close(); } catch (_) {}
+}
+
+function agendarReconexao(motivo) {
+    if (isReconnecting) return;
+    isReconnecting = true;
+    reconnectAttempts += 1;
+
+    const baseMs = 3000 * Math.pow(2, Math.min(reconnectAttempts - 1, 4));
+    const delayMs = Math.min(60000, baseMs) + Math.floor(Math.random() * 1500);
+
+    console.log(`[STATUS] ⏳ Reconectando em ${(delayMs / 1000).toFixed(1)}s (tentativa #${reconnectAttempts}, motivo: ${motivo})...`);
+    registrarLog('CONEXAO', `Agendando reconexao #${reconnectAttempts} em ${delayMs}ms | Motivo: ${motivo}`);
+
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        isReconnecting = false;
+        iniciarBot().catch(err => {
+            console.error('[INIT] Erro ao reiniciar bot:', err.message);
+            registrarLog('ERRO', `Falha em iniciarBot: ${err.message}`);
+            agendarReconexao('erro_init');
+        });
+    }, delayMs);
+}
+
+async function iniciarBot() {
+    if (sockAtual) {
+        encerrarSocketAnterior(sockAtual);
+        sockAtual = null;
+    }
+
+    console.log('[INIT] Carregando credenciais...');
+    const { state, saveCreds } = await safeAuthState(SESSAO_DIR);
+
+    let version = VERSAO_WA_FALLBACK;
+    try {
+        const latest = await fetchLatestBaileysVersion();
+        if (latest?.version) version = latest.version;
+    } catch (e) {
+        console.log('[INIT] Falha ao buscar versão online, usando fallback:', version, '|', e.message);
+    }
+
     const sock = makeWASocket({
         version,
         logger: pino({ level: 'silent' }),
         auth: state,
-        printQRInTerminal: true // Força QR no terminal se falhar visualmente
+ keepAliveIntervalMs: 15000,
+ defaultQueryTimeoutMs: 15000,
+ connectTimeoutMs: 30000
     });
 
+    sockAtual = sock;
     sockGlobal = sock;
-    
-    console.log('[EVENTS] Registrando eventos...');
-    
-    // Captura erros de socket brutos
-    sock.ws.on('CB:call', () => {}); // Ignora chamadas
-    
-    sock.ev.on('connection.update', async (update) => {
+
+    sock.ws.on('CB:call', () => {});
+
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', (update) => {
+        if (sock !== sockAtual) return;
         const { connection, lastDisconnect, qr } = update;
-        
+
         if (qr) {
             console.log('\n========================================');
             console.log('[QR CODE] ESCANEIE COM SEU WHATSAPP:');
-            try { 
-                qrcode.generate(qr, { small: true }); 
-            } catch(e) { 
-                console.log('QR Code (texto):', qr); 
+            try {
+                qrcode.generate(qr, { small: true });
+            } catch (e) {
+                console.log('QR Code (texto):', qr);
             }
             console.log('========================================\n');
         }
-        
+
         if (connection === 'connecting') {
-            console.log('[STATUS] 🔄 Tentando conectar ao WhatsApp...');
+            botConectado = false;
+            console.log('[STATUS] 🔄 Conectando ao WhatsApp...');
         } else if (connection === 'open') {
-            console.log('[STATUS] ✅ SUCESSO! Bot conectado.');
-            registrarLog('CONEXAO', 'Bot conectado');
+            botConectado = true;
+            reconnectAttempts = 0;
+            isReconnecting = false;
+            if (reconnectTimer) {
+                clearTimeout(reconnectTimer);
+                reconnectTimer = null;
+            }
+            console.log('[STATUS] ✅ Bot conectado com sucesso!');
+            registrarLog('CONEXAO', 'Bot conectado aos servidores do WhatsApp');
         } else if (connection === 'close') {
+            botConectado = false;
             const error = lastDisconnect?.error;
             const reason = error?.output?.statusCode;
             const message = error?.message || 'Sem mensagem';
-            
-            console.log(`[STATUS] ❌ Falha na conexão.`);
-            console.log(`[DEBUG] Motivo (Código): ${reason}`);
-            console.log(`[DEBUG] Mensagem de Erro: ${message}`);
-            
-            if (reason !== DisconnectReason.loggedOut) {
-                console.log('[STATUS] ⏳ Reconectando em 10 segundos...');
-                setTimeout(iniciarBot, 10000);
-            } else {
-                console.log('[ERRO] Sessão expirada. Reinicie o bot.');
+
+            console.log(`[STATUS] ❌ Conexão fechada. Código: ${reason} | Erro: ${message}`);
+
+            if (reason === DisconnectReason.loggedOut) {
+                console.log('[ERRO] Sessão desconectada (loggedOut). Apague sessao_auth e escaneie o QR novamente.');
+                registrarLog('CONEXAO', 'Sessao encerrada (loggedOut)');
+                return;
             }
+
+            encerrarSocketAnterior(sock);
+            if (sockAtual === sock) sockAtual = null;
+            if (sockGlobal === sock) sockGlobal = null;
+            agendarReconexao(String(reason || message));
         }
     });
 
-    sock.ev.on('creds.update', saveCreds);
-    sock.ev.on('creds.update', saveCreds);
-
-    sock.ev.on('connection.update', async (update) => {
-        const { connection, lastDisconnect, qr } = update;
-        
-        if (qr) {
-            console.log('[QR CODE] Escaneie agora:');
-            // Aqui normalmente usamos qrcode-terminal, mas vamos simplificar
-            qrcode.generate(qr, { small: true });
-        }
-        
-        if (connection === 'close') {
-            const deveReconectar = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-            if (deveReconectar) iniciarBot();
-        } else if (connection === 'open') {
-            registrarLog('CONEXAO', 'Bot conectado aos servidores do WhatsApp');
-        } else if (connection === 'connecting') {
-        }
-    });
-
-    // Fila serial: garante que cada mensagem termine antes da proxima comecar
     let filaProcessamento = Promise.resolve();
 
-    sock.ev.on('messages.upsert', async ({ messages, type }) => {
-        // So processa mensagens novas (notify). 'append' e historico/sync.
+    sock.ev.on('messages.upsert', ({ messages, type }) => {
+        if (sock !== sockAtual) return;
         if (type && type !== 'notify') return;
 
         for (const msg of messages) {
             if (!msg?.message) continue;
-            // Ignora mensagens antigas (mais de 2 min) para nao contar backlog offline
             const ts = Number(msg.messageTimestamp || 0);
             if (ts && (Date.now() / 1000 - ts) > 120) continue;
 
             filaProcessamento = filaProcessamento
                 .then(() => processarMensagem(msg))
-                .catch(err => console.error('Erro ao processar mensagem:', err.message));
+                .catch(err => {
+                    console.error('Erro ao processar mensagem:', err.message);
+                    registrarLog('ERRO', `processarMensagem: ${err.message}`);
+                });
         }
     });
 
     async function processarMensagem(msg) {
+        const chatId = msg?.key?.remoteJid;
+        if (!chatId || chatId === 'status@broadcast') return;
+
         const texto = extrairTexto(msg);
         const cmd = texto.toLowerCase().trim();
-        const chatId = msg.key.remoteJid;
         const ehGrupo = chatId.endsWith('@g.us');
         const destino = chatId;
         const autorizado = ehAdminAutorizado(msg);
@@ -1130,12 +1828,10 @@ async function iniciarBot() {
             : (msg.key.remoteJidAlt || chatId);
         const nomeContato = msg.pushName || 'Participante';
 
-        // Registra mensagem para analytics (apenas grupos, não do bot)
-        if (ehGrupo && !msg.key.fromMe) {
+        if (ehGrupo && !msg.key.fromMe && participanteId) {
             registrarMensagem(chatId, participanteId, Number(msg.messageTimestamp || 0) * 1000);
         }
 
-        // ================= MODERAÇÃO AUTOMÁTICA EM GRUPOS =================
         if (ehGrupo && !autorizado && !msg.key.fromMe && participanteId) {
             const seg = lerSeguranca();
 
@@ -1155,17 +1851,134 @@ async function iniciarBot() {
             }
         }
 
-        // ================= COMANDOS PÚBLICOS DOS MEMBROS (!meuticket / !participantes) =================
-        // ================= COMANDO PÚBLICO: !conquistas =================
+        if (ehGrupo && (cmd === '!qc' || cmd.startsWith('!qc '))) {
+ const aQ = Date.now();
+ const kQ = chatId + '_' + participanteId + '_qc';
+ const uQ = cooldownPublico.get(kQ) || 0;
+ if (!autorizado && aQ - uQ < 10000) return;
+ cooldownPublico.set(kQ, aQ);
+ const dQ = {
+ sock, enviarSeguro, extrairContextInfo,
+ unwrapObjetoMensagem, lerRanking, lerConquistas,
+ registrarLog
+ };
+ filaConversaoFig = filaConversaoFig
+ .then(() => executarQc(msg, chatId, participanteId, dQ))
+ .catch(e => registrarLog('ERRO', 'Fila qc: ' + e.message));
+ return;
+ }
+ if (ehGrupo && (cmd === '!tribunal' || cmd.startsWith('!tribunal '))) {
+ const aT = Date.now();
+ const kT = chatId + '_tribunal';
+ const uT = cooldownPublico.get(kT) || 0;
+ if (!autorizado && aT - uT < 15000) return;
+ cooldownPublico.set(kT, aT);
+ const dT = {
+ sock, enviarSeguro, extrairContextInfo,
+ lerRanking, lerConquistas, registrarLog
+ };
+ await executarTribunal(msg, chatId, participanteId, texto, dT);
+ return;
+ }
+ if (ehGrupo && (cmd === '!qi' || cmd.startsWith('!qi ') || cmd === '!cerebrolisinho' || cmd.startsWith('!cerebrolisinho '))) {
+ const aQi = Date.now();
+ const kQi = chatId + '_' + participanteId + '_qi';
+ const uQi = cooldownPublico.get(kQi) || 0;
+ if (!autorizado && aQi - uQi < 8000) return;
+ cooldownPublico.set(kQi, aQi);
+ const dQi = {
+ sock, extrairContextInfo, unwrapObjetoMensagem,
+ lerRanking, lerConquistas
+ };
+ await executarQi(msg, chatId, participanteId, dQi);
+ return;
+ }
+ if (ehGrupo && (cmd === '!desaparecido' || cmd.startsWith('!desaparecido '))) {
+ const aDs = Date.now();
+ const kDs = chatId + '_desaparecido';
+ const uDs = cooldownPublico.get(kDs) || 0;
+ if (!autorizado && aDs - uDs < 15000) return;
+ cooldownPublico.set(kDs, aDs);
+ const dDs = {
+ sock, enviarSeguro, extrairContextInfo, lerRanking,
+ lerConquistas, obterUltimaAtividadePorChat, registrarLog
+ };
+ await executarDesaparecido(msg, chatId, participanteId, dDs);
+ return;
+ }
+ if (ehGrupo && (cmd === '!xp' || cmd.startsWith('!xp ') || cmd === '!patente' || cmd.startsWith('!patente '))) {
+            const aX = Date.now(), kX = chatId + '_' + participanteId + '_xp';
+            if (!autorizado && aX - (cooldownPublico.get(kX) || 0) < 8000) return;
+            cooldownPublico.set(kX, aX);
+            const ctxX = extrairContextInfo(msg);
+            const rawAlvoX = (ctxX && ctxX.mentionedJid && ctxX.mentionedJid[0]) || (ctxX && ctxX.participant) || participanteId;
+ const alvoX = await resolverJidReal(sock, chatId, rawAlvoX);
+            await enviarSeguro(chatId, { text: formatarXpUsuario(alvoX, alvoX === participanteId ? nomeContato : '', lerRanking), mentions: [alvoX] });
+            return;
+        }
+        if (ehGrupo && (cmd === '!campeoes' || cmd === '!hall' || cmd === '!halldafama')) {
+            const aH = Date.now(), kH = chatId + '_hall';
+            if (!autorizado && aH - (cooldownPublico.get(kH) || 0) < 12000) return;
+            cooldownPublico.set(kH, aH);
+            await enviarSeguro(chatId, { text: formatarHall() });
+            return;
+        }
+        if (ehGrupo && autorizado && (cmd === '!iniciarsemana' || cmd === '!novasemana')) {
+ await enviarSeguro(chatId, iniciarSemana(lerRanking));
+ return;
+ }
+ if (ehGrupo && autorizado && cmd === '!fecharsemana') {
+            const avM = fecharSemana(lerRanking, true);
+            await enviarSeguro(chatId, avM || { text: 'Ninguem pontuou ainda nesta semana.' });
+            return;
+        }
+        if (ehGrupo && (cmd === '!fig' || cmd === '!sticker' || cmd === '!f' || cmd === '!s' || cmd === '!figsom' || cmd === '!som' || cmd === '!fs')) {
+            const agora = Date.now();
+            const ultimoUso = cooldownPublico.get(`${chatId}_${participanteId}_fig`) || 0;
+            if (!autorizado && agora - ultimoUso < 10000) {
+                await enviarSeguro(chatId, { text: '⏳ Aguarde 10 segundos antes de pedir outra figurinha.' });
+                return;
+            }
+            cooldownPublico.set(`${chatId}_${participanteId}_fig`, agora);
+
+            const comSom = false;
+            filaConversaoFig = filaConversaoFig
+                .then(() => processarPedidoFigurinha(msg, chatId, participanteId, comSom))
+                .catch(err => registrarLog('ERRO', `Fila figurinha: ${err.message}`));
+            return;
+        }
+
+        if (ehGrupo && (cmd === '!perfil' || cmd === '!card' || cmd.startsWith('!perfil ') || cmd.startsWith('!card '))) {
+            const agora = Date.now();
+            const ultimoUso = cooldownPublico.get(chatId + '_perfil') || 0;
+            if (!autorizado && agora - ultimoUso < 8000) return;
+            cooldownPublico.set(chatId + '_perfil', agora);
+            const dPf = {
+                sock, enviarSeguro, extrairContextInfo, lerRanking,
+                lerConquistas, lerSeguranca, lerDados,
+                calcularParticipantesComPeso, obterBufferRankingBg,
+                carregarXp, obterPatente, PATENTES, CONQUISTAS, registrarLog
+            };
+            await executarPerfil(msg, chatId, participanteId, dPf);
+            return;
+        }
+
         if (ehGrupo && (cmd === '!conquistas' || cmd === '!conquista' || cmd.startsWith('!conquistas ') || cmd.startsWith('!conquista '))) {
-            const partes = cmd.split(' ');
+            const partes = cmd.split(/\s+/);
             const sub = partes[1] || '';
-            const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
-            const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant || participanteId;
+            const contextInfo = extrairContextInfo(msg);
+            const rawAlvoC = contextInfo?.mentionedJid?.[0] || contextInfo?.participant || participanteId;
+ const alvoId = await resolverJidReal(sock, chatId, rawAlvoC);
             const c = lerConquistas();
 
             if (sub === 'todas' || sub === 'lista' || sub === 'all') {
-                const linhas = CONQUISTAS.map((k, i) => `${i + 1}. ${k.nome} — ${k.desc}`).join('\n');
+                const jaDesbloqueadas = c.usuarios[participanteId]?.conquistas || [];
+                const linhas = CONQUISTAS.map((k, i) => {
+                    if (k.secreta && !jaDesbloqueadas.includes(k.id)) {
+                        return `${i + 1}. 🔒 *???* — _Conquista secreta_`;
+                    }
+                    return `${i + 1}. ${k.nome} — ${k.desc}${k.secreta ? ' _(secreta)_' : ''}`;
+                }).join('\n');
                 await enviarSeguro(chatId, { text: `🏆 *CONQUISTAS DISPONÍVEIS* (${CONQUISTAS.length})\n\n${linhas}\n\n_Use !conquistas para ver as suas._` });
                 return;
             }
@@ -1218,16 +2031,16 @@ async function iniciarBot() {
                 const dias = (c.dias?.[alvoId] || []).length;
                 const jaTem = c.usuarios[alvoId]?.conquistas || [];
                 const linhas = [];
-                linhas.push(`💬 Mensagens: *${msgs}* (Gurizinho: 100, Guri: 500, Gurizão: 1000)`);
-                linhas.push(`📅 Dias ativos: *${dias}* (Fiel: 7 dias)`);
-                linhas.push(`🏆 Conquistas: *${jaTem.length}*`);
+                linhas.push(`💬 Mensagens: *${msgs}* (Gurizinho: 100, Guri: 500, Gurizão: 1000, Tagarela: 2000)`);
+                linhas.push(`📅 Dias ativos: *${dias}* (Sequência: 3 dias seguidos, Fiel: 7 dias)`);
+                linhas.push(`🏆 Conquistas: *${jaTem.length}/${CONQUISTAS.length}*`);
                 await enviarSeguro(chatId, { text: `📈 *PROGRESSO DE ${nome}*\n\n${linhas.join('\n')}`, mentions: alvoId === participanteId ? [] : [alvoId] });
                 return;
             }
 
             if (sub === 'help' || sub === 'ajuda' || sub === '?') {
                 await enviarSeguro(chatId, {
-                    text: `🏆 *COMANDOS DE CONQUISTAS*\n\n• *!conquistas* — suas conquistas\n• *!conquistas @pessoa* — conquistas da pessoa\n• *!conquistas todas* — lista todas as conquistas\n• *!conquistas top* — top 10 com mais conquistas\n• *!conquistas dias* — progresso do "Fiel" (7 dias)\n• *!conquistas progresso* — seu progresso (msgs/dias/conquistas)\n• *!resetconquistas @pessoa* — (admin) zera as da pessoa\n• *!resetconquistas all* — (admin) zera todas`
+                    text: `🏆 *COMANDOS DE CONQUISTAS*\n\n• *!conquistas* — suas conquistas\n• *!conquistas @pessoa* — conquistas da pessoa\n• *!conquistas todas* — lista todas (secretas ficam ocultas até desbloquear)\n• *!conquistas top* — top 10 com mais conquistas\n• *!conquistas dias* — progresso do "Fiel" (7 dias)\n• *!conquistas progresso* — seu progresso (msgs/dias/conquistas)\n• *!resetconquistas @pessoa* — (admin) zera as da pessoa\n• *!resetconquistas all* — (admin) zera todas`
                 });
                 return;
             }
@@ -1243,7 +2056,7 @@ async function iniciarBot() {
             }
             const linhas = reg.conquistas.map(id => {
                 const def = CONQUISTAS.find(k => k.id === id);
-                return def ? `• ${def.nome}` : `• ${id}`;
+                return def ? `• ${def.nome}${def.secreta ? ' 🤫' : ''}` : `• ${id}`;
             }).join('\n');
             await enviarSeguro(chatId, {
                 text: `🏆 *CONQUISTAS DE ${nomeAlvo}* (${reg.conquistas.length}/${CONQUISTAS.length})\n\n${linhas}`,
@@ -1252,49 +2065,96 @@ async function iniciarBot() {
             return;
         }
 
-        // ================= COMANDO PÚBLICO: !menu =================
-        console.log('[DEBUG MENU] cmd:', cmd, '| ehGrupo:', ehGrupo, '| chatId:', chatId);
         if (ehGrupo && (cmd === '!menu' || cmd === '!comandos')) {
-            const menuPublico = `🤖 *OS GURI BOT — MENU PÚBLICO* 🤖
-
-📊 *RANKING*
-• *!ranking* — Top 10 mais ativos (com imagem)
-• *!top* / *!top10* — Atalhos para o ranking
-
-🏆 *CONQUISTAS*
-• *!conquistas* — Suas conquistas
-• *!conquistas @pessoa* — Conquistas da pessoa
-• *!conquistas top* — Top 10 com mais conquistas
-• *!conquistas todas* — Lista todas as conquistas
-• *!conquistas dias* — Progresso do "Fiel" (7 dias)
-• *!conquistas progresso* — Seu progresso
-• *!conquistas help* — Ajuda das conquistas
-
-🎟️ *SORTEIO*
-• *!meuticket* — Sua vaga, posição e bônus
-• *!participantes* — Lista os inscritos
-
-_Use !menuadm para ver comandos de admin._`;
-            await enviarSeguro(chatId, { text: menuPublico });
+            const menuPublico = ["🤖 OS GURI BOT — MENU PUBLICO 🤖","","📊 RANKING, XP & INSIGHTS","• !ranking / !top — Ranking semanal em XP (imagem)","• !ranking total — Placar historico de msgs","• !xp / !patente — Seu XP, ofensiva e patente","• !campeoes / !hall — Hall da Fama semanal","• !top sumidos — Top 10 mais sumidos","• !perfil — Sua ficha visual em imagem","• !insights [hoje|semana|mes|ano] — Estatisticas","","🎉 ZOEIRA & RESENHA","• !qc — Responda uma msg para virar figurinha","• !tribunal @pessoa motivo — Julgamento em enquete","• !qi / !cerebrolisinho — Medidor diario de QI","• !desaparecido [@pessoa] — Cartaz de sumido","","🎨 FIGURINHAS","• !fig / !sticker — Foto, GIF ou video","","🏆 CONQUISTAS","• !conquistas / !conquistas @pessoa","• !conquistas top / todas / dias / progresso","","🎟️ SORTEIO","• !meuticket — Sua vaga, posicao e bonus","• !participantes — Lista os inscritos","","Use !menuadm para ver comandos de admin."].join(String.fromCharCode(10));
+ await enviarSeguro(chatId, { text: menuPublico });
             return;
         }
 
-        // ================= COMANDO PÚBLICO: !insights =================
-        if (ehGrupo && (cmd === '!insights' || cmd === '!analytics')) {
-            const args = texto.toLowerCase().split(' ');
-            const periodo = args.includes('hoje') ? 'hoje' : 
-                           args.includes('mes') ? 'mes' : 
-                           args.includes('ano') ? 'ano' : 'semana';
-            const relatorio = gerarInsights(chatId, periodo);
+        if (ehGrupo && (cmd === '!insights' || cmd.startsWith('!insights ') || cmd === '!analytics' || cmd.startsWith('!analytics '))) {
+            const agora = Date.now();
+            const ultimoUso = cooldownPublico.get(`${chatId}_insights`) || 0;
+            if (!autorizado && agora - ultimoUso < 15000) return;
+            cooldownPublico.set(`${chatId}_insights`, agora);
+
+            const args = cmd.split(/\s+/);
+            const periodo = args.includes('hoje') ? 'hoje' :
+                            args.includes('mes') ? 'mes' :
+                            args.includes('ano') ? 'ano' : 'semana';
+            const rk = lerRanking();
+            const relatorio = gerarInsights(chatId, periodo, rk.usuarios || {});
             await enviarSeguro(chatId, { text: relatorio });
             return;
         }
 
-        // ================= COMANDO PÚBLICO: !ranking =================
-        if (ehGrupo && (cmd === '!ranking' || cmd === '!top' || cmd === '!top10')) {
+        if (ehGrupo && (cmd === '!top sumidos' || cmd === '!topsumidos' || cmd === '!top fantasmas' || cmd === '!sumidos')) {
+            const agora = Date.now();
+            const ultimoUso = cooldownPublico.get(`${chatId}_topsumidos`) || 0;
+            if (!autorizado && agora - ultimoUso < 15000) return;
+            cooldownPublico.set(`${chatId}_topsumidos`, agora);
+
+            const rk = lerRanking();
+            const c = lerConquistas();
+            const ultimaAtiv = obterUltimaAtividadePorChat(chatId);
+
+            const mapaMembros = new Map();
+            for (const [id, u] of Object.entries(rk.usuarios || {})) {
+                mapaMembros.set(id, {
+                    id,
+                    nome: u.nome || 'Participante',
+                    mensagens: u.mensagens || 0,
+                    ultimoTs: ultimaAtiv[id] || 0
+                });
+            }
+            for (const [id, u] of Object.entries(c.usuarios || {})) {
+                if (!mapaMembros.has(id)) {
+                    mapaMembros.set(id, {
+                        id,
+                        nome: u.nome || 'Participante',
+                        mensagens: 0,
+                        ultimoTs: ultimaAtiv[id] || 0
+                    });
+                }
+            }
+
+            const lista = Array.from(mapaMembros.values())
+                .sort((a, b) => {
+                    if (a.ultimoTs !== b.ultimoTs) return a.ultimoTs - b.ultimoTs;
+                    return a.mensagens - b.mensagens;
+                })
+                .slice(0, 10);
+
+            if (lista.length === 0) {
+                await enviarSeguro(chatId, { text: '👻 *TOP SUMIDOS*\nAinda não há membros suficientes registrados.' });
+                return;
+            }
+
+            let txt = `👻 *TOP 10 MAIS SUMIDOS DO GRUPO* 👻\n\n`;
+            lista.forEach((m, i) => {
+                let statusTempo;
+                if (m.ultimoTs > 0) {
+                    const horas = Math.floor((agora - m.ultimoTs) / 3600000);
+                    if (horas >= 24) {
+                        statusTempo = `há ${Math.floor(horas / 24)} dia(s)`;
+                    } else if (horas >= 1) {
+                        statusTempo = `há ${horas}h`;
+                    } else {
+                        statusTempo = `há menos de 1h`;
+                    }
+                } else {
+                    statusTempo = `sem msg recente (${m.mensagens} no ciclo)`;
+                }
+                txt += `${i + 1}. ${m.nome} — _${statusTempo}_\n`;
+            });
+            txt += `\n_Quem aparecer aqui precisa dar sinal de vida no chat!_ 👀`;
+            await enviarSeguro(chatId, { text: txt });
+            return;
+        }
+
+        if (ehGrupo && (cmd === '!ranking' || cmd === '!top' || cmd === '!top10' || cmd === '!ranking total' || cmd === '!top total')) {
             const agora = Date.now();
             const ultimoUso = cooldownPublico.get(`${chatId}_ranking`) || 0;
-            if (!autorizado && agora - ultimoUso < 15000) return; // anti-flood 15s
+            if (!autorizado && agora - ultimoUso < 15000) return;
             cooldownPublico.set(`${chatId}_ranking`, agora);
 
             const rk = lerRanking();
@@ -1304,7 +2164,13 @@ _Use !menuadm para ver comandos de admin._`;
                     await enviarSeguro(chatId, { text: '📊 *RANKING DE ATIVIDADE*\nAinda não há mensagens contabilizadas neste ciclo.' });
                     return;
                 }
-                const buffer = gerarImagemRanking(usuarios, 'Top 10 mais ativos do grupo');
+                const lSem = listaRankingSemanal(lerRanking);
+                const ehTotal = cmd.includes('total');
+ if (!ehTotal && lSem.length === 0) {
+ await enviarSeguro(chatId, { text: ['📊 RANKING SEMANAL (XP)', '', 'Ninguem pontuou XP ainda nesta semana! Mande mensagem para inaugurar.', 'Use !ranking total para o historico.'].join(String.fromCharCode(10)) });
+ return;
+ }
+ const buffer = gerarImagemRanking(ehTotal ? usuarios : lSem, ehTotal ? 'Historico • Top 10 msgs' : 'Semana • Top 10 XP');
                 await enviarSeguro(chatId, {
                     image: buffer,
                     mimetype: 'image/png',
@@ -1320,7 +2186,7 @@ _Use !menuadm para ver comandos de admin._`;
         if (ehGrupo && (cmd === '!meuticket' || cmd === '!minhavaga' || cmd === '!participantes')) {
             const agora = Date.now();
             const ultimoUso = cooldownPublico.get(`${chatId}_${cmd}`) || 0;
-            if (!autorizado && agora - ultimoUso < 12000) return; // Anti-flood de 12s no grupo
+            if (!autorizado && agora - ultimoUso < 12000) return;
             cooldownPublico.set(`${chatId}_${cmd}`, agora);
 
             const dados = lerDados();
@@ -1344,7 +2210,6 @@ _Use !menuadm para ver comandos de admin._`;
                 return;
             }
 
-            // Comando !meuticket
             const meuRegistro = listaComPeso.find(p => p.id === participanteId);
             if (!meuRegistro) {
                 await enviarSeguro(chatId, {
@@ -1375,7 +2240,6 @@ _Use !menuadm para ver comandos de admin._`;
             return;
         }
 
-        // ================= COMANDOS RESTRITOS AOS ADMINS AUTORIZADOS =================
         if (cmd.startsWith('!')) {
             if (!autorizado) return;
             registrarLog('COMANDO', `${nomeContato} (${participanteId}) executou "${texto}" em ${chatId}`);
@@ -1398,64 +2262,8 @@ _Use !menuadm para ver comandos de admin._`;
             }
 
             if (cmd === '!menuadm' || cmd === '!menu adm' || cmd === '!menuadmin' || cmd === '!ajuda') {
-                const menuTexto = `🤖 *OS GURI BOT — MENU ADMIN* 🤖
-
-🎲 *SORTEIOS & ROLETA*
-• *!abrir* — Abre inscrições anunciando no grupo
-• *!abrirsilencioso* — Abre inscrições sem mandar texto
-• *!fechar* — Fecha inscrições e mostra resumo
-• *!horadourada 30* — Ativa bônus 2x instantâneo por X min
-• *!fechardourada* — Encerra a Hora Dourada antes do prazo
-• *!link* — Gera link seguro do painel + senha
-• *!fecharlink* — Derruba o link externo na hora
-
-👥 *COMANDOS DOS MEMBROS*
-• *!meuticket* — Mostra vaga, posição e bônus atual
-• *!participantes* — Lista todos os inscritos na urna
-• *!ranking* — Mostra o Top 10 mais ativos (com imagem)
-• *!menu* — Menu público (mostrar para os membros)
-• *!conquistas* — Suas conquistas
-• *!conquistas @pessoa* — Conquistas da pessoa
-• *!conquistas todas* — Lista todas as conquistas disponíveis
-• *!conquistas top* — Top 10 com mais conquistas
-• *!conquistas dias* — Progresso do "Fiel" (7 dias)
-• *!conquistas progresso* — Seu progresso (msgs/dias/conquistas)
-• *!conquistas help* — Ajuda dos comandos
-
-📊 *RANKING DE ATIVIDADE (24H)*
-• *!ativarranking* — Liga placar de 1h30 em 1h30 no grupo
-• *!desativarranking* — Pausa o envio automático
-• *!rankingteste* — Preview da imagem do ranking (não polui o grupo)
-• *!horarioranking 08 23* — Define janela de envio (pausa madrugada)
-• *!diasranking 0,1,2,3,4,5,6* — Define dias ativos (0=Dom..6=Sáb)
-• *!zerarranking* — Zera o placar da temporada
-
-🛡️ *SEGURANÇA & MODERAÇÃO*
-• *!antilink on/off* — Bloqueia links externos (libera redes sociais)
-• *!antinsfw on/off* — Bloqueia termos gore / +18
-• *!adv motivo* — Dá advertência (3/3 = ban automático)
-• *!adv2 motivo* — Dá DUPLA advertência (infração grave)
-• *!tiraradv* — Remove 1 advertência
-• *!advs* — Lista quem tem advertências ativas
-• *!adms <chatId>* — Vincula este grupo de admins a um grupo alvo
-• *!grupos* — Lista os grupos que o bot participa (pra copiar o chatId)
-• *!desvincular* — Remove o vínculo do grupo de admins
-
-⚙️ *SERVIDOR INFINIX*
-• *!statusbot* — Estado do sorteio, ranking, segurança e filtros
-• *!status* — Bateria, temperatura, RAM livre e uptime
-• *!logs* — Últimos 15 registros locais do dia
-• *!atualizar* — Puxa novidades do GitHub e reinicia
-• *!forcar2x @pessoa* — Força peso 2x no sorteio (mesmo sem falar)
-• *!forcar3x @pessoa* — Força peso 3x
-• *!removerforcado @pessoa* — Remove do sorteio
-• *!listarforcados* — Lista quem foi forçado
-• *!backup* — Lista backups do index.js
-• *!backup ultimo* — Restaura o backup mais recente
-• *!backup <timestamp>* — Restaura um backup específico
-• *!backup salvar* — Cria um backup manual
-• *!backup limpar* — Remove backups antigos (mantém 5)`;
-                await enviarSeguro(destino, { text: menuTexto });
+                const menuTexto = ["🤖 OS GURI BOT — MENU ADMIN 🤖","","🎲 SORTEIOS & ROLETA","• !abrir / !abrirsilencioso / !fechar","• !horadourada 30 / !fechardourada","• !desclassificar @pessoa","• !blacklist [list|add|remove] @pessoa (ou !bl)","• !forcar2x / !forcar3x / !removerforcado / !listarforcados","• !link / !fecharlink — Painel web","","📊 RANKING SEMANAL & XP","• !iniciarsemana (ou !novasemana) — Inicia nova semana","• !fecharsemana — Fecha, salva Hall e zera semanal","• !ativarranking / !desativarranking / !rankingteste","• !horarioranking 08 23 / !diasranking 0,1,2,3,4,5,6","• !zerarranking — Zera o historico antigo","","👥 COMANDOS PUBLICOS","• !menu / !ranking / !ranking total / !xp / !campeoes","• !qc / !tribunal / !qi / !cerebrolisinho / !desaparecido","• !top sumidos / !perfil / !insights / !fig","• !meuticket / !participantes / !conquistas","• !resetconquistas [@pessoa|all]","","🛡️ SEGURANCA & MODERACAO","• !antilink on/off / !antinsfw on/off","• !adv motivo / !adv2 motivo / !tiraradv / !advs","• !adms <chatId> / !grupos / !desvincular","","⚙️ SERVIDOR INFINIX","• !statusbot / !status / !logs / !atualizar","• !backup [ultimo|<timestamp>|salvar|limpar]"].join(String.fromCharCode(10));
+ await enviarSeguro(destino, { text: menuTexto });
                 return;
             }
 
@@ -1477,7 +2285,6 @@ _Use !menuadm para ver comandos de admin._`;
                 const nomesDias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
                 const diasTxt = (rk.diasAtivos || []).map(d => nomesDias[d]).join(', ');
                 const totalUsersRk = Object.keys(rk.usuarios || {}).length;
-
                 const totalAdvs = Object.values(seg.advertencias || {}).filter(q => q > 0).length;
 
                 const resp = `⚙️ *STATUS DOS SISTEMAS • OS GURI BOT* ⚙️
@@ -1510,7 +2317,7 @@ _Use !menuadm para ver comandos de admin._`;
                 exec('cat /sys/class/power_supply/battery/capacity /sys/class/power_supply/battery/temp /sys/class/power_supply/battery/status 2>/dev/null', async (err, stdout) => {
                     const linhasBat = (stdout || '').trim().split('\n');
                     const nivel = linhasBat[0] ? `${linhasBat[0]}%` : 'N/A';
-                    const tempRaw = parseInt(linhasBat[1]);
+                    const tempRaw = parseInt(linhasBat[1], 10);
                     const temp = !isNaN(tempRaw) ? `${(tempRaw / 10).toFixed(1)}°C` : 'N/A';
                     const estadoBat = linhasBat[2] || 'N/A';
 
@@ -1520,8 +2327,8 @@ _Use !menuadm para ver comandos de admin._`;
                         const memInfo = fs.readFileSync('/proc/meminfo', 'utf8');
                         const totalMatch = memInfo.match(/MemTotal:\s+(\d+)/);
                         const availMatch = memInfo.match(/MemAvailable:\s+(\d+)/);
-                        ramTotal = totalMatch ? (parseInt(totalMatch[1]) / 1024 / 1024).toFixed(2) : '?';
-                        ramLivre = availMatch ? (parseInt(availMatch[1]) / 1024 / 1024).toFixed(2) : '?';
+                        ramTotal = totalMatch ? (parseInt(totalMatch[1], 10) / 1024 / 1024).toFixed(2) : '?';
+                        ramLivre = availMatch ? (parseInt(availMatch[1], 10) / 1024 / 1024).toFixed(2) : '?';
                     } catch (e) {}
 
                     const segs = Math.floor(process.uptime());
@@ -1541,35 +2348,64 @@ _Use !menuadm para ver comandos de admin._`;
             }
 
             if (cmd === '!link') {
-                if (urlTunelAtual) {
+                if (urlTunelAtual && cloudflaredProc && !cloudflaredProc.killed) {
                     await enviarSeguro(destino, { text: `🌐 *Túnel já está ativo:*\n${urlTunelAtual}\n\n🔑 Senha: \`${SENHA_PAINEL}\`` });
                     return;
                 }
+                urlTunelAtual = null;
                 await enviarSeguro(destino, { text: '⏳ Gerando link seguro da Cloudflare...' });
-                exec('pkill -9 cloudflared 2>/dev/null; rm -f tunel.log; nohup cloudflared tunnel --url http://localhost:3000 --protocol http2 --edge-ip-version 4 > tunel.log 2>&1 &');
 
-                let tentativas = 0;
-                const checar = setInterval(async () => {
-                    tentativas++;
-                    if (fs.existsSync('tunel.log')) {
-                        const log = fs.readFileSync('tunel.log', 'utf8');
-                        const match = log.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
+                exec('pkill -9 cloudflared 2>/dev/null; rm -f tunel.log', () => {
+                    const proc = spawn('cloudflared', ['tunnel', '--url', 'http://localhost:3000', '--protocol', 'http2', '--edge-ip-version', '4'], {
+                        stdio: ['ignore', 'pipe', 'pipe']
+                    });
+                    cloudflaredProc = proc;
+                    let respondido = false;
+                    let bufferLog = '';
+
+                    const checarSaida = async (chunk) => {
+                        const txt = chunk.toString();
+                        bufferLog += txt;
+                        try { fs.appendFileSync('tunel.log', txt); } catch (_) {}
+                        if (respondido) return;
+                        const match = bufferLog.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
                         if (match) {
-                            clearInterval(checar);
+                            respondido = true;
                             urlTunelAtual = match[0];
                             await enviarSeguro(destino, { text: `✅ *Link pronto:*\n${urlTunelAtual}\n\n🔑 Senha: \`${SENHA_PAINEL}\`\n_(Mande !fecharlink quando terminar)_` });
-                            return;
                         }
-                    }
-                    if (tentativas >= 20) {
-                        clearInterval(checar);
-                        await enviarSeguro(destino, { text: '❌ Tempo esgotado ao gerar o link. Tente !link novamente.' });
-                    }
-                }, 1000);
+                    };
+
+                    proc.stdout.on('data', checarSaida);
+                    proc.stderr.on('data', checarSaida);
+                    proc.on('exit', () => {
+                        if (cloudflaredProc === proc) {
+                            cloudflaredProc = null;
+                            urlTunelAtual = null;
+                        }
+                    });
+                    proc.on('error', async (err) => {
+                        if (!respondido) {
+                            respondido = true;
+                            await enviarSeguro(destino, { text: `❌ Erro ao iniciar cloudflared: ${err.message}` });
+                        }
+                    });
+
+                    setTimeout(async () => {
+                        if (!respondido) {
+                            respondido = true;
+                            await enviarSeguro(destino, { text: '❌ Tempo esgotado ao gerar o link. Tente !link novamente.' });
+                        }
+                    }, 20000);
+                });
                 return;
             }
 
             if (cmd === '!fecharlink') {
+                if (cloudflaredProc) {
+                    try { cloudflaredProc.kill('SIGKILL'); } catch (_) {}
+                    cloudflaredProc = null;
+                }
                 exec('pkill -9 cloudflared 2>/dev/null; rm -f tunel.log');
                 urlTunelAtual = null;
                 await enviarSeguro(destino, { text: '🔒 *Link externo desligado com sucesso!*' });
@@ -1586,6 +2422,7 @@ _Use !menuadm para ver comandos de admin._`;
                     if (stdout.includes('Already up to date.')) {
                         await enviarSeguro(destino, { text: '✅ O bot já está na versão mais recente!' });
                     } else {
+                        flushTudo();
                         await enviarSeguro(destino, { text: `🚀 *Atualizado com sucesso!*\nReiniciando o bot...` });
                         setTimeout(() => process.exit(0), 1000);
                     }
@@ -1593,9 +2430,8 @@ _Use !menuadm para ver comandos de admin._`;
                 return;
             }
 
-            // ---- VINCULO GRUPO DE ADMS -> GRUPO ALVO ----
             if (ehGrupo && (cmd.startsWith('!adms') || cmd.startsWith('!vincularadms') || cmd.startsWith('!vincular'))) {
-                const partes = cmd.split(' ');
+                const partes = cmd.split(/\s+/);
                 const alvoVinc = partes[1] ? partes[1].trim() : '';
                 if (!alvoVinc || !alvoVinc.includes('@g.us')) {
                     await enviarSeguro(chatId, { text: '⚠️ Use: *!adms <chatIdDoGrupoAlvo>*\nExemplo: *!adms 1234567890@g.us*\n_(Use !grupos para ver os chatIds)_' });
@@ -1638,7 +2474,6 @@ _Use !menuadm para ver comandos de admin._`;
                 return;
             }
 
-            // ---- COMANDOS DE SEGURANÇA ----
             if (cmd === '!antilink on' || cmd === '!antilink off') {
                 const seg = lerSeguranca();
                 seg.antilink = cmd.endsWith('on');
@@ -1685,7 +2520,7 @@ _Use !menuadm para ver comandos de admin._`;
             }
 
             if (ehGrupo && (cmd.startsWith('!adv') || cmd.startsWith('!tiraradv'))) {
-                const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+                const contextInfo = extrairContextInfo(msg);
                 const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
                 const grupoAlvo = resolverGrupoModeracao(chatId);
 
@@ -1714,22 +2549,19 @@ _Use !menuadm para ver comandos de admin._`;
                     return;
                 }
 
-                // !adv2 / !duplo -> 2 advertencias de uma vez
                 if (cmd.startsWith('!adv2') || cmd.startsWith('!duplo')) {
                     const motivo = texto.replace(/^!(adv2|duplo)\s*/i, '').replace(/@\d+/g, '').trim() || 'Infração grave (dupla advertência)';
                     await aplicarAdvertencia(grupoAlvo, alvoId, motivo, chatId, 2);
                     return;
                 }
 
-                // !adv normal -> 1 advertencia
                 const motivo = texto.replace(/^!adv\s*/i, '').replace(/@\d+/g, '').trim() || 'Quebra das regras do grupo';
                 await aplicarAdvertencia(grupoAlvo, alvoId, motivo, chatId, 1);
                 return;
             }
 
-            // ---- DESCLASSIFICAR / BLACKLIST ----
             if (ehGrupo && cmd.startsWith('!desclassificar')) {
-                const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+                const contextInfo = extrairContextInfo(msg);
                 const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
                 if (!alvoId) {
                     await enviarSeguro(chatId, { text: '⚠️ Responda a mensagem da pessoa ou marque `@pessoa` para usar `!desclassificar`.' });
@@ -1742,7 +2574,7 @@ _Use !menuadm para ver comandos de admin._`;
                     await enviarSeguro(chatId, { text: 'ℹ️ Essa pessoa não está inscrita no sorteio atual.' });
                     return;
                 }
-                salvarDados(dados);
+                salvarDados(dados, true);
                 const numLimpo = alvoId.split('@')[0];
                 await enviarSeguro(chatId, {
                     text: `🚫 @${numLimpo} foi *desclassificado* do sorteio atual.`,
@@ -1753,9 +2585,9 @@ _Use !menuadm para ver comandos de admin._`;
 
             if (ehGrupo && (cmd.startsWith('!blacklist') || cmd.startsWith('!bl'))) {
                 const seg = lerSeguranca();
-                const partes = cmd.split(' ');
+                const partes = cmd.split(/\s+/);
                 const sub = partes[1] || '';
-                const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+                const contextInfo = extrairContextInfo(msg);
                 const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
 
                 if (sub === 'list' || sub === 'lista' || cmd === '!blacklist' || cmd === '!bl') {
@@ -1782,10 +2614,9 @@ _Use !menuadm para ver comandos de admin._`;
                     }
                     seg.blacklist.push(alvoId);
                     salvarSeguranca(seg);
-                    // Remove da urna atual tambem
                     const dados = lerDados();
                     dados.participantes = dados.participantes.filter(p => p.id !== alvoId);
-                    salvarDados(dados);
+                    salvarDados(dados, true);
                     await enviarSeguro(chatId, {
                         text: `🚫 @${alvoId.split('@')[0]} adicionado à *blacklist*. Não poderá mais participar dos sorteios.`,
                         mentions: [alvoId]
@@ -1816,16 +2647,15 @@ _Use !menuadm para ver comandos de admin._`;
                 return;
             }
 
-            // ---- RESET CONQUISTAS (admin) ----
             if (cmd.startsWith('!resetconquistas')) {
-                const partes = cmd.split(' ');
+                const partes = cmd.split(/\s+/);
                 const sub = partes[1] || '';
                 if (sub === 'all' || sub === 'tudo') {
-                    salvarConquistas({ usuarios: {}, dias: {} });
+                    salvarConquistas({ usuarios: {}, dias: {} }, true);
                     await enviarSeguro(destino, { text: '🧹 *Conquistas de TODOS zeradas!*' });
                     return;
                 }
-                const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+                const contextInfo = extrairContextInfo(msg);
                 const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
                 if (!alvoId) {
                     await enviarSeguro(destino, { text: '⚠️ Use: *!resetconquistas @pessoa* ou *!resetconquistas all*.' });
@@ -1834,7 +2664,7 @@ _Use !menuadm para ver comandos de admin._`;
                 const c = lerConquistas();
                 if (c.usuarios[alvoId]) {
                     delete c.usuarios[alvoId];
-                    salvarConquistas(c);
+                    salvarConquistas(c, true);
                     await enviarSeguro(destino, { text: `🧹 Conquistas de @${alvoId.split('@')[0]} zeradas.`, mentions: [alvoId] });
                 } else {
                     await enviarSeguro(destino, { text: 'ℹ️ Esse membro não tem conquistas.' });
@@ -1842,9 +2672,8 @@ _Use !menuadm para ver comandos de admin._`;
                 return;
             }
 
-            // ---- FORCAR PESO (admin, temporario) ----
             if (ehGrupo && (cmd.startsWith('!forcar2x') || cmd.startsWith('!forcar3x') || cmd.startsWith('!forcar1x'))) {
-                const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+                const contextInfo = extrairContextInfo(msg);
                 const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
                 if (!alvoId) {
                     await enviarSeguro(chatId, { text: '⚠️ Marque @pessoa ou responda a mensagem: *!forcar2x @pessoa*.' });
@@ -1852,31 +2681,33 @@ _Use !menuadm para ver comandos de admin._`;
                 }
                 const pesoForcado = cmd.startsWith('!forcar3x') ? 3 : (cmd.startsWith('!forcar2x') ? 2 : 1);
                 const dados = lerDados();
+                const rk = lerRanking();
                 if (!dados.grupoId) dados.grupoId = chatId;
                 const existente = dados.participantes.find(p => p.id === alvoId);
                 if (existente) {
                     existente.forcado = true;
                     existente.pesoForcado = pesoForcado;
                 } else {
+                    const nomeAlvo = rk.usuarios?.[alvoId]?.nome || `@${alvoId.split('@')[0]}`;
                     dados.participantes.push({
                         id: alvoId,
-                        nome: msg.pushName || 'Forçado',
+                        nome: nomeAlvo,
                         mensagens: 1,
                         forcado: true,
                         pesoForcado
                     });
                 }
-                salvarDados(dados);
+                salvarDados(dados, true);
                 const numLimpo = alvoId.split('@')[0];
                 await enviarSeguro(chatId, {
-                    text: `🎯 @${numLimpo} *forçado com peso ${pesoForcado}x* no sorteio atual! (mesmo sem falar)_`,
+                    text: `🎯 @${numLimpo} *forçado com peso ${pesoForcado}x* no sorteio atual! _(mesmo sem falar)_`,
                     mentions: [alvoId]
                 });
                 return;
             }
 
             if (ehGrupo && cmd.startsWith('!removerforcado')) {
-                const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+                const contextInfo = extrairContextInfo(msg);
                 const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
                 if (!alvoId) {
                     await enviarSeguro(chatId, { text: '⚠️ Marque @pessoa ou responda a mensagem: *!removerforcado @pessoa*.' });
@@ -1889,7 +2720,7 @@ _Use !menuadm para ver comandos de admin._`;
                     await enviarSeguro(chatId, { text: 'ℹ️ Essa pessoa não está no sorteio.' });
                     return;
                 }
-                salvarDados(dados);
+                salvarDados(dados, true);
                 await enviarSeguro(chatId, {
                     text: `🚫 @${alvoId.split('@')[0]} removido do sorteio.`,
                     mentions: [alvoId]
@@ -1912,13 +2743,11 @@ _Use !menuadm para ver comandos de admin._`;
                 return;
             }
 
-            // ---- BACKUP / RESTORE (admin) ----
             if (cmd.startsWith('!backup')) {
-                const partes = cmd.split(' ');
+                const partes = cmd.split(/\s+/);
                 const sub = partes[1] || '';
                 const alvo = partes[2] || '';
 
-                // Lista backups
                 if (!sub || sub === 'list' || sub === 'lista') {
                     const files = fs.readdirSync('.').filter(f => f.startsWith('index.js.bak.')).sort().reverse();
                     if (files.length === 0) {
@@ -1935,7 +2764,6 @@ _Use !menuadm para ver comandos de admin._`;
                     return;
                 }
 
-                // Cria backup manual
                 if (sub === 'salvar' || sub === 'save') {
                     const ts = new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).replace(/[-: ]/g, '').slice(0, 15);
                     const nome = `index.js.bak.${ts}`;
@@ -1944,7 +2772,6 @@ _Use !menuadm para ver comandos de admin._`;
                     return;
                 }
 
-                // Limpa backups antigos (mantém 5 mais recentes)
                 if (sub === 'limpar' || sub === 'clean') {
                     const files = fs.readdirSync('.').filter(f => f.startsWith('index.js.bak.')).sort().reverse();
                     const remover = files.slice(5);
@@ -1953,40 +2780,36 @@ _Use !menuadm para ver comandos de admin._`;
                     return;
                 }
 
-                // Restaura backup específico
                 if (sub === 'ultimo' || sub === 'last' || sub === 'restore' || sub === 'restaurar' || /^\d/.test(sub)) {
                     let arquivo = null;
                     if (sub === 'ultimo' || sub === 'last') {
                         const files = fs.readdirSync('.').filter(f => f.startsWith('index.js.bak.')).sort().reverse();
                         arquivo = files[0];
                     } else if (sub === 'restore' || sub === 'restaurar') {
-                        const ts = alvo;
-                        if (!ts) { await enviarSeguro(destino, { text: '⚠️ Use: *!backup restore <timestamp>* ou *!backup ultimo*.' }); return; }
-                        arquivo = 'index.js.bak.' + ts;
+                        if (!alvo) { await enviarSeguro(destino, { text: '⚠️ Use: *!backup restore <timestamp>* ou *!backup ultimo*.' }); return; }
+                        arquivo = 'index.js.bak.' + alvo;
                     } else {
                         arquivo = 'index.js.bak.' + sub;
                     }
 
-                    if (!arquivo || !fs.existsSync(arquivo)) {
-                        await enviarSeguro(destino, { text: `⚠️ Backup não encontrado: \`${arquivo || '(nenhum)'}\`` });
+                    if (!arquivo || !/^index\.js\.bak\.[a-zA-Z0-9._-]+$/.test(arquivo) || !fs.existsSync(arquivo)) {
+                        await enviarSeguro(destino, { text: `⚠️ Backup não encontrado ou inválido: \`${arquivo || '(nenhum)'}\`` });
                         return;
                     }
 
-                    // Valida sintaxe do backup antes de restaurar
-                    const { exec } = await import('child_process');
                     const ok = await new Promise((resolve) => {
-                        exec(`node --check ${arquivo}`, (err) => resolve(!err));
+                        execFile('node', ['--check', arquivo], (err) => resolve(!err));
                     });
                     if (!ok) {
                         await enviarSeguro(destino, { text: `⚠️ O backup \`${arquivo}\` tem erro de sintaxe. Não vou restaurar.` });
                         return;
                     }
 
-                    // Faz backup do atual antes de sobrescrever
                     const tsAtual = new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).replace(/[-: ]/g, '').slice(0, 15);
                     fs.copyFileSync('index.js', `index.js.bak.${tsAtual}`);
                     fs.copyFileSync(arquivo, 'index.js');
 
+                    flushTudo();
                     await enviarSeguro(destino, { text: `✅ Backup restaurado: \`${arquivo}\`\n♻️ Reiniciando o bot...` });
                     setTimeout(() => process.exit(0), 1500);
                     return;
@@ -1996,11 +2819,7 @@ _Use !menuadm para ver comandos de admin._`;
                 return;
             }
 
-            // ---- COMANDOS DO RANKING ----
-            // !ranking agora é público (ver bloco acima)
-
             if (cmd === '!rankingteste') {
-                // Usa dados reais se existirem; senao, gera fake para preview
                 const rk = lerRanking();
                 let usuarios = Object.values(rk.usuarios || {});
                 let fake = false;
@@ -2038,15 +2857,15 @@ _Use !menuadm para ver comandos de admin._`;
             if (cmd === '!zerarranking') {
                 const rk = lerRanking();
                 rk.usuarios = {};
-                salvarRanking(rk);
+                salvarRanking(rk, true);
                 await enviarSeguro(destino, { text: '🧹 *Placar do ranking zerado!* Nova contagem iniciada.' });
                 return;
             }
 
             if (cmd.startsWith('!horarioranking')) {
-                const partes = cmd.split(' ');
-                const ini = parseInt(partes[1]);
-                const fim = parseInt(partes[2]);
+                const partes = cmd.split(/\s+/);
+                const ini = parseInt(partes[1], 10);
+                const fim = parseInt(partes[2], 10);
                 if (isNaN(ini) || isNaN(fim) || ini < 0 || ini > 23 || fim < 0 || fim > 23) {
                     await enviarSeguro(destino, { text: '⚠️ Use: *!horarioranking 08 23* (hora de início e hora final, de 0 a 23).' });
                     return;
@@ -2054,21 +2873,21 @@ _Use !menuadm para ver comandos de admin._`;
                 const rk = lerRanking();
                 rk.horaInicio = ini;
                 rk.horaFim = fim;
-                salvarRanking(rk);
+                salvarRanking(rk, true);
                 await enviarSeguro(destino, { text: `⏰ *Horário do ranking atualizado!*\nVai enviar de 1h30 em 1h30 das *${String(ini).padStart(2, '0')}:00* até *${String(fim).padStart(2, '0')}:30*.` });
                 return;
             }
 
             if (cmd.startsWith('!diasranking')) {
-                const partes = cmd.split(' ');
+                const partes = cmd.split(/\s+/);
                 if (!partes[1]) {
                     await enviarSeguro(destino, { text: '⚠️ Use: *!diasranking 0,1,2,3,4,5,6*\n_(0=Dom, 1=Seg, 2=Ter, 3=Qua, 4=Qui, 5=Sex, 6=Sáb)_' });
                     return;
                 }
-                const dias = partes[1].split(',').map(d => parseInt(d.trim())).filter(d => d >= 0 && d <= 6);
+                const dias = partes[1].split(',').map(d => parseInt(d.trim(), 10)).filter(d => d >= 0 && d <= 6);
                 const rk = lerRanking();
                 rk.diasAtivos = dias;
-                salvarRanking(rk);
+                salvarRanking(rk, true);
                 const nomesDias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
                 await enviarSeguro(destino, { text: `📅 *Dias ativos do ranking:* ${dias.map(d => nomesDias[d]).join(', ')}` });
                 return;
@@ -2079,7 +2898,7 @@ _Use !menuadm para ver comandos de admin._`;
                     const rk = lerRanking();
                     rk.ativo = true;
                     rk.grupoId = chatId;
-                    salvarRanking(rk);
+                    salvarRanking(rk, true);
                     await enviarSeguro(chatId, { text: `📊 *Ranking automático ativado neste grupo!*\n⏰ Envio a cada 1h30 das *${String(rk.horaInicio).padStart(2, '0')}:00* às *${String(rk.horaFim).padStart(2, '0')}:30*.` });
                     return;
                 }
@@ -2087,23 +2906,20 @@ _Use !menuadm para ver comandos de admin._`;
                 if (cmd === '!desativarranking') {
                     const rk = lerRanking();
                     rk.ativo = false;
-                    salvarRanking(rk);
+                    salvarRanking(rk, true);
                     await enviarSeguro(chatId, { text: '⏸️ *Envio automático do ranking pausado.*' });
                     return;
                 }
 
-                // ---- HORA DOURADA (2x pontos no ranking) ----
                 if (cmd.startsWith('!horadourada')) {
                     const dados = lerDados();
-                    if (!dados.aberto || dados.grupoId !== chatId) {
-                        await enviarSeguro(chatId, { text: '⚠️ Abra o sorteio primeiro (`!abrir` ou `!abrirsilencioso`) antes de ativar a Hora Dourada!' });
-                        return;
-                    }
-                    const mins = parseInt(cmd.split(' ')[1]) || 30;
+                    const mins = Math.max(1, Math.min(360, parseInt(cmd.split(/\s+/)[1], 10) || 30));
+                    const sorteioAberto = dados.aberto && dados.grupoId === chatId;
                     dados.horaDouradaAte = Date.now() + mins * 60 * 1000;
-                    salvarDados(dados);
+                    if (!dados.grupoId) dados.grupoId = chatId;
+                    salvarDados(dados, true);
                     await enviarSeguro(chatId, {
-                        text: `🌟 *HORA DOURADA ATIVADA POR ${mins} MINUTOS!* 🌟\n\nDurante esse tempo, *cada mensagem enviada no chat vale por 2x pontos* na corrida pelo Top 10! Bora subir no ranking! ⚡🔥`
+                        text: `🌟 *HORA DOURADA ATIVADA POR ${mins} MINUTOS!* 🌟\n\nDurante esse tempo, *cada mensagem enviada no chat vale por 2x pontos* no ranking e no sorteio! Bora subir no Top 10! ⚡🔥${sorteioAberto ? '' : '\n\n_ℹ️ O sorteio está fechado, então os 2x estão valendo para o ranking._'}`
                     });
                     return;
                 }
@@ -2111,36 +2927,40 @@ _Use !menuadm para ver comandos de admin._`;
                 if (cmd === '!fechardourada') {
                     const dados = lerDados();
                     dados.horaDouradaAte = 0;
-                    salvarDados(dados);
+                    salvarDados(dados, true);
                     await enviarSeguro(chatId, { text: '🔒 *Hora Dourada encerrada manualmente.*' });
                     return;
                 }
 
-                // ---- CONTROLES DO SORTEIO ----
                 if (cmd === '!abrir') {
                     const dados = lerDados();
                     dados.aberto = true;
                     dados.silencioso = false;
+                    dados.aguardandoVelocista = true;
                     dados.grupoId = chatId;
-                    salvarDados(dados);
+                    salvarDados(dados, true);
                     await enviarSeguro(chatId, { text: '🎲 *SORTEIO ABERTO!*\nQualquer mensagem enviada aqui no grupo agora já garante sua vaga! _(Top 3 = 3x, Top 4-10 = 2x chances)_' });
                     return;
                 }
+
                 if (cmd === '!abrirsilencioso') {
                     const dados = lerDados();
                     dados.aberto = true;
                     dados.silencioso = true;
+                    dados.aguardandoVelocista = true;
                     dados.grupoId = chatId;
-                    salvarDados(dados);
+                    salvarDados(dados, true);
                     await enviarSeguro(chatId, { react: { text: '🤫', key: msg.key } });
                     return;
                 }
+
                 if (cmd === '!fechar') {
                     const dados = lerDados();
                     dados.aberto = false;
                     dados.silencioso = false;
                     dados.horaDouradaAte = 0;
-                    salvarDados(dados);
+                    dados.aguardandoVelocista = false;
+                    salvarDados(dados, true);
                     await enviarSeguro(chatId, gerarResumoFechamento(dados));
                     return;
                 }
@@ -2148,49 +2968,56 @@ _Use !menuadm para ver comandos de admin._`;
             return;
         }
 
-        // ================= CONTAGEM CONTÍNUA NO GRUPO (RANKING + SORTEIO) =================
         if (ehGrupo && !msg.key.fromMe && participanteId) {
+            const dados = lerDados();
+            const naHoraDourada = Boolean(dados.horaDouradaAte && Date.now() < dados.horaDouradaAte);
+            const pontosMsg = naHoraDourada ? 2 : 1;
+
             const rk = lerRanking();
             if (rk.grupoId === chatId) {
                 if (!rk.usuarios[participanteId]) {
                     rk.usuarios[participanteId] = { id: participanteId, nome: nomeContato, mensagens: 0 };
                 }
-                rk.usuarios[participanteId].mensagens += 1;
+                rk.usuarios[participanteId].mensagens += pontosMsg;
+                try { registrarXpMsg(chatId, participanteId, nomeContato, extrairMensagemBase(msg), naHoraDourada, lerRanking); } catch (e) { registrarLog('ERRO', 'XP: ' + e.message); }
                 rk.usuarios[participanteId].nome = nomeContato || rk.usuarios[participanteId].nome;
-                salvarRanking(rk);
+                salvarRanking(rk, false);
 
                 try {
-                    const horaSP = parseInt(new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hour12: false }));
-                    const novas = verificarConquistasMensagem(participanteId, nomeContato, rk.usuarios[participanteId].mensagens, horaSP);
-                    for (const nid of novas) {
-                        const def = CONQUISTAS.find(c => c.id === nid);
-                        if (def) {
-                            await enviarSeguro(chatId, {
-                                text: `🏆 *NOVA CONQUISTA!*\n\n@${participanteId.split('@')[0]} desbloqueou: *${def.nome}*\n_${def.desc}_`,
-                                mentions: [participanteId]
-                            });
-                        }
-                    }
-                } catch (e) { registrarLog('ERRO', `Conquistas: ${e.message}`); }
+                    const { hora } = obterHoraSPPartes();
+                    const novas = verificarConquistasMensagem(participanteId, nomeContato, rk.usuarios[participanteId].mensagens, hora);
+                    await notificarNovasConquistas(chatId, participanteId, novas);
+                } catch (e) {
+                    registrarLog('ERRO', `Conquistas: ${e.message}`);
+                }
             }
 
-            const dados = lerDados();
             if (dados.aberto && dados.grupoId === chatId) {
-                const naHoraDourada = Boolean(dados.horaDouradaAte && Date.now() < dados.horaDouradaAte);
-                const pontosMsg = naHoraDourada ? 2 : 1;
+                if (dados.aguardandoVelocista) {
+                    dados.aguardandoVelocista = false;
+                    salvarDados(dados, true);
+                    try {
+                        const c = lerConquistas();
+                        if (darConquista(c, participanteId, 'velocista')) {
+                            salvarConquistas(c, false);
+                            await notificarNovasConquistas(chatId, participanteId, ['velocista']);
+                        }
+                    } catch (_) {}
+                }
+
                 const existente = dados.participantes.find(p => p.id === participanteId);
 
                 if (existente) {
                     existente.mensagens = (existente.mensagens || 1) + pontosMsg;
                     existente.nome = nomeContato || existente.nome;
-                    salvarDados(dados);
+                    salvarDados(dados, false);
                 } else {
                     dados.participantes.push({
                         id: participanteId,
                         nome: nomeContato,
                         mensagens: pontosMsg
                     });
-                    salvarDados(dados);
+                    salvarDados(dados, true);
                     await enviarSeguro(chatId, { react: { text: naHoraDourada ? '⚡' : '🎟️', key: msg.key } });
                 }
             }
@@ -2198,6 +3025,30 @@ _Use !menuadm para ver comandos de admin._`;
     }
 }
 
-iniciarBot();
-// teste auto-commit 1797699610
-// teste auto-commit 1797699756
+function encerrarGraciosamente(sinal) {
+    console.log(`[SHUTDOWN] Recebido ${sinal}, salvando caches em disco...`);
+    try {
+        clearInterval(schedulerInterval);
+        clearInterval(flushInterval);
+        flushTudo();
+        if (cloudflaredProc) {
+            try { cloudflaredProc.kill('SIGKILL'); } catch (_) {}
+        }
+        encerrarSocketAnterior(sockAtual);
+        httpServer.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 2000).unref();
+    } catch (e) {
+        process.exit(1);
+    }
+}
+
+if (process.env.BOT_TEST_MODE !== '1') {
+    process.on('SIGINT', () => encerrarGraciosamente('SIGINT'));
+    process.on('SIGTERM', () => encerrarGraciosamente('SIGTERM'));
+
+    iniciarBot().catch((err) => {
+        console.error('[INIT] Falha inicial:', err.message);
+        registrarLog('ERRO', `Falha inicial em iniciarBot: ${err.message}`);
+        agendarReconexao('falha_inicial');
+    });
+}

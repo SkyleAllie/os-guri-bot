@@ -3,13 +3,25 @@ let participantesAtuais = [];
 let urnaEmbaralhada = [];
 let ultimosGanhadores = [];
 let ultimoVideoBlob = null;
+let ultimoVideoUrl = null;
 let somAtivo = true;
 let girando = false;
+let atualizando = false;
+let pollingTimer = null;
 let anguloAtual = 0;
 let particulasConfete = [];
 let cacheRodaCanvas = null;
 
 const PALETA = ['#0284c7', '#7c3aed', '#059669', '#d97706', '#e11d48', '#2563eb', '#9333ea', '#0d9488'];
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 function cryptoRandomInt(max) {
   if (max <= 1) return 0;
@@ -132,7 +144,8 @@ function gerarCacheRoda() {
       ctx.fillStyle = '#ffffff';
       const fontSize = totalFatias > 32 ? 10 : totalFatias > 18 ? 12 : 14;
       ctx.font = `bold ${fontSize}px system-ui, sans-serif`;
-      const label = (fatias[i].peso === 2 ? '⚡ ' : '') + fatias[i].nome.slice(0, 15);
+      const prefixo = fatias[i].peso === 3 ? '🥇 ' : (fatias[i].peso === 2 ? '⚡ ' : '');
+      const label = prefixo + String(fatias[i].nome || 'Participante').slice(0, 15);
       ctx.fillText(label, raio - 14, 4);
       ctx.restore();
     }
@@ -228,7 +241,7 @@ function desenharRoleta(vencedoresBanner = null) {
     ctx.fillStyle = '#ffffff';
     ctx.font = `bold ${linhas > 6 ? 14 : 16}px system-ui, sans-serif`;
     vencedoresBanner.forEach((g, idx) => {
-      const bonus = g.peso === 2 ? ' ⚡' : '';
+      const bonus = g.peso === 3 ? ' 🥇' : (g.peso === 2 ? ' ⚡' : '');
       ctx.fillText(`${idx + 1}º ${g.nome}${bonus} (+${g.numeroMascarado})`, cx, boxY + 48 + idx * linhaAltura);
     });
   }
@@ -262,17 +275,24 @@ async function api(url, method = 'GET', body = null) {
 
 async function fazerLogin() {
   const input = document.getElementById('senhaInput').value;
-  const res = await fetch('/api/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ senha: input })
-  });
-  if (res.ok) {
-    senhaSalva = input;
-    localStorage.setItem('painel_senha', input);
-    entrarNoApp();
-  } else {
-    document.getElementById('loginErro').innerText = 'Senha incorreta!';
+  const erroEl = document.getElementById('loginErro');
+  erroEl.innerText = '';
+  try {
+    const res = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ senha: input })
+    });
+    if (res.ok) {
+      senhaSalva = input;
+      localStorage.setItem('painel_senha', input);
+      entrarNoApp();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      erroEl.innerText = data.erro || 'Senha incorreta!';
+    }
+  } catch (e) {
+    erroEl.innerText = 'Falha de conexão com o painel.';
   }
 }
 
@@ -280,7 +300,8 @@ function entrarNoApp() {
   document.getElementById('loginScreen').style.display = 'none';
   document.getElementById('appScreen').style.display = 'block';
   atualizar();
-  setInterval(atualizar, 3000);
+  if (pollingTimer) clearInterval(pollingTimer);
+  pollingTimer = setInterval(atualizar, 3000);
 }
 
 async function atualizarRanking() {
@@ -296,117 +317,183 @@ async function atualizarRanking() {
     } else {
       ul.innerHTML = rk.top.map(u =>
         `<li>
-          <span><b class="user-pos">#${u.posicao}</b> ${u.nome}</span>
-          <span class="num-badge">${u.mensagens} msgs</span>
+          <span><b class="user-pos">#${Number(u.posicao)}</b> ${escapeHtml(u.nome)}</span>
+          <span class="num-badge">${Number(u.mensagens)} msgs</span>
         </li>`
       ).join('');
     }
     if (status) {
       status.innerText = rk.ativo
-        ? `🟢 Ativo • ${String(rk.horaInicio).padStart(2,'0')}:00–${String(rk.horaFim).padStart(2,'0')}:30 • ${rk.totalUsuarios} membros`
+        ? `🟢 Ativo • ${String(rk.horaInicio).padStart(2, '0')}:00–${String(rk.horaFim).padStart(2, '0')}:30 • ${rk.totalUsuarios} membros`
         : `🔴 Pausado • ${rk.totalUsuarios} membros`;
     }
   } catch (e) {}
 }
 
-// ===== IMAGEM DE FUNDO DO RANKING =====
+async function carregarConquistas() {
+  try {
+    const res = await api('/api/conquistas');
+    if (!res.ok) return;
+    const data = await res.json();
+    const ul = document.getElementById('conquistasLista');
+    if (!ul) return;
+    if (!data.top || data.top.length === 0) {
+      ul.innerHTML = '<li style="justify-content:center;color:#94a3b8;">Nenhuma conquista ainda.</li>';
+      return;
+    }
+    ul.innerHTML = data.top.map((u, idx) =>
+      `<li>
+        <span><b class="user-pos">#${idx + 1}</b> ${escapeHtml(u.nome)}</span>
+        <span class="num-badge">${Number(u.total)} conquistas</span>
+      </li>`
+    ).join('');
+  } catch (e) {}
+}
 
 async function atualizar() {
-  if (girando) return;
-  const res = await api('/api/dados');
-  if (!res.ok) return;
-  const dados = await res.json();
+  if (girando || atualizando) return;
+  atualizando = true;
+  try {
+    const res = await api('/api/dados');
+    if (!res.ok) return;
+    const dados = await res.json();
 
-  const mudouLista = JSON.stringify(dados.participantes) !== JSON.stringify(participantesAtuais);
-  participantesAtuais = dados.participantes;
+    const mudouLista = JSON.stringify(dados.participantes) !== JSON.stringify(participantesAtuais);
+    participantesAtuais = Array.isArray(dados.participantes) ? dados.participantes : [];
 
-  if (mudouLista) {
-    urnaEmbaralhada = montarUrna(participantesAtuais);
-    gerarCacheRoda();
-    desenharRoleta();
+    if (mudouLista) {
+      urnaEmbaralhada = montarUrna(participantesAtuais);
+      gerarCacheRoda();
+      desenharRoleta();
+    }
+
+    document.getElementById('total').innerText = participantesAtuais.length;
+    document.getElementById('totalTickets').innerText = urnaEmbaralhada.length;
+
+    const grupoBadge = document.getElementById('grupoBadge');
+    if (dados.grupoConectado) {
+      grupoBadge.className = 'chip linked';
+      grupoBadge.innerText = '✅ Grupo Vinculado';
+    } else {
+      grupoBadge.className = 'chip secondary';
+      grupoBadge.innerText = '⚠️ Mande !abrir no grupo';
+    }
+
+    const badge = document.getElementById('statusBadge');
+    if (!dados.aberto) {
+      badge.className = 'status-pill off';
+      badge.innerText = '🔴 Fila Fechada';
+    } else if (dados.silencioso) {
+      badge.className = 'status-pill stealth';
+      badge.innerText = '🤫 Silencioso';
+    } else {
+      badge.className = 'status-pill on';
+      badge.innerText = '🟢 Fila Aberta';
+    }
+
+    const ul = document.getElementById('lista');
+    ul.innerHTML = participantesAtuais.map((p, i) =>
+      `<li>
+        <span>
+          <b class="user-pos">#${i + 1}</b> ${escapeHtml(p.nome)}
+          ${p.peso === 3 ? '<span class="bonus-tag" style="background:rgba(251,191,36,.25);color:#fbbf24;border-color:#fbbf24;">🥇 3x</span>' : (p.peso === 2 ? '<span class="bonus-tag">⚡ 2x</span>' : '')}
+        </span>
+        <span class="num-badge">+${escapeHtml(p.numeroMascarado)}</span>
+      </li>`
+    ).join('');
+
+    await atualizarRanking();
+
+    const conquistasBox = document.getElementById('conquistasBox');
+    if (conquistasBox && conquistasBox.open) {
+      await carregarConquistas();
+    }
+  } catch (e) {
+    console.warn('Erro ao atualizar painel:', e);
+  } finally {
+    atualizando = false;
   }
-
-  document.getElementById('total').innerText = participantesAtuais.length;
-  atualizarRanking();
-  document.getElementById('totalTickets').innerText = urnaEmbaralhada.length;
-
-  const grupoBadge = document.getElementById('grupoBadge');
-  if (dados.grupoConectado) {
-    grupoBadge.className = 'chip linked';
-    grupoBadge.innerText = '✅ Grupo Vinculado';
-  } else {
-    grupoBadge.className = 'chip secondary';
-    grupoBadge.innerText = '⚠️ Mande !abrir no grupo';
-  }
-
-  const badge = document.getElementById('statusBadge');
-  if (!dados.aberto) {
-    badge.className = 'status-pill off';
-    badge.innerText = '🔴 Fila Fechada';
-  } else if (dados.silencioso) {
-    badge.className = 'status-pill stealth';
-    badge.innerText = '🤫 Silencioso';
-  } else {
-    badge.className = 'status-pill on';
-    badge.innerText = '🟢 Fila Aberta';
-  }
-
-  const ul = document.getElementById('lista');
-  ul.innerHTML = participantesAtuais.map((p, i) =>
-    `<li>
-      <span>
-        <b class="user-pos">#${i + 1}</b> ${p.nome}
-        ${p.peso === 3 ? '<span class="bonus-tag" style="background:rgba(251,191,36,.25);color:#fbbf24;border-color:#fbbf24;">🥇 3x</span>' : (p.peso === 2 ? '<span class="bonus-tag">⚡ 2x</span>' : '')}
-      </span>
-      <span class="num-badge">+${p.numeroMascarado}</span>
-    </li>`
-  ).join('');
 }
 
 async function mudarStatus(aberto, silencioso) {
-  const res = await api('/api/status', 'POST', { aberto, silencioso });
-  const data = await res.json();
-  if (!res.ok) return alert(data.erro || 'Erro ao alterar status');
-  atualizar();
+  try {
+    const res = await api('/api/status', 'POST', { aberto, silencioso });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return alert(data.erro || 'Erro ao alterar status');
+    atualizar();
+  } catch (e) {
+    alert('Erro de rede ao alterar status.');
+  }
+}
+
+function selecionarMimeTypeGravacao() {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const candidatos = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm'];
+  for (const tipo of candidatos) {
+    if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(tipo)) {
+      return tipo;
+    }
+  }
+  return '';
 }
 
 async function girarRoleta() {
-  const qtd = parseInt(document.getElementById('qtd').value) || 1;
+  const qtdInput = document.getElementById('qtd');
+  const qtd = Math.max(1, Math.min(20, parseInt(qtdInput.value, 10) || 1));
+  qtdInput.value = qtd;
+
   if (participantesAtuais.length < qtd) return alert('Participantes insuficientes na fila!');
   if (girando) return;
 
   girando = true;
   ultimoVideoBlob = null;
+  if (ultimoVideoUrl) {
+    URL.revokeObjectURL(ultimoVideoUrl);
+    ultimoVideoUrl = null;
+  }
   document.getElementById('btnSortear').disabled = true;
   document.getElementById('postActions').style.display = 'none';
   particulasConfete = [];
 
-  // 1. Dispara a prova criptográfica SHA-256 no grupo ANTES da roleta girar
   const titulo = document.getElementById('titulo').value.trim();
-  await api('/api/iniciar-giro', 'POST', { titulo, qtd });
+  try {
+    const resGiro = await api('/api/iniciar-giro', 'POST', { titulo, qtd });
+    if (!resGiro.ok) {
+      throw new Error('Falha ao registrar início do giro no servidor.');
+    }
+  } catch (e) {
+    girando = false;
+    document.getElementById('btnSortear').disabled = false;
+    alert(e.message || 'Erro de conexão ao iniciar o giro.');
+    return;
+  }
 
   urnaEmbaralhada = montarUrna(participantesAtuais);
   gerarCacheRoda();
 
   const canvas = document.getElementById('wheelCanvas');
   let recorder = null;
-  let chunks = [];
+  const chunks = [];
   try {
-    const stream = canvas.captureStream(24);
-    recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
-    recorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
-    recorder.onstop = () => {
-      ultimoVideoBlob = new Blob(chunks, { type: 'video/webm' });
-      const url = URL.createObjectURL(ultimoVideoBlob);
-      const btnDown = document.getElementById('btnDownloadVideo');
-      btnDown.href = url;
-      document.getElementById('recBadge').style.display = 'none';
-      document.getElementById('postActions').style.display = 'grid';
-    };
-    recorder.start();
-    document.getElementById('recBadge').style.display = 'block';
+    const mime = selecionarMimeTypeGravacao();
+    if (mime !== null && typeof canvas.captureStream === 'function') {
+      const stream = canvas.captureStream(24);
+      recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      recorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+      recorder.onstop = () => {
+        ultimoVideoBlob = new Blob(chunks, { type: mime || 'video/webm' });
+        ultimoVideoUrl = URL.createObjectURL(ultimoVideoBlob);
+        const btnDown = document.getElementById('btnDownloadVideo');
+        btnDown.href = ultimoVideoUrl;
+        document.getElementById('recBadge').style.display = 'none';
+        document.getElementById('postActions').style.display = 'grid';
+      };
+      recorder.start();
+      document.getElementById('recBadge').style.display = 'block';
+    }
   } catch (e) {
     console.warn('Gravação indisponível:', e);
+    document.getElementById('recBadge').style.display = 'none';
   }
 
   const voltasExtras = 7 + cryptoRandomInt(5);
@@ -465,6 +552,7 @@ async function girarRoleta() {
           if (recorder && recorder.state === 'recording') {
             recorder.stop();
           } else {
+            document.getElementById('recBadge').style.display = 'none';
             document.getElementById('postActions').style.display = 'grid';
           }
         }
@@ -477,9 +565,10 @@ async function girarRoleta() {
 }
 
 function blobParaBase64(blob) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onloadend = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('Falha ao ler o vídeo gravado.'));
     reader.readAsDataURL(blob);
   });
 }
@@ -501,13 +590,15 @@ async function enviarGrupo() {
       removerGanhadores,
       videoBase64
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
       alert('Vídeo e resultado oficial enviados no grupo com sucesso!');
       atualizar();
     } else {
       alert(data.erro || 'Erro ao enviar no grupo.');
     }
+  } catch (e) {
+    alert('Erro ao publicar no grupo: ' + (e.message || 'falha de rede'));
   } finally {
     btn.disabled = false;
     btn.innerText = textoOriginal;
@@ -516,26 +607,21 @@ async function enviarGrupo() {
 
 async function limparLista() {
   if (!confirm('Zerar todos os participantes da fila?')) return;
-  await api('/api/limpar', 'POST');
-  particulasConfete = [];
-  ultimoVideoBlob = null;
-  document.getElementById('postActions').style.display = 'none';
-  atualizar();
+  try {
+    await api('/api/limpar', 'POST');
+    particulasConfete = [];
+    ultimoVideoBlob = null;
+    if (ultimoVideoUrl) {
+      URL.revokeObjectURL(ultimoVideoUrl);
+      ultimoVideoUrl = null;
+    }
+    document.getElementById('postActions').style.display = 'none';
+    atualizar();
+  } catch (e) {
+    alert('Erro ao limpar lista.');
+  }
 }
 
-if (senhaSalva) entrarNoApp();
-
-// ===== CORES DO RANKING (preview dinâmico) =====
-
-
-
-// ===== IMAGEM DE FUNDO DO RANKING =====
-
-
-
-// ============================================================
-// EDITOR DE CORES + PREVIEW DO RANKING (bloco unico)
-// ============================================================
 const rankingCoresCampos = {
   corTitulo: 'rcCorTitulo',
   corSubtitulo: 'rcCorSubtitulo',
@@ -593,44 +679,70 @@ function coletarRankingCores() {
 }
 
 async function salvarRankingCores() {
-  const res = await api('/api/ranking-config', 'POST', coletarRankingCores());
-  if (res.ok) { alert('✅ Cores salvas!'); atualizarPreviewRankingCores(); }
-  else alert('❌ Erro ao salvar cores.');
+  try {
+    const res = await api('/api/ranking-config', 'POST', coletarRankingCores());
+    if (res.ok) { alert('✅ Cores salvas!'); atualizarPreviewRankingCores(); }
+    else alert('❌ Erro ao salvar cores.');
+  } catch (e) {
+    alert('❌ Erro de rede ao salvar cores.');
+  }
 }
 
 async function resetarRankingCores() {
   if (!confirm('Restaurar as cores padrão?')) return;
-  const res = await api('/api/ranking-config/reset', 'POST');
-  if (res.ok) { alert('✅ Cores padrão restauradas!'); carregarRankingCores(); }
-  else alert('❌ Erro ao resetar.');
+  try {
+    const res = await api('/api/ranking-config/reset', 'POST');
+    if (res.ok) { alert('✅ Cores padrão restauradas!'); carregarRankingCores(); }
+    else alert('❌ Erro ao resetar.');
+  } catch (e) {
+    alert('❌ Erro de rede ao resetar.');
+  }
 }
 
 function carregarPreviewRankingBg() {
   const img = document.getElementById('rankingBgPreview');
   if (!img) return;
-  img.src = '/api/ranking-bg?t=' + Date.now();
-  img.onload = () => { img.style.display = 'block'; };
+  img.onload = () => { img.style.display = 'inline-block'; };
   img.onerror = () => { img.style.display = 'none'; };
+  img.src = '/api/ranking-bg?t=' + Date.now();
 }
 
 async function salvarRankingBg() {
   const input = document.getElementById('rankingBgInput');
   if (!input || !input.files || !input.files.length) return alert('Selecione uma imagem primeiro.');
   const file = input.files[0];
-  if (file.size > 8 * 1024 * 1024) return alert('Imagem muito grande (max 8MB).');
+  if (file.size > 8 * 1024 * 1024) return alert('Imagem muito grande (máx 8MB).');
   const reader = new FileReader();
   reader.onloadend = async () => {
-    const res = await api('/api/ranking-bg', 'POST', { imageBase64: reader.result });
-    if (res.ok) { alert('✅ Imagem de fundo salva!'); atualizarPreviewRankingCores(); }
-    else { const d = await res.json().catch(()=>({})); alert('❌ Erro: ' + (d.erro || 'falha')); }
+    try {
+      const res = await api('/api/ranking-bg', 'POST', { imageBase64: reader.result });
+      if (res.ok) {
+        alert('✅ Imagem de fundo salva!');
+        carregarPreviewRankingBg();
+        atualizarPreviewRankingCores();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        alert('❌ Erro: ' + (d.erro || 'falha'));
+      }
+    } catch (e) {
+      alert('❌ Erro de rede ao enviar imagem.');
+    }
   };
   reader.readAsDataURL(file);
 }
 
 async function removerRankingBg() {
   if (!confirm('Remover a imagem de fundo? O gradiente padrão volta.')) return;
-  const res = await api('/api/ranking-bg', 'DELETE');
-  if (res.ok) { alert('✅ Imagem removida.'); atualizarPreviewRankingCores(); }
+  try {
+    const res = await api('/api/ranking-bg', 'DELETE');
+    if (res.ok) {
+      alert('✅ Imagem removida.');
+      carregarPreviewRankingBg();
+      atualizarPreviewRankingCores();
+    }
+  } catch (e) {
+    alert('❌ Erro de rede ao remover imagem.');
+  }
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -653,14 +765,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const btnBranco = document.getElementById('btnTextoBranco');
   if (btnBranco) btnBranco.addEventListener('click', () => {
-    const mapa = { rcCorTitulo:'#38bdf8', rcCorSubtitulo:'#cbd5e1', rcCorNome:'#ffffff', rcCorMsgs:'#38bdf8', rcCorRodape:'#cbd5e1', rcCorPosicao:'#38bdf8' };
+    const mapa = { rcCorTitulo: '#38bdf8', rcCorSubtitulo: '#cbd5e1', rcCorNome: '#ffffff', rcCorMsgs: '#38bdf8', rcCorRodape: '#cbd5e1', rcCorPosicao: '#38bdf8' };
     for (const [id, cor] of Object.entries(mapa)) { const el = document.getElementById(id); if (el) el.value = cor; }
     agendarPreviewRankingCores();
   });
 
   const btnEscuro = document.getElementById('btnTextoEscuro');
   if (btnEscuro) btnEscuro.addEventListener('click', () => {
-    const mapa = { rcCorTitulo:'#0369a1', rcCorSubtitulo:'#334155', rcCorNome:'#0b1220', rcCorMsgs:'#0369a1', rcCorRodape:'#334155', rcCorPosicao:'#0369a1' };
+    const mapa = { rcCorTitulo: '#0369a1', rcCorSubtitulo: '#334155', rcCorNome: '#0b1220', rcCorMsgs: '#0369a1', rcCorRodape: '#334155', rcCorPosicao: '#0369a1' };
     for (const [id, cor] of Object.entries(mapa)) { const el = document.getElementById(id); if (el) el.value = cor; }
     agendarPreviewRankingCores();
   });
@@ -678,40 +790,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const boxBg = document.getElementById('rankingBgBox');
   if (boxBg) boxBg.addEventListener('toggle', () => { if (boxBg.open) carregarPreviewRankingBg(); });
+
+  const conquistasBox = document.getElementById('conquistasBox');
+  if (conquistasBox) conquistasBox.addEventListener('toggle', () => { if (conquistasBox.open) carregarConquistas(); });
+
+  if (senhaSalva) entrarNoApp();
 });
-
-
-// ===== CONQUISTAS NO PAINEL =====
-async function carregarConquistas() {
-  try {
-    const res = await api('/api/conquistas');
-    if (!res.ok) return;
-    const data = await res.json();
-    const ul = document.getElementById('conquistasLista');
-    if (!ul) return;
-    if (!data.top || data.top.length === 0) {
-      ul.innerHTML = '<li style="justify-content:center;color:#94a3b8;">Nenhuma conquista ainda.</li>';
-      return;
-    }
-    ul.innerHTML = data.top.map(u =>
-      `<li>
-        <span><b class="user-pos">#${u.total}</b> ${u.nome}</span>
-        <span class="num-badge">${u.total} conquistas</span>
-      </li>`
-    ).join('');
-  } catch (e) {}
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-  const box = document.getElementById('conquistasBox');
-  if (box) box.addEventListener('toggle', () => { if (box.open) carregarConquistas(); });
-});
-
-if (typeof atualizar === 'function') {
-  const _atualizarOriginal = atualizar;
-  window.atualizar = function() {
-    const r = _atualizarOriginal.apply(this, arguments);
-    carregarConquistas();
-    return r;
-  };
-}
