@@ -16,7 +16,7 @@ import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, forma
 import { executarDesaparecido } from './desaparecido.js';
 import { executarQc } from './qc.js';
 import { executarTribunal, processarComandoTribunal, processarPvTribunal } from './tribunal.js';
-import { registrarRotasPainel, processarComandoCustom } from './painel-api.js';
+import { registrarPainelApi, processarComandoCustom } from './painel-api.js';
 import { executarQi } from './qi.js';
 
 const ARQUIVO_DB = './sorteio.json';
@@ -1909,7 +1909,7 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
 
     try {
         if (videoBase64 && typeof videoBase64 === 'string') {
-            const base64Limpo = videoBase64.includes(',') ? videoBase64.split(',')[1] : videoBase64;
+            const base64Limpo = videoBase64.replace(/^data:video\/[^;]+;base64,/, '');
             const bufIn = Buffer.from(base64Limpo, 'base64');
             if (bufIn.length < 1024) {
                 throw new Error(`Vídeo gravado vazio/muito pequeno (${bufIn.length} bytes)`);
@@ -1985,7 +1985,7 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
     res.json({ ok: true, videoEnviado, motivoVideo, tamanhoVideoBytes });
 });
 
-const httpServer = registrarRotasPainel(app, verificarSenha, {
+const httpServer = registrarPainelApi(app, verificarSenha, {
     getSock: () => sockGlobal,
     getUrlTunel: () => (typeof urlTunelAtual !== 'undefined' ? urlTunelAtual : null),
     lerDados, salvarDados,
@@ -1996,23 +1996,6 @@ const httpServer = registrarRotasPainel(app, verificarSenha, {
     carregarXp, obterPatente, iniciarSemana,
     flushCachesPendentes, finalizarUltimoAto, limparTimerUltimoAto,
     TERMOS_BLOQUEADOS, temLinkProibido, registrarLog, enviarSeguro
-});
-
-registrarRotasPainel(app, verificarSenha, {
-    getSock: () => sockGlobal,
-    enviarSeguro, lerDados, salvarDados,
-    lerRanking, salvarRanking,
-    lerRankingConfig, salvarRankingConfig, RANKING_CORES_PADRAO,
-    lerSeguranca, salvarSeguranca,
-    lerRegistroAdv: typeof lerRegistroAdv === 'function' ? lerRegistroAdv : undefined,
-    obterNomeUsuario: typeof obterNomeUsuario === 'function' ? obterNomeUsuario : undefined,
-    mascararNumero, normalizarJid,
-    lerConquistas, salvarConquistas, darConquista, CONQUISTAS, notificarNovasConquistas,
-    gerarImagemRanking, carregarXp, iniciarSemana, listaRankingSemanal, obterPatente,
-    flushCachesPendentes,
-    limparTimerUltimoAto: typeof limparTimerUltimoAto === 'function' ? limparTimerUltimoAto : undefined,
-    finalizarUltimoAto: typeof finalizarUltimoAto === 'function' ? finalizarUltimoAto : undefined,
-    registrarLog, TERMOS_BLOQUEADOS, temLinkProibido, PASTA_LOGS, resolverJidReal
 });
 
 app.listen(3000, '0.0.0.0', () => {
