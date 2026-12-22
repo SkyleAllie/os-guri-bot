@@ -1998,6 +1998,23 @@ const httpServer = registrarPainelApi(app, verificarSenha, {
     TERMOS_BLOQUEADOS, temLinkProibido, registrarLog, enviarSeguro
 });
 
+registrarRotasPainel(app, verificarSenha, {
+    getSock: () => sockGlobal,
+    enviarSeguro, lerDados, salvarDados,
+    lerRanking, salvarRanking,
+    lerRankingConfig, salvarRankingConfig, RANKING_CORES_PADRAO,
+    lerSeguranca, salvarSeguranca,
+    lerRegistroAdv: typeof lerRegistroAdv === 'function' ? lerRegistroAdv : undefined,
+    obterNomeUsuario: typeof obterNomeUsuario === 'function' ? obterNomeUsuario : undefined,
+    mascararNumero, normalizarJid,
+    lerConquistas, salvarConquistas, darConquista, CONQUISTAS, notificarNovasConquistas,
+    gerarImagemRanking, carregarXp, iniciarSemana, listaRankingSemanal, obterPatente,
+    flushCachesPendentes,
+    limparTimerUltimoAto: typeof limparTimerUltimoAto === 'function' ? limparTimerUltimoAto : undefined,
+    finalizarUltimoAto: typeof finalizarUltimoAto === 'function' ? finalizarUltimoAto : undefined,
+    registrarLog, TERMOS_BLOQUEADOS, temLinkProibido, PASTA_LOGS, resolverJidReal
+});
+
 app.listen(3000, '0.0.0.0', () => {
     console.log('Painel seguro rodando na porta 3000');
 });
