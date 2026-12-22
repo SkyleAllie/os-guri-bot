@@ -1509,7 +1509,7 @@ const schedulerInterval = setInterval(async () => {
 }, 15000);
 
 const app = express();
-app.use(express.json({ limit: '25mb' }));
+app.use(express.json({ limit: '50mb' }));
 
 const tentativasAuthPorIp = new Map();
 const AUTH_JANELA_MS = 5 * 60 * 1000;
@@ -1744,31 +1744,106 @@ app.post('/api/status', verificarSenha, async (req, res) => {
     res.json({ ok: true });
 });
 
+let ultimoSorteioAuditoria = null;
+
+function hmacRandomUint32(seedHex, label) {
+    const h = crypto.createHmac('sha256', seedHex).update(label).digest();
+    return h.readUInt32BE(0);
+}
+
+function seededUniformInt(seedHex, scope, max) {
+    if (max <= 1) return 0;
+    const limit = Math.floor(0x100000000 / max) * max;
+    let counter = 0;
+    while (true) {
+        const val = hmacRandomUint32(seedHex, `${scope}:${counter++}`);
+        if (val < limit) return val % max;
+    }
+}
+
+function seededShuffle(seedHex, scope, lista) {
+    const arr = [...lista];
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = seededUniformInt(seedHex, `${scope}:${i}`, i + 1);
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+}
+
 app.post('/api/iniciar-giro', verificarSenha, async (req, res) => {
     const { titulo, qtd } = req.body || {};
-    registrarLog('SORTEIO', `Giro iniciado | Premio: ${titulo || 'N/A'} | Vagas: ${qtd || 1}`);
+    const vagas = Math.max(1, Math.min(20, parseInt(qtd, 10) || 1));
     const dados = lerDados();
+    const lista = calcularParticipantesComPeso(dados).sort((a, b) => String(a.id).localeCompare(String(b.id)));
 
-    if (sockGlobal && dados.grupoId) {
-        const snapshot = JSON.stringify({
-            participantes: calcularParticipantesComPeso(dados).map(p => ({ id: p.id, peso: p.peso })),
-            timestamp: Date.now(),
-            titulo: titulo || ''
-        });
-        const hashAuditoria = crypto.createHash('sha256').update(snapshot).digest('hex').slice(0, 16);
-
-        const msgAviso = `🎡 *GIRANDO A ROLETA AGORA!*\n`
-            + `${titulo ? `🎁 *Prêmio:* ${titulo}\n` : ''}`
-            + `🏆 *Vagas:* ${qtd || 1}\n`
-            + `🔒 *Hash de auditoria:* \`${hashAuditoria}\`\n\n`
-            + `_Aguarde o vídeo oficial com o resultado..._`;
-        await enviarSeguro(dados.grupoId, { text: msgAviso });
-        registrarLog('AUDITORIA', `Giro iniciado | Hash: ${hashAuditoria} | Snapshot: ${snapshot}`);
+    if (lista.length < vagas) {
+        return res.status(400).json({ ok: false, erro: 'Participantes insuficientes na fila!' });
     }
 
-    res.json({ ok: true });
-});
+    const ticketsBase = [];
+    for (const p of lista) {
+        const peso = Math.max(1, Number(p.peso) || 1);
+        for (let k = 0; k < peso; k++) ticketsBase.push({ ...p });
+    }
 
+    const urnaCanonical = JSON.stringify(ticketsBase.map(t => t.id));
+    const urnaHash = crypto.createHash('sha256').update(urnaCanonical).digest('hex');
+    const seedSecreta = crypto.randomBytes(32).toString('hex');
+    const nonce = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const hashCompromisso = crypto.createHash('sha256').update(`${seedSecreta}|${urnaHash}|${nonce}`).digest('hex');
+
+    const urnaEmbaralhada = seededShuffle(seedSecreta, 'shuffle', ticketsBase);
+    const indiceAlvo = seededUniformInt(seedSecreta, 'winner:0', urnaEmbaralhada.length);
+    const primeiro = urnaEmbaralhada[indiceAlvo];
+    const ganhadores = [primeiro];
+
+    let restantes = urnaEmbaralhada.filter(p => p.id !== primeiro.id);
+    let step = 1;
+    while (ganhadores.length < vagas && restantes.length > 0) {
+        const idx = seededUniformInt(seedSecreta, `winner:${step++}`, restantes.length);
+        const escolhido = restantes[idx];
+        ganhadores.push(escolhido);
+        restantes = restantes.filter(p => p.id !== escolhido.id);
+    }
+
+    ultimoSorteioAuditoria = {
+        seedSecreta,
+        hashCompromisso,
+        urnaHash,
+        nonce,
+        indiceAlvo,
+        ganhadores,
+        totalParticipantes: lista.length,
+        totalTickets: ticketsBase.length,
+        titulo: titulo || '',
+        vagas
+    };
+
+    registrarLog('AUDITORIA', `Giro PF iniciado | Hash: ${hashCompromisso} | UrnaHash: ${urnaHash} | Nonce: ${nonce} | Seed: ${seedSecreta}`);
+    registrarLog('SORTEIO', `Giro iniciado | Premio: ${titulo || 'N/A'} | Vagas: ${vagas} | Ganhadores: ${ganhadores.map(g => g.nome).join(', ')}`);
+
+    if (sockGlobal && dados.grupoId) {
+        const msgAviso = `🎡 *GIRANDO A ROLETA AGORA!*\n`
+            + `${titulo ? `🎁 *Prêmio:* ${titulo}\n` : ''}`
+            + `🏆 *Vagas:* ${vagas}\n`
+            + `👥 *Urna:* ${lista.length} inscritos (${ticketsBase.length} tickets)\n`
+            + `🔒 *Hash SHA-256 (Compromisso):*\n\`${hashCompromisso}\`\n`
+            + `📋 *Hash da Urna:* \`${urnaHash.slice(0, 16)}\`\n`
+            + `🔢 *Nonce:* \`${nonce}\`\n\n`
+            + `_A seed secreta será revelada com o vídeo oficial para auditoria!_`;
+        await enviarSeguro(dados.grupoId, { text: msgAviso });
+    }
+
+    res.json({
+        ok: true,
+        hashCompromisso,
+        urnaHash,
+        nonce,
+        indiceAlvo,
+        ganhadores,
+        urnaEmbaralhada
+    });
+});
 app.post('/api/limpar', verificarSenha, (req, res) => {
     const dados = lerDados();
     dados.participantes = [];
@@ -1779,7 +1854,10 @@ app.post('/api/limpar', verificarSenha, (req, res) => {
 });
 
 app.post('/api/anunciar', verificarSenha, async (req, res) => {
-    const { ganhadores, titulo, removerGanhadores, videoBase64 } = req.body || {};
+    const { ganhadores: ganhReq, titulo, removerGanhadores, videoBase64 } = req.body || {};
+    const aud = ultimoSorteioAuditoria;
+    const ganhadores = (aud && Array.isArray(aud.ganhadores) && aud.ganhadores.length > 0) ? aud.ganhadores : ganhReq;
+
     if (!Array.isArray(ganhadores) || ganhadores.length === 0) {
         return res.status(400).json({ erro: 'Lista de ganhadores inválida ou vazia.' });
     }
@@ -1808,47 +1886,85 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
 
     texto += `\n📋 *Comprovante da Urna:*\n`;
     texto += `• *Data/Hora:* ${horaBR}\n`;
-    texto += `• *Participantes:* ${listaCompleta.length} (${totalTickets} tickets na roleta)\n`;
+    texto += `• *Participantes:* ${aud ? aud.totalParticipantes : listaCompleta.length} (${aud ? aud.totalTickets : totalTickets} tickets)\n`;
+
+    if (aud) {
+        texto += `\n🔐 *Auditoria Provably Fair (SHA-256):*\n`;
+        texto += `• *Hash Inicial:* \`${aud.hashCompromisso}\`\n`;
+        texto += `• *Seed Revelada:* \`${aud.seedSecreta}\`\n`;
+        texto += `• *Hash da Urna:* \`${aud.urnaHash}\`\n`;
+        texto += `• *Nonce:* \`${aud.nonce}\`\n`;
+        texto += `_Confira: SHA256(seed|urnaHash|nonce) = Hash Inicial_\n`;
+    }
+
     texto += `\nParabéns aos vencedores! 🥳`;
 
-    const tempWebm = `./temp_${Date.now()}_${process.pid}.webm`;
-    const tempMp4 = `./temp_${Date.now()}_${process.pid}.mp4`;
+    const ehMp4Entrada = typeof videoBase64 === 'string' && videoBase64.startsWith('data:video/mp4');
+    const tempIn = `./temp_${Date.now()}_${process.pid}.${ehMp4Entrada ? 'mp4' : 'webm'}`;
+    const tempMp4 = `./temp_${Date.now()}_${process.pid}_final.mp4`;
+    let videoEnviado = false;
+    let motivoVideo = '';
+    let tamanhoVideoBytes = 0;
 
     try {
         if (videoBase64 && typeof videoBase64 === 'string') {
             const base64Limpo = videoBase64.replace(/^data:video\/[^;]+;base64,/, '');
-            fs.writeFileSync(tempWebm, Buffer.from(base64Limpo, 'base64'));
+            const bufIn = Buffer.from(base64Limpo, 'base64');
+            if (bufIn.length < 1024) {
+                throw new Error(`Vídeo gravado vazio/muito pequeno (${bufIn.length} bytes)`);
+            }
+            fs.writeFileSync(tempIn, bufIn);
 
             await new Promise((resolve, reject) => {
                 execFile(
                     'ffmpeg',
-                    ['-y', '-i', tempWebm, '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', tempMp4],
-                    { timeout: 60000 },
-                    (err) => {
-                        if (err) reject(err);
+                    ['-y', '-i', tempIn, '-an', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-r', '24', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', tempMp4],
+                    { timeout: 120000, maxBuffer: 10 * 1024 * 1024 },
+                    (err, stdout, stderr) => {
+                        if (err) reject(new Error(`${err.message} | ${String(stderr || '').slice(-200)}`));
                         else resolve();
                     }
                 );
             });
 
             const bufferMp4 = fs.readFileSync(tempMp4);
-            await sockGlobal.sendMessage(dados.grupoId, {
-                video: bufferMp4,
-                mimetype: 'video/mp4',
-                caption: texto,
-                mentions: mencoes
-            });
+            tamanhoVideoBytes = bufferMp4.length;
+            try { fs.writeFileSync('./ultimo_sorteio.mp4', bufferMp4); } catch (_) {}
+
+            let erroEnvio = null;
+            for (let tent = 1; tent <= 2; tent++) {
+                try {
+                    await sockGlobal.sendMessage(dados.grupoId, {
+                        video: bufferMp4,
+                        mimetype: 'video/mp4',
+                        caption: texto,
+                        mentions: mencoes
+                    });
+                    videoEnviado = true;
+                    erroEnvio = null;
+                    break;
+                } catch (eSend) {
+                    erroEnvio = eSend;
+                    registrarLog('ERRO', `Tentativa ${tent} envio video MP4 falhou: ${eSend.message}`);
+                    if (tent < 2) await new Promise(r => setTimeout(r, 2500));
+                }
+            }
+            if (!videoEnviado && erroEnvio) throw erroEnvio;
         } else {
+            motivoVideo = 'Navegador não enviou videoBase64.';
             await enviarSeguro(dados.grupoId, { text: texto, mentions: mencoes });
         }
     } catch (err) {
-        console.error('Erro video MP4:', err.message);
-        registrarLog('ERRO', `Falha no envio do video MP4: ${err.message}`);
+        motivoVideo = err.message || String(err);
+        console.error('Erro video MP4:', motivoVideo);
+        registrarLog('ERRO', `Falha no envio do video MP4: ${motivoVideo}`);
         await enviarSeguro(dados.grupoId, { text: texto, mentions: mencoes });
     } finally {
-        try { if (fs.existsSync(tempWebm)) fs.unlinkSync(tempWebm); } catch (_) {}
+        try { if (fs.existsSync(tempIn)) fs.unlinkSync(tempIn); } catch (_) {}
         try { if (fs.existsSync(tempMp4)) fs.unlinkSync(tempMp4); } catch (_) {}
     }
+
+    ultimoSorteioAuditoria = null;
 
     try {
         const c = lerConquistas();
@@ -1865,7 +1981,7 @@ app.post('/api/anunciar', verificarSenha, async (req, res) => {
         salvarDados(dados, true);
     }
 
-    res.json({ ok: true });
+    res.json({ ok: true, videoEnviado, motivoVideo, tamanhoVideoBytes });
 });
 
 const httpServer = app.listen(3000, '0.0.0.0', () => {

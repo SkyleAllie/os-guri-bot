@@ -428,7 +428,12 @@ async function mudarStatus(aberto, silencioso) {
 
 function selecionarMimeTypeGravacao() {
   if (typeof MediaRecorder === 'undefined') return null;
-  const candidatos = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm'];
+  const candidatos = [
+    'video/webm;codecs=vp8',
+    'video/webm;codecs=vp9',
+    'video/webm',
+    'video/mp4'
+  ];
   for (const tipo of candidatos) {
     if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(tipo)) {
       return tipo;
@@ -456,10 +461,12 @@ async function girarRoleta() {
   particulasConfete = [];
 
   const titulo = document.getElementById('titulo').value.trim();
+  let dadosServidor;
   try {
     const resGiro = await api('/api/iniciar-giro', 'POST', { titulo, qtd });
-    if (!resGiro.ok) {
-      throw new Error('Falha ao registrar início do giro no servidor.');
+    dadosServidor = await resGiro.json().catch(() => ({}));
+    if (!resGiro.ok || !dadosServidor.ok || !Array.isArray(dadosServidor.urnaEmbaralhada)) {
+      throw new Error(dadosServidor.erro || 'Falha ao registrar início do giro no servidor.');
     }
   } catch (e) {
     girando = false;
@@ -468,40 +475,64 @@ async function girarRoleta() {
     return;
   }
 
-  urnaEmbaralhada = montarUrna(participantesAtuais);
+  urnaEmbaralhada = dadosServidor.urnaEmbaralhada;
+  const indiceAlvo = dadosServidor.indiceAlvo;
+  const ganhadoresServidor = dadosServidor.ganhadores;
   gerarCacheRoda();
 
   const canvas = document.getElementById('wheelCanvas');
   let recorder = null;
   const chunks = [];
+  let stopResolve = null;
+  const gravacaoPronta = new Promise((resolve) => { stopResolve = resolve; });
+
   try {
     const mime = selecionarMimeTypeGravacao();
     if (mime !== null && typeof canvas.captureStream === 'function') {
       const stream = canvas.captureStream(24);
-      recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      const opcoes = mime ? { mimeType: mime, videoBitsPerSecond: 1200000 } : { videoBitsPerSecond: 1200000 };
+      try {
+        recorder = new MediaRecorder(stream, opcoes);
+      } catch (_) {
+        recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      }
       recorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
       recorder.onstop = () => {
-        ultimoVideoBlob = new Blob(chunks, { type: mime || 'video/webm' });
-        ultimoVideoUrl = URL.createObjectURL(ultimoVideoBlob);
-        const btnDown = document.getElementById('btnDownloadVideo');
-        btnDown.href = ultimoVideoUrl;
+        if (chunks.length > 0) {
+          const tipoFinal = (recorder && recorder.mimeType) || mime || 'video/webm';
+          ultimoVideoBlob = new Blob(chunks, { type: tipoFinal });
+          ultimoVideoUrl = URL.createObjectURL(ultimoVideoBlob);
+          const btnDown = document.getElementById('btnDownloadVideo');
+          btnDown.href = ultimoVideoUrl;
+          btnDown.download = tipoFinal.includes('mp4') ? 'sorteio-os-guri.mp4' : 'sorteio-os-guri.webm';
+        }
         document.getElementById('recBadge').style.display = 'none';
-        document.getElementById('postActions').style.display = 'grid';
+        if (stopResolve) stopResolve();
       };
-      recorder.start();
+      recorder.onerror = () => { if (stopResolve) stopResolve(); };
+      recorder.start(200);
       document.getElementById('recBadge').style.display = 'block';
+    } else {
+      if (stopResolve) stopResolve();
     }
   } catch (e) {
     console.warn('Gravação indisponível:', e);
     document.getElementById('recBadge').style.display = 'none';
+    if (stopResolve) stopResolve();
   }
 
-  const voltasExtras = 7 + cryptoRandomInt(5);
-  const fracaoAleatoria = cryptoRandomFloat() * 2 * Math.PI;
+  // Calcula angulo exato para parar DENTRO da fatia sorteada pelo servidor (HMAC-SHA256)
+  const totalFatias = urnaEmbaralhada.length;
+  const arc = (2 * Math.PI) / totalFatias;
+  const offsetDentro = 0.2 + cryptoRandomFloat() * 0.6;
   const anguloInicial = anguloAtual;
-  const anguloAlvo = anguloInicial + voltasExtras * 2 * Math.PI + fracaoAleatoria;
+  const normBase = ((anguloInicial % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  const targetMod = ((-Math.PI / 2 - (indiceAlvo + offsetDentro) * arc) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+  const deltaMod = ((targetMod - normBase) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+  const voltasExtras = 8 + cryptoRandomInt(5);
+  const anguloAlvo = anguloInicial + voltasExtras * 2 * Math.PI + deltaMod;
 
-  const duracao = 5000;
+  const duracao = 5500;
   const inicio = performance.now();
   let ultimoIndiceFatia = -1;
 
@@ -511,8 +542,6 @@ async function girarRoleta() {
     const ease = 1 - Math.pow(1 - progresso, 4);
     anguloAtual = anguloInicial + (anguloAlvo - anguloInicial) * ease;
 
-    const totalFatias = urnaEmbaralhada.length;
-    const arc = (2 * Math.PI) / totalFatias;
     const anguloRelativo = ((-Math.PI / 2 - anguloAtual) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
     const indiceAtual = Math.floor(anguloRelativo / arc) % totalFatias;
 
@@ -526,34 +555,28 @@ async function girarRoleta() {
     if (progresso < 1) {
       requestAnimationFrame(animar);
     } else {
-      const primeiroVencedor = urnaEmbaralhada[indiceAtual];
-      const ganhadores = [primeiroVencedor];
-
-      let urnaRestante = urnaEmbaralhada.filter(p => p.id !== primeiroVencedor.id);
-      while (ganhadores.length < qtd && urnaRestante.length > 0) {
-        const idxRand = cryptoRandomInt(urnaRestante.length);
-        const escolhido = urnaRestante[idxRand];
-        ganhadores.push(escolhido);
-        urnaRestante = urnaRestante.filter(p => p.id !== escolhido.id);
-      }
-
-      ultimosGanhadores = ganhadores;
+      ultimosGanhadores = ganhadoresServidor;
       tocarSom('win');
       dispararConfetesCanvas();
 
-      const fimFesta = performance.now() + 2000;
-      function animarFesta(t) {
+      const fimFesta = performance.now() + 2200;
+      async function animarFesta(t) {
         desenharRoleta(ultimosGanhadores);
         if (t < fimFesta) {
           requestAnimationFrame(animarFesta);
         } else {
-          girando = false;
-          document.getElementById('btnSortear').disabled = false;
           if (recorder && recorder.state === 'recording') {
+            try { recorder.requestData(); } catch (_) {}
             recorder.stop();
+            await gravacaoPronta;
           } else {
             document.getElementById('recBadge').style.display = 'none';
-            document.getElementById('postActions').style.display = 'grid';
+          }
+          girando = false;
+          document.getElementById('btnSortear').disabled = false;
+          document.getElementById('postActions').style.display = 'grid';
+          if (!ultimoVideoBlob || ultimoVideoBlob.size < 1024) {
+            alert('⚠️ Aviso: o navegador não conseguiu gravar o vídeo. O resultado ainda pode ser enviado em texto (ou use Chrome no PC/Android).');
           }
         }
       }
@@ -577,12 +600,12 @@ async function enviarGrupo() {
   const btn = document.querySelector('.btn-whatsapp');
   const textoOriginal = btn.innerText;
   btn.disabled = true;
-  btn.innerText = '⏳ Enviando vídeo e resultado...';
+  btn.innerText = '⏳ Enviando vídeo e prova SHA-256...';
 
   try {
     const titulo = document.getElementById('titulo').value;
     const removerGanhadores = document.getElementById('chkRemover').checked;
-    const videoBase64 = ultimoVideoBlob ? await blobParaBase64(ultimoVideoBlob) : null;
+    const videoBase64 = (ultimoVideoBlob && ultimoVideoBlob.size >= 1024) ? await blobParaBase64(ultimoVideoBlob) : null;
 
     const res = await api('/api/anunciar', 'POST', {
       ganhadores: ultimosGanhadores,
@@ -592,7 +615,12 @@ async function enviarGrupo() {
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
-      alert('Vídeo e resultado oficial enviados no grupo com sucesso!');
+      if (data.videoEnviado) {
+        const mb = ((data.tamanhoVideoBytes || 0) / 1024 / 1024).toFixed(2);
+        alert(`✅ Vídeo MP4 (${mb} MB) + resultado + prova SHA-256 enviados no grupo!`);
+      } else {
+        alert(`⚠️ Resultado enviado em TEXTO, mas o vídeo falhou!\nMotivo: ${data.motivoVideo || 'desconhecido'}\nBaixe pelo botão e mande manualmente.`);
+      }
       atualizar();
     } else {
       alert(data.erro || 'Erro ao enviar no grupo.');
@@ -604,7 +632,6 @@ async function enviarGrupo() {
     btn.innerText = textoOriginal;
   }
 }
-
 async function limparLista() {
   if (!confirm('Zerar todos os participantes da fila?')) return;
   try {
