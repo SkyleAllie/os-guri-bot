@@ -527,13 +527,172 @@ function resolverGrupoModeracao(chatId) {
     return chatId;
 }
 
-async function aplicarAdvertencia(chatId, alvoId, motivo, chatResposta = null, quantidade = 1) {
+function normalizarJid(jid) {
+    return (jid || '').replace(/:\d+(?=@)/, '');
+}
+
+function ehMensagemReal(msg) {
+    if (!msg || msg.messageStubType) return false;
+    const m = extrairMensagemBase(msg);
+    if (!m) return false;
+    if (m.reactionMessage || m.encReactionMessage || m.protocolMessage || m.pollUpdateMessage || m.pinInChatMessage || m.keepInChatMessage || m.bcallMessage) {
+        return false;
+    }
+    return Boolean(
+        m.conversation ||
+        m.extendedTextMessage?.text ||
+        m.imageMessage ||
+        m.videoMessage ||
+        m.audioMessage ||
+        m.documentMessage
+    );
+}
+
+function lerRegistroAdv(valor) {
+    if (typeof valor === 'number') {
+        return {
+            qtd: valor,
+            nome: '',
+            motivos: valor > 0 ? ['Sem motivo registrado'] : []
+        };
+    }
+    if (valor && typeof valor === 'object') {
+        const qtd = Number(valor.qtd) || 0;
+        const motivos = Array.isArray(valor.motivos)
+            ? valor.motivos.filter(Boolean)
+            : (valor.motivo ? [String(valor.motivo)] : []);
+        return { qtd, nome: valor.nome || '', motivos };
+    }
+    return { qtd: 0, nome: '', motivos: [] };
+}
+
+async function resolverUsuarioCompleto(alvoId, grupoId, metaCache = null) {
+    const ids = new Set();
+    let nomeMeta = '';
+    if (!alvoId) return { ids: [], nome: '' };
+    const limpo = normalizarJid(alvoId);
+    const numAlvo = extrairNumeroLimpo(limpo);
+    ids.add(alvoId);
+    ids.add(limpo);
+    try {
+        const lidMap = sockGlobal?.signalRepository?.lidMapping;
+        if (lidMap) {
+            if (limpo.endsWith('@lid')) {
+                const pn = await lidMap.getPNForLID(limpo);
+                if (pn) ids.add(normalizarJid(pn));
+            } else if (limpo.endsWith('@s.whatsapp.net')) {
+                const lid = await lidMap.getLIDForPN(limpo);
+                if (lid) ids.add(normalizarJid(lid));
+            }
+        }
+    } catch (e) {}
+    try {
+        const meta = metaCache || (sockGlobal && grupoId?.endsWith('@g.us') ? await sockGlobal.groupMetadata(grupoId) : null);
+        if (meta) {
+            for (const p of (meta.participants || [])) {
+                const candidatos = [p.id, p.lid, p.phoneNumber].filter(Boolean).map(normalizarJid);
+                if (candidatos.some(c => ids.has(c) || c === limpo || (numAlvo && extrairNumeroLimpo(c) === numAlvo))) {
+                    candidatos.forEach(c => ids.add(c));
+                    if (!nomeMeta) nomeMeta = p.notify || p.name || p.verifiedName || '';
+                }
+            }
+        }
+    } catch (e) {}
+    return { ids: [...ids], nome: nomeMeta };
+}
+
+async function resolverIdsUsuario(alvoId, grupoId) {
+    const res = await resolverUsuarioCompleto(alvoId, grupoId);
+    return res.ids;
+}
+
+function obterNomeUsuario(alvoId, idsAlternativos = [], fallbackNome = '') {
+    if (fallbackNome && fallbackNome !== 'Participante') return fallbackNome;
+    const candidatos = [...new Set([normalizarJid(alvoId), ...idsAlternativos.map(normalizarJid)].filter(Boolean))];
+    const nums = new Set(candidatos.map(id => extrairNumeroLimpo(id)).filter(Boolean));
+    const bate = (id) => {
+        const norm = normalizarJid(id);
+        if (candidatos.includes(norm)) return true;
+        const n = extrairNumeroLimpo(norm);
+        return Boolean(n && nums.has(n));
+    };
+    try {
+        const rk = lerRanking();
+        for (const id of candidatos) {
+            if (rk.usuarios?.[id]?.nome && rk.usuarios[id].nome !== 'Participante') return rk.usuarios[id].nome;
+        }
+        for (const u of Object.values(rk.usuarios || {})) {
+            if (u?.id && bate(u.id) && u.nome && u.nome !== 'Participante') return u.nome;
+        }
+    } catch (e) {}
+    try {
+        const c = lerConquistas();
+        for (const id of candidatos) {
+            if (c.usuarios?.[id]?.nome && c.usuarios[id].nome !== 'Participante') return c.usuarios[id].nome;
+        }
+        for (const [uid, u] of Object.entries(c.usuarios || {})) {
+            if (bate(uid) && u?.nome && u.nome !== 'Participante') return u.nome;
+        }
+    } catch (e) {}
+    try {
+        const dados = lerDados();
+        for (const p of (dados.participantes || [])) {
+            if (p?.id && bate(p.id) && p.nome && p.nome !== 'Participante') return p.nome;
+        }
+    } catch (e) {}
+    return '';
+}
+
+function formatarRotuloSemMarcacao(jid, nome = '', todosIds = []) {
+    if (nome && nome !== 'Participante') return `*${nome}*`;
+    const pnJid = [jid, ...todosIds].map(normalizarJid).find(id => id.endsWith('@s.whatsapp.net'));
+    if (pnJid) {
+        const num = extrairNumeroLimpo(pnJid);
+        if (num) return `*+${num}*`;
+    }
+    return `*${mascararNumero(normalizarJid(jid))}*`;
+}
+
+async function aplicarAdvertencia(chatId, alvoId, motivo, chatResposta = null, quantidade = 1, nomeFallback = '') {
     const responderEm = chatResposta || chatId;
-    registrarLog('MODERACAO', `Advertencia (${quantidade}x) aplicada em ${alvoId} no grupo ${chatId} | Motivo: ${motivo}`);
+    const alvoNorm = normalizarJid(alvoId);
+    const { ids: todosIds, nome: nomeMeta } = await resolverUsuarioCompleto(alvoNorm, chatId);
+    const numsAlvo = todosIds.map(id => extrairNumeroLimpo(id)).filter(Boolean);
+    const nomeResolvido = obterNomeUsuario(alvoNorm, todosIds, nomeFallback || nomeMeta);
+
+    registrarLog('MODERACAO', `Advertencia (${quantidade}x) aplicada em ${alvoNorm} no grupo ${chatId} | Motivo: ${motivo}`);
     const seg = lerSeguranca();
-    const chave = `${chatId}_${alvoId}`;
-    seg.advertencias[chave] = (seg.advertencias[chave] || 0) + quantidade;
-    const totalAdv = seg.advertencias[chave];
+    const prefixo = `${chatId}_`;
+
+    const chavesExistentes = Object.keys(seg.advertencias).filter(k => {
+        if (!k.startsWith(prefixo)) return false;
+        const resto = normalizarJid(k.slice(prefixo.length));
+        const restoNum = extrairNumeroLimpo(resto);
+        return todosIds.includes(resto) || (restoNum && numsAlvo.includes(restoNum));
+    });
+
+    const chave = chavesExistentes[0] || `${prefixo}${alvoNorm}`;
+    let atual = 0;
+    let motivosAcumulados = [];
+    let nomeSalvo = nomeResolvido;
+
+    for (const k of chavesExistentes) {
+        const reg = lerRegistroAdv(seg.advertencias[k]);
+        atual += reg.qtd;
+        motivosAcumulados.push(...reg.motivos);
+        if (!nomeSalvo && reg.nome) nomeSalvo = reg.nome;
+        if (k !== chave) delete seg.advertencias[k];
+    }
+
+    const totalAdv = atual + quantidade;
+    const motivoLimpo = (motivo || 'Quebra das regras do grupo').trim();
+    motivosAcumulados.push(motivoLimpo);
+
+    seg.advertencias[chave] = {
+        qtd: totalAdv,
+        nome: nomeSalvo || '',
+        motivos: motivosAcumulados
+    };
 
     try {
         const c = lerConquistas();
@@ -545,21 +704,21 @@ async function aplicarAdvertencia(chatId, alvoId, motivo, chatResposta = null, q
         if (mudouC) salvarConquistas(c, false);
     } catch (e) {}
 
-    const numLimpo = alvoId.split('@')[0];
+    const rotulo = formatarRotuloSemMarcacao(alvoNorm, nomeSalvo, todosIds);
 
     if (totalAdv >= 3) {
         await enviarSeguro(responderEm, {
-            text: `🚫 *@${numLimpo} atingiu ${totalAdv}/3 advertências!*\n📌 *Último motivo:* ${motivo}\n👋 Removendo do grupo...`,
-            mentions: [alvoId]
+            text: `🚫 ${rotulo} atingiu *${totalAdv}/3* advertências!\n📌 *Último motivo:* ${motivoLimpo}\n👋 Removendo do grupo...`
         });
 
         let removido = false;
         let erroMsg = '';
         if (sockGlobal && chatId.endsWith('@g.us')) {
-            const tentativasJid = [alvoId];
-            if (alvoId.endsWith('@lid')) {
-                tentativasJid.push(alvoId.replace('@lid', '@s.whatsapp.net'));
-            }
+            const tentativasJid = [...new Set([
+                ...todosIds,
+                alvoNorm.endsWith('@lid') ? alvoNorm.replace('@lid', '@s.whatsapp.net') : null
+            ].filter(Boolean))];
+
             for (const jid of tentativasJid) {
                 try {
                     await sockGlobal.groupParticipantsUpdate(chatId, [jid], 'remove');
@@ -576,25 +735,22 @@ async function aplicarAdvertencia(chatId, alvoId, motivo, chatResposta = null, q
         if (removido) {
             delete seg.advertencias[chave];
             salvarSeguranca(seg);
-            registrarLog('MODERACAO', `Membro ${alvoId} removido do grupo ${chatId} por 3/3 advertencias`);
+            registrarLog('MODERACAO', `Membro ${alvoNorm} removido do grupo ${chatId} por 3/3 advertencias`);
         } else {
-            seg.advertencias[chave] = 3;
+            seg.advertencias[chave] = { qtd: 3, nome: nomeSalvo || '', motivos: motivosAcumulados };
             salvarSeguranca(seg);
-            registrarLog('MODERACAO', `FALHA ao remover ${alvoId} do grupo ${chatId}: ${erroMsg}`);
+            registrarLog('MODERACAO', `FALHA ao remover ${alvoNorm} do grupo ${chatId}: ${erroMsg}`);
             await enviarSeguro(responderEm, {
-                text: `⚠️ Não consegui remover @${numLimpo} automaticamente.\n*Motivo técnico:* ${erroMsg}\n_A advertência ficou em 3/3. Verifique se o bot é Admin do grupo e remova manualmente se precisar._`,
-                mentions: [alvoId]
+                text: `⚠️ Não consegui remover ${rotulo} automaticamente.\n*Motivo técnico:* ${erroMsg}\n_A advertência ficou em 3/3. Verifique se o bot é Admin do grupo e remova manualmente se precisar._`
             });
         }
     } else {
         salvarSeguranca(seg);
         await enviarSeguro(responderEm, {
-            text: `⚠️ *ADVERTÊNCIA (${totalAdv}/3)* para @${numLimpo}\n📌 *Motivo:* ${motivo}\n_Com 3 advertências você será removido automaticamente._`,
-            mentions: [alvoId]
+            text: `⚠️ *ADVERTÊNCIA (${totalAdv}/3)* para ${rotulo}\n📌 *Motivo:* ${motivoLimpo}\n_Com 3 advertências você será removido automaticamente._`
         });
     }
 }
-
 function lerDados() {
     if (!cacheDados) {
         const d = lerJsonComRecuperacao(ARQUIVO_DB, () => ({
@@ -627,6 +783,12 @@ function salvarDados(dados, imediato = false) {
 }
 
 function calcularParticipantesComPeso(dados) {
+    dados = {
+        ...dados,
+        participantes: (dados.participantes || []).filter(p =>
+            p.forcado || (p.qtdMsgs !== undefined ? p.qtdMsgs >= 2 : (p.mensagens || 0) >= 2)
+        )
+    };
     let blacklist = [];
     try { blacklist = lerSeguranca().blacklist || []; } catch (e) {}
     const participantesPermitidos = dados.participantes.filter(p => !blacklist.includes(p.id));
@@ -1828,7 +1990,7 @@ async function iniciarBot() {
             : (msg.key.remoteJidAlt || chatId);
         const nomeContato = msg.pushName || 'Participante';
 
-        if (ehGrupo && !msg.key.fromMe && participanteId) {
+        if (ehGrupo && !msg.key.fromMe && participanteId && ehMensagemReal(msg)) {
             registrarMensagem(chatId, participanteId, Number(msg.messageTimestamp || 0) * 1000);
         }
 
@@ -1839,14 +2001,14 @@ async function iniciarBot() {
                 const achouProibido = TERMOS_BLOQUEADOS.some(termo => cmd.includes(termo));
                 if (achouProibido) {
                     try { await sock.sendMessage(chatId, { delete: msg.key }); } catch (e) {}
-                    await aplicarAdvertencia(chatId, participanteId, 'Conteúdo impróprio (Gore / +18) bloqueado pelo filtro.');
+                    await aplicarAdvertencia(chatId, participanteId, 'Conteúdo impróprio (Gore / +18) bloqueado pelo filtro.', null, 1, nomeContato);
                     return;
                 }
             }
 
             if (seg.antilink && texto && temLinkProibido(texto)) {
                 try { await sock.sendMessage(chatId, { delete: msg.key }); } catch (e) {}
-                await aplicarAdvertencia(chatId, participanteId, 'Link externo não permitido (apenas links de redes sociais são liberados).');
+                await aplicarAdvertencia(chatId, participanteId, 'Link externo não permitido (apenas links de redes sociais são liberados).', null, 1, nomeContato);
                 return;
             }
         }
@@ -2285,7 +2447,7 @@ async function iniciarBot() {
                 const nomesDias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
                 const diasTxt = (rk.diasAtivos || []).map(d => nomesDias[d]).join(', ');
                 const totalUsersRk = Object.keys(rk.usuarios || {}).length;
-                const totalAdvs = Object.values(seg.advertencias || {}).filter(q => q > 0).length;
+                const totalAdvs = Object.values(seg.advertencias || {}).filter(v => lerRegistroAdv(v).qtd > 0).length;
 
                 const resp = `⚙️ *STATUS DOS SISTEMAS • OS GURI BOT* ⚙️
 
@@ -2499,53 +2661,135 @@ async function iniciarBot() {
                 const grupoAlvo = resolverGrupoModeracao(chatId);
                 const prefixo = `${grupoAlvo}_`;
                 const entradas = Object.entries(seg.advertencias)
-                    .filter(([chave, qtd]) => chave.startsWith(prefixo) && qtd > 0);
+                    .map(([chave, val]) => [chave, lerRegistroAdv(val)])
+                    .filter(([chave, reg]) => chave.startsWith(prefixo) && reg.qtd > 0);
 
                 if (entradas.length === 0) {
                     await enviarSeguro(chatId, { text: '✅ *Nenhuma advertência ativa no momento!* Ficha limpa.' });
                     return;
                 }
 
+                let metaCache = null;
+                try {
+                    if (sockGlobal && grupoAlvo.endsWith('@g.us')) {
+                        metaCache = await sockGlobal.groupMetadata(grupoAlvo);
+                    }
+                } catch (e) {}
+
                 let listaTxt = `⚠️ *LISTA DE ADVERTÊNCIAS ATIVAS* ⚠️\n\n`;
-                const mencoes = [];
-                entradas.forEach(([chave, qtd], i) => {
-                    const userJid = chave.replace(prefixo, '');
-                    const numLimpo = userJid.split('@')[0];
-                    listaTxt += `${i + 1}. @${numLimpo} — *${qtd}/3* advertência(s)\n`;
-                    mencoes.push(userJid);
-                });
-                listaTxt += `\n_Use !tiraradv @pessoa para remover ou !adv @pessoa para adicionar._`;
-                await enviarSeguro(chatId, { text: listaTxt, mentions: mencoes });
+                let atualizouNome = false;
+                for (let i = 0; i < entradas.length; i++) {
+                    const [chave, reg] = entradas[i];
+                    const userJid = normalizarJid(chave.slice(prefixo.length));
+                    const { ids: todosIds, nome: nomeMeta } = await resolverUsuarioCompleto(userJid, grupoAlvo, metaCache);
+                    const nomeExib = reg.nome || obterNomeUsuario(userJid, todosIds, nomeMeta);
+                    if (!reg.nome && nomeExib) {
+                        seg.advertencias[chave] = { qtd: reg.qtd, nome: nomeExib, motivos: reg.motivos };
+                        atualizouNome = true;
+                    }
+                    const rotulo = formatarRotuloSemMarcacao(userJid, nomeExib, todosIds);
+                    const motivosTxt = reg.motivos.length > 0
+                        ? reg.motivos.map((m, idx) => reg.motivos.length > 1 ? `${idx + 1}) ${m}` : m).join(' | ')
+                        : 'Sem motivo registrado';
+                    listaTxt += `${i + 1}. ${rotulo} — *${reg.qtd}/3* advertência(s)\n   📌 *Motivo:* ${motivosTxt}\n`;
+                }
+                if (atualizouNome) salvarSeguranca(seg);
+                listaTxt += `\n_Para remover sem marcar, responda a mensagem ou use !tiraradv <nº da lista> (ex: !tiraradv 1)._`;
+                await enviarSeguro(chatId, { text: listaTxt });
                 return;
             }
 
-            if (ehGrupo && (cmd.startsWith('!adv') || cmd.startsWith('!tiraradv'))) {
+            if (ehGrupo && (cmd.startsWith('!adv') || cmd.startsWith('!duplo') || cmd.startsWith('!tiraradv'))) {
                 const contextInfo = extrairContextInfo(msg);
-                const alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
                 const grupoAlvo = resolverGrupoModeracao(chatId);
-
-                if (!alvoId) {
-                    await enviarSeguro(chatId, { text: '⚠️ Responda a mensagem da pessoa ou marque `@pessoa` para usar `!adv`, `!adv2` ou `!tiraradv`.' });
-                    return;
-                }
+                let alvoId = contextInfo?.mentionedJid?.[0] || contextInfo?.participant;
 
                 if (cmd.startsWith('!tiraradv')) {
                     const seg = lerSeguranca();
                     const prefixo = `${grupoAlvo}_`;
-                    const alvoNum = alvoId.split('@')[0];
-                    const chaveExata = `${prefixo}${alvoId}`;
-                    const chaveAlternativa = Object.keys(seg.advertencias).find(k => k.startsWith(prefixo) && k.includes(alvoNum));
-                    const chaveFinal = seg.advertencias[chaveExata] ? chaveExata : (chaveAlternativa || chaveExata);
+                    const argSemCmd = texto.replace(/^!tiraradv\s*/i, '').trim();
 
-                    seg.advertencias[chaveFinal] = Math.max(0, (seg.advertencias[chaveFinal] || 0) - 1);
-                    if (seg.advertencias[chaveFinal] === 0) delete seg.advertencias[chaveFinal];
-                    salvarSeguranca(seg);
+                    if (!alvoId) {
+                        const numDigitado = argSemCmd.match(/\d{10,15}/)?.[0];
+                        if (numDigitado) {
+                            alvoId = `${numDigitado}@s.whatsapp.net`;
+                        } else {
+                            const idxMatch = argSemCmd.match(/^\d{1,3}\b/)?.[0];
+                            if (idxMatch) {
+                                const idx = parseInt(idxMatch, 10) - 1;
+                                const entradasAtivas = Object.entries(seg.advertencias)
+                                    .filter(([chave, val]) => chave.startsWith(prefixo) && lerRegistroAdv(val).qtd > 0);
+                                if (entradasAtivas[idx]) {
+                                    alvoId = entradasAtivas[idx][0].slice(prefixo.length);
+                                }
+                            }
+                        }
+                    }
 
-                    const restante = seg.advertencias[chaveFinal] || 0;
-                    await enviarSeguro(chatId, {
-                        text: `✅ Advertência removida de @${alvoNum}. Agora possui *${restante}/3*.`,
-                        mentions: [alvoId]
+                    if (!alvoId) {
+                        await enviarSeguro(chatId, { text: '⚠️ Responda a mensagem da pessoa, informe o número ou use o índice do `!advs` (ex: `!tiraradv 1`).' });
+                        return;
+                    }
+
+                    const alvoNorm = normalizarJid(alvoId);
+                    const todosIds = await resolverIdsUsuario(alvoNorm, grupoAlvo);
+                    const numsAlvo = todosIds.map(id => extrairNumeroLimpo(id)).filter(Boolean);
+
+                    const chavesEncontradas = Object.keys(seg.advertencias).filter(k => {
+                        if (!k.startsWith(prefixo)) return false;
+                        const resto = normalizarJid(k.slice(prefixo.length));
+                        const restoNum = extrairNumeroLimpo(resto);
+                        return todosIds.includes(resto) || (restoNum && numsAlvo.includes(restoNum));
                     });
+
+                    const zerarTudo = /\b(tudo|all|zerar)\b/i.test(cmd);
+                    let restante = 0;
+                    let nomeSalvo = '';
+
+                    if (chavesEncontradas.length > 0) {
+                        const chavePrincipal = chavesEncontradas[0];
+                        let atual = 0;
+                        let motivosAcumulados = [];
+
+                        for (const k of chavesEncontradas) {
+                            const reg = lerRegistroAdv(seg.advertencias[k]);
+                            atual += reg.qtd;
+                            motivosAcumulados.push(...reg.motivos);
+                            if (!nomeSalvo && reg.nome) nomeSalvo = reg.nome;
+                            delete seg.advertencias[k];
+                        }
+
+                        restante = zerarTudo ? 0 : Math.max(0, atual - 1);
+                        if (!zerarTudo && motivosAcumulados.length > 0) {
+                            motivosAcumulados.pop();
+                        }
+
+                        if (restante > 0) {
+                            seg.advertencias[chavePrincipal] = {
+                                qtd: restante,
+                                nome: nomeSalvo || '',
+                                motivos: motivosAcumulados
+                            };
+                        }
+                        salvarSeguranca(seg);
+                    }
+
+                    const rotulo = formatarRotuloSemMarcacao(alvoNorm, nomeSalvo || obterNomeUsuario(alvoNorm, todosIds), todosIds);
+                    await enviarSeguro(chatId, {
+                        text: restante === 0
+                            ? `✅ Advertência removida de ${rotulo}. Ficha limpa (*0/3*) e removido de \`!advs\`.`
+                            : `✅ 1 advertência removida de ${rotulo}. Agora possui *${restante}/3*.`
+                    });
+                    return;
+                }
+
+                if (!alvoId) {
+                    const numDigitado = texto.replace(/^!(adv2|duplo|adv)\s*/i, '').match(/\d{10,15}/)?.[0];
+                    if (numDigitado) alvoId = `${numDigitado}@s.whatsapp.net`;
+                }
+
+                if (!alvoId) {
+                    await enviarSeguro(chatId, { text: '⚠️ Responda a mensagem da pessoa (ou informe o número) para usar `!adv` ou `!adv2`.' });
                     return;
                 }
 
@@ -2973,8 +3217,34 @@ async function iniciarBot() {
             const naHoraDourada = Boolean(dados.horaDouradaAte && Date.now() < dados.horaDouradaAte);
             const pontosMsg = naHoraDourada ? 2 : 1;
 
+            const conteudoMsg = extrairMensagemBase(msg);
+            const ehFigurinha = Boolean(
+                conteudoMsg?.stickerMessage ||
+                conteudoMsg?.lottieStickerMessage ||
+                conteudoMsg?.stickerPackMessage
+            );
+            const ehNaoMensagem = Boolean(
+                conteudoMsg?.reactionMessage ||
+                conteudoMsg?.encReactionMessage ||
+                conteudoMsg?.protocolMessage ||
+                conteudoMsg?.senderKeyDistributionMessage ||
+                conteudoMsg?.pollUpdateMessage ||
+                conteudoMsg?.pinInChatMessage ||
+                conteudoMsg?.keepInChatMessage
+            );
+            const ehMensagemRanking = Boolean(
+                !ehFigurinha &&
+                !ehNaoMensagem &&
+                (
+                    conteudoMsg?.conversation ||
+                    conteudoMsg?.extendedTextMessage?.text ||
+                    conteudoMsg?.imageMessage?.caption ||
+                    conteudoMsg?.videoMessage?.caption ||
+                    conteudoMsg?.documentMessage?.caption
+                )
+            );
             const rk = lerRanking();
-            if (rk.grupoId === chatId) {
+            if (rk.grupoId === chatId && ehMensagemRanking) {
                 if (!rk.usuarios[participanteId]) {
                     rk.usuarios[participanteId] = { id: participanteId, nome: nomeContato, mensagens: 0 };
                 }
@@ -2992,7 +3262,7 @@ async function iniciarBot() {
                 }
             }
 
-            if (dados.aberto && dados.grupoId === chatId) {
+            if (dados.aberto && dados.grupoId === chatId && ehMensagemReal(msg)) {
                 if (dados.aguardandoVelocista) {
                     dados.aguardandoVelocista = false;
                     salvarDados(dados, true);
@@ -3005,20 +3275,29 @@ async function iniciarBot() {
                     } catch (_) {}
                 }
 
-                const existente = dados.participantes.find(p => p.id === participanteId);
+                const partNorm = normalizarJid(participanteId);
+                const existente = dados.participantes.find(p => normalizarJid(p.id) === partNorm);
 
                 if (existente) {
+                    existente.qtdMsgs = (existente.qtdMsgs !== undefined ? existente.qtdMsgs : (existente.mensagens || 1)) + 1;
                     existente.mensagens = (existente.mensagens || 1) + pontosMsg;
                     existente.nome = nomeContato || existente.nome;
-                    salvarDados(dados, false);
+                    if (!existente.reagido && existente.qtdMsgs >= 2) {
+                        existente.reagido = true;
+                        salvarDados(dados, true);
+                        await enviarSeguro(chatId, { react: { text: naHoraDourada ? '⚡' : '🎟️', key: msg.key } });
+                    } else {
+                        salvarDados(dados, false);
+                    }
                 } else {
                     dados.participantes.push({
                         id: participanteId,
                         nome: nomeContato,
-                        mensagens: pontosMsg
+                        mensagens: pontosMsg,
+                        qtdMsgs: 1,
+                        reagido: false
                     });
-                    salvarDados(dados, true);
-                    await enviarSeguro(chatId, { react: { text: naHoraDourada ? '⚡' : '🎟️', key: msg.key } });
+                    salvarDados(dados, false);
                 }
             }
         }
