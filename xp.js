@@ -285,3 +285,33 @@ export function resetarXpUsuario(idsAlvo, lerRankingFn) {
     }
     return removeu;
 }
+
+export function alterarXpUsuario(userId, delta, nomePadrao, lerRankingFn) {
+    const xp = carregarXp(lerRankingFn);
+    const idNorm = (userId || '').replace(/:\d+(?=@)/, '');
+    if (!idNorm) return { deltaAplicado: 0, novoXpTotal: 0 };
+    let chave = Object.keys(xp.usuarios || {}).find(k => k.replace(/:\d+(?=@)/, '') === idNorm) || idNorm;
+    if (!xp.usuarios[chave]) {
+        xp.usuarios[chave] = {
+            id: chave, nome: nomePadrao || 'Membro',
+            xpSemana: 0, xpTotal: 0, msgsTotal: 0, ultimoDia: '', ofensiva: 0, msgsSemana: 0
+        };
+    }
+    const u = xp.usuarios[chave];
+    if (nomePadrao && nomePadrao !== 'Participante') u.nome = nomePadrao;
+    const d = Number(delta) || 0;
+    let aplicado = d;
+    if (d < 0) {
+        const atualTot = Number(u.xpTotal || 0);
+        const perda = Math.min(atualTot, Math.abs(d));
+        u.xpTotal = Math.max(0, atualTot - perda);
+        u.xpSemana = Math.max(0, Number(u.xpSemana || 0) - perda);
+        aplicado = -perda;
+    } else if (d > 0) {
+        u.xpTotal = Number(u.xpTotal || 0) + d;
+        u.xpSemana = Number(u.xpSemana || 0) + d;
+    }
+    sujoXp = true;
+    flushXp();
+    return { deltaAplicado: aplicado, novoXpTotal: u.xpTotal };
+}

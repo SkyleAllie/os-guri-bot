@@ -11,11 +11,11 @@ import 'dotenv/config';
 import { registrarMensagem, gerarInsights, flushAnalytics, obterUltimaAtividadePorChat } from './analytics.js';
 import { resolverJidReal } from './jid.js';
 import { executarPerfil } from './perfil.js';
-import { carregarXp, obterPatente, PATENTES } from './xp.js';
+import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
 import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp, resetarXpUsuario } from './xp.js';
 import { executarDesaparecido } from './desaparecido.js';
 import { executarQc } from './qc.js';
-import { executarTribunal } from './tribunal.js';
+import { executarTribunal, processarComandoTribunal, processarPvTribunal } from './tribunal.js';
 import { executarQi } from './qi.js';
 
 const ARQUIVO_DB = './sorteio.json';
@@ -2031,18 +2031,35 @@ async function iniciarBot() {
  return;
  }
  if (ehGrupo && (cmd === '!tribunal' || cmd.startsWith('!tribunal '))) {
- const aT = Date.now();
- const kT = chatId + '_tribunal';
- const uT = cooldownPublico.get(kT) || 0;
- if (!autorizado && aT - uT < 15000) return;
- cooldownPublico.set(kT, aT);
- const dT = {
- sock, enviarSeguro, extrairContextInfo,
- lerRanking, lerConquistas, registrarLog
- };
- await executarTribunal(msg, chatId, participanteId, texto, dT);
- return;
- }
+            const aT = Date.now();
+            const kT = chatId + '_tribunal';
+            const uT = cooldownPublico.get(kT) || 0;
+            if (!autorizado && aT - uT < 15000) return;
+            cooldownPublico.set(kT, aT);
+            const dT = {
+                sock, enviarSeguro, extrairContextInfo, extrairTexto,
+                lerRanking, lerConquistas, alterarXpUsuario,
+                resolverJidReal, resolverUsuarioCompleto, obterNomeUsuario, normalizarJid, registrarLog
+            };
+            await executarTribunal(msg, chatId, participanteId, texto, dT);
+            return;
+        }
+        if (ehGrupo) {
+            const dTAtivo = {
+                sock, enviarSeguro, extrairContextInfo, extrairTexto,
+                lerRanking, lerConquistas, alterarXpUsuario,
+                resolverJidReal, resolverUsuarioCompleto, obterNomeUsuario, normalizarJid, registrarLog
+            };
+            if (await processarComandoTribunal(msg, chatId, participanteId, cmd, texto, autorizado, dTAtivo)) {
+                return;
+            }
+        }
+        if (!ehGrupo) {
+            const dTPv = { sock, resolverUsuarioCompleto, lerRanking, lerConquistas, obterNomeUsuario };
+            if (await processarPvTribunal(chatId, participanteId, cmd, dTPv)) {
+                return;
+            }
+        }
  if (ehGrupo && (cmd === '!qi' || cmd.startsWith('!qi ') || cmd === '!cerebrolisinho' || cmd.startsWith('!cerebrolisinho '))) {
  const aQi = Date.now();
  const kQi = chatId + '_' + participanteId + '_qi';
