@@ -39,6 +39,7 @@ function criarEstadoInicial(hostJid) {
     advogados: [],
     reus: [],
     testemunhas: [],
+    inscritos: [],
     comAPalavra: null,
     filaFala: [],
     ordemFalaAtiva: false,
@@ -49,6 +50,31 @@ function criarEstadoInicial(hostJid) {
     nomes: {},
     avisoOrdemCooldown: {}
   };
+}
+
+function garantirCamposEstado(estado) {
+  if (!Array.isArray(estado.promotores)) estado.promotores = [];
+  if (!Array.isArray(estado.advogados)) estado.advogados = [];
+  if (!Array.isArray(estado.reus)) estado.reus = [];
+  if (!Array.isArray(estado.testemunhas)) estado.testemunhas = [];
+  if (!Array.isArray(estado.inscritos)) estado.inscritos = [];
+  if (!Array.isArray(estado.filaFala)) estado.filaFala = [];
+  if (!Array.isArray(estado.calados)) estado.calados = [];
+  if (!Array.isArray(estado.pombos)) estado.pombos = [];
+  if (!estado.cartas || typeof estado.cartas !== 'object') estado.cartas = {};
+  if (!estado.nomes || typeof estado.nomes !== 'object') estado.nomes = {};
+  if (!estado.avisoOrdemCooldown || typeof estado.avisoOrdemCooldown !== 'object') {
+    estado.avisoOrdemCooldown = {};
+  }
+}
+
+function embaralhar(lista) {
+  const arr = [...lista];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
 }
 
 function extrairCtx(msg, d) {
@@ -194,6 +220,16 @@ function removerDeTodosCargos(estado, jid) {
   estado.testemunhas = estado.testemunhas.filter((id) => id !== jid);
 }
 
+function coletarComCargo(estado) {
+  const set = new Set();
+  if (estado.juiz) set.add(estado.juiz);
+  estado.promotores.forEach((id) => set.add(id));
+  estado.advogados.forEach((id) => set.add(id));
+  estado.reus.forEach((id) => set.add(id));
+  estado.testemunhas.forEach((id) => set.add(id));
+  return set;
+}
+
 function podeControlarMesa(estado, idsSet, isGroupAdmin, mapa) {
   if (isGroupAdmin) return true;
   if (estado.juiz && (idsSet.has(estado.juiz) || idsSet.has(resolverCanonico(estado.juiz, mapa)))) return true;
@@ -209,6 +245,7 @@ function podeJulgar(estado, idsSet, isGroupAdmin, mapa) {
 }
 
 function montarPainelMesa(estado) {
+  garantirCamposEstado(estado);
   const mencoes = [];
   const addM = (jid) => {
     if (jid && !mencoes.includes(jid)) mencoes.push(jid);
@@ -219,6 +256,7 @@ function montarPainelMesa(estado) {
   estado.advogados.forEach(addM);
   estado.reus.forEach(addM);
   estado.testemunhas.forEach(addM);
+  estado.inscritos.forEach(addM);
   addM(estado.comAPalavra);
   estado.filaFala.forEach(addM);
   estado.calados.forEach(addM);
@@ -239,6 +277,7 @@ function montarPainelMesa(estado) {
     `• 🛡️ *Advogado(s):* ${fmtLista(estado.advogados)}`,
     `• ⛓️ *Réu(s):* ${fmtLista(estado.reus)}`,
     `• 👁️ *Testemunha(s):* ${fmtLista(estado.testemunhas)}`,
+    `• 🎟️ *Inscritos (!entrar) [${estado.inscritos.length}]:* ${fmtLista(estado.inscritos)}`,
     ``,
     `🎙️ *ORGANIZAÇÃO DE FALA:*`,
     `• *Com a palavra agora:* ${
@@ -270,14 +309,18 @@ function menuTribunal() {
     `⚖️ *COMANDOS DO TRIBUNAL (SEM TIMER)*`,
     ``,
     `*📋 Mesa & Caso:*`,
-    `• \`!tribunal abrir\` — Abre um novo tribunal`,
+    `• \`!tribunal abrir\` — Abre a mesa em Preparação`,
+    `• \`!comecar\` (ou \`!tribunal comecar\`) — Inicia a audiência e mostra o painel`,
     `• \`!tribunal encerrar\` — Fecha o tribunal atual`,
     `• \`!mesa\` (ou \`!tribunal status\`) — Mostra caso, cargos, vez e fila`,
     `• \`!caso Título | Descrição\` — Define o caso manualmente`,
     `• \`!fase Nome da Fase\` — Muda a fase (ex: !fase Acusação)`,
     `• \`!veredito Texto\` — Juiz encerra com a sentença`,
     ``,
-    `*🎭 Quem é quem (marque @ ou responda a msg):*`,
+    `*🎭 Quem é quem (manual ou randomizado):*`,
+    `• \`!entrar\` / \`!sair\` — Entra ou sai da lista de participantes`,
+    `• \`!randomizar\` — Sorteia só quem deu \`!entrar\` e está sem cargo (o resto)`,
+    `• \`!randomizar todos\` — Limpa tudo e sorteia todos do \`!entrar\` do zero`,
     `• \`!juiz @\` | \`!promotor @\` | \`!advogado @\` | \`!reu @\` | \`!testemunha @\``,
     `• \`!removercargo @\` — Tira a pessoa do cargo`,
     ``,
@@ -305,6 +348,7 @@ function menuTribunal() {
 
 async function verificarBloqueioMensagem(sock, msg, chatId, senderCanon, idsSet, mapa, estado, db, texto, d) {
   if (!estado || !estado.ativo || msg?.key?.fromMe) return false;
+  garantirCamposEstado(estado);
 
   if (usuarioNaLista(estado.calados, idsSet, mapa)) {
     try {
@@ -359,6 +403,85 @@ async function verificarBloqueioMensagem(sock, msg, chatId, senderCanon, idsSet,
   return false;
 }
 
+async function iniciarAudiencia(sock, chatId, msg, estado, db, idsSet, isGroupAdmin, mapa) {
+  if (!podeControlarMesa(estado, idsSet, isGroupAdmin, mapa)) {
+    await sock.sendMessage(
+      chatId,
+      { text: '🚫 Apenas o Juiz, o Host ou um Admin do grupo pode começar o julgamento.' },
+      { quoted: msg }
+    );
+    return;
+  }
+
+  estado.fase = 'Audiência em andamento';
+  salvarDB(db);
+  const { texto: painel, mencoes } = montarPainelMesa(estado);
+  await sock.sendMessage(chatId, {
+    text: `🔨 *O JULGAMENTO COMEÇOU! (Sem limite de tempo)*\n\n${painel}`,
+    mentions: mencoes
+  });
+}
+
+async function executarRandomizacao(sock, chatId, msg, estado, db, idsSet, isGroupAdmin, mapa, modoArg) {
+  garantirCamposEstado(estado);
+  if (!podeControlarMesa(estado, idsSet, isGroupAdmin, mapa)) {
+    await sock.sendMessage(
+      chatId,
+      { text: '🚫 Apenas o Juiz, o Host ou um Admin pode randomizar os cargos.' },
+      { quoted: msg }
+    );
+    return;
+  }
+
+  const modo = String(modoArg || '').trim().toLowerCase();
+  const modoTodos = ['todos', 'tudo', 'geral', 'all'].includes(modo);
+
+  if (!estado.inscritos.length) {
+    await sock.sendMessage(
+      chatId,
+      { text: '🎟️ Ninguém deu `!entrar` ainda! Peça para o pessoal mandar `!entrar` antes de randomizar.' },
+      { quoted: msg }
+    );
+    return;
+  }
+
+  let pool = [];
+  if (modoTodos) {
+    estado.juiz = null;
+    estado.promotores = [];
+    estado.advogados = [];
+    estado.reus = [];
+    estado.testemunhas = [];
+    pool = embaralhar(estado.inscritos);
+  } else {
+    const comCargo = coletarComCargo(estado);
+    pool = embaralhar(estado.inscritos.filter((id) => !comCargo.has(id)));
+    if (!pool.length) {
+      await sock.sendMessage(
+        chatId,
+        { text: '✅ Todos que deram `!entrar` já têm cargo! Se quiser limpar tudo e sortear do zero, use `!randomizar todos`.' },
+        { quoted: msg }
+      );
+      return;
+    }
+  }
+
+  if (!estado.juiz && pool.length) estado.juiz = pool.shift();
+  if (!estado.reus.length && pool.length) estado.reus.push(pool.shift());
+  if (!estado.promotores.length && pool.length) estado.promotores.push(pool.shift());
+  if (!estado.advogados.length && pool.length) estado.advogados.push(pool.shift());
+  while (pool.length) {
+    estado.testemunhas.push(pool.shift());
+  }
+
+  salvarDB(db);
+  const { texto: painel, mencoes } = montarPainelMesa(estado);
+  await sock.sendMessage(chatId, {
+    text: `🎲 *CARGOS RANDOMIZADOS (${modoTodos ? 'TODOS OS INSCRITOS' : 'O RESTO DOS INSCRITOS'})!*\n\n${painel}`,
+    mentions: mencoes
+  });
+}
+
 /**
  * Chamado pelo index.js quando cmd começa com !tribunal
  */
@@ -372,6 +495,7 @@ export async function executarTribunal(msg, chatId, participanteId, texto, d) {
 
   let estado = db.grupos[chatId];
   if (estado?.ativo) {
+    garantirCamposEstado(estado);
     registrarNome(db, estado, msg, senderCanon, chatId, d);
     if (await verificarBloqueioMensagem(sock, msg, chatId, senderCanon, idsSet, mapa, estado, db, texto, d)) {
       salvarDB(db);
@@ -381,6 +505,7 @@ export async function executarTribunal(msg, chatId, participanteId, texto, d) {
 
   const partes = String(texto || '').trim().split(/\s+/);
   const sub = (partes[1] || '').toLowerCase();
+  const sub2 = (partes[2] || '').toLowerCase();
   const responder = (text, mentions = []) =>
     sock.sendMessage(chatId, { text, mentions }, { quoted: msg });
 
@@ -391,7 +516,7 @@ export async function executarTribunal(msg, chatId, participanteId, texto, d) {
 
   if (sub === 'abrir' || sub === 'iniciar') {
     if (estado?.ativo) {
-      await responder('⚖️ Já existe um tribunal aberto neste grupo! Use `!mesa` para ver ou `!tribunal encerrar` para fechar.');
+      await responder('⚖️ Já existe um tribunal aberto neste grupo! Use `!entrar` para participar, `!comecar` para iniciar a audiência, `!mesa` para ver ou `!tribunal encerrar` para fechar.');
       return;
     }
     estado = criarEstadoInicial(senderCanon);
@@ -401,10 +526,68 @@ export async function executarTribunal(msg, chatId, participanteId, texto, d) {
     await responder(
       `⚖️ *TRIBUNAL ABERTO! (Sem limite de tempo)*\n\n` +
         `1️⃣ Defina o caso: \`!caso Título | Descrição\`\n` +
-        `2️⃣ Escolha quem é quem: \`!juiz @\`, \`!promotor @\`, \`!advogado @\`, \`!reu @\`, \`!testemunha @\`\n` +
+        `2️⃣ Quem quiser jogar manda \`!entrar\` (depois use \`!randomizar\` pro resto ou \`!randomizar todos\`), ou escolham direto com \`!juiz @\`, \`!promotor @\`, \`!advogado @\`, \`!reu @\`, \`!testemunha @\`\n` +
         `3️⃣ Façam suas cartas (no grupo ou no PV): \`!criarcarta Título | Efeito\`\n` +
-        `4️⃣ Veja a mesa organizada a qualquer hora com \`!mesa\``
+        `4️⃣ Quando estiverem prontos, mandem \`!comecar\` (ou \`!tribunal comecar\`)!`
     );
+    return;
+  }
+
+  if (sub === 'comecar' || sub === 'começar') {
+    if (!estado?.ativo) {
+      estado = criarEstadoInicial(senderCanon);
+      registrarNome(db, estado, msg, senderCanon, chatId, d);
+      db.grupos[chatId] = estado;
+      salvarDB(db);
+      await responder(
+        `⚖️ *TRIBUNAL ABERTO! (Sem limite de tempo)*\n\n` +
+          `1️⃣ Defina o caso: \`!caso Título | Descrição\`\n` +
+          `2️⃣ Quem quiser jogar manda \`!entrar\` (depois \`!randomizar\` ou \`!randomizar todos\`), ou escolham na mão (\`!juiz @\`, etc.)\n` +
+          `3️⃣ Façam suas cartas: \`!criarcarta Título | Efeito\`\n` +
+          `4️⃣ Quando montarem tudo, mandem \`!comecar\` de novo para iniciar a audiência!`
+      );
+      return;
+    }
+    await iniciarAudiencia(sock, chatId, msg, estado, db, idsSet, isGroupAdmin, mapa);
+    return;
+  }
+
+  if (sub === 'entrar') {
+    if (!estado?.ativo) {
+      await responder('⚖️ Nenhum tribunal aberto. Use `!tribunal abrir` para começar.');
+      return;
+    }
+    if (!estado.inscritos.includes(senderCanon)) {
+      estado.inscritos.push(senderCanon);
+      salvarDB(db);
+    }
+    await sock.sendMessage(chatId, {
+      text: `🎟️ ${tag(senderCanon)} entrou no Tribunal! (Total de inscritos: *${estado.inscritos.length}*)`,
+      mentions: [senderCanon]
+    });
+    return;
+  }
+
+  if (sub === 'sair') {
+    if (!estado?.ativo) {
+      await responder('⚖️ Nenhum tribunal aberto neste grupo.');
+      return;
+    }
+    estado.inscritos = estado.inscritos.filter((id) => id !== senderCanon);
+    salvarDB(db);
+    await sock.sendMessage(chatId, {
+      text: `🚪 ${tag(senderCanon)} saiu da lista de inscritos do Tribunal.`,
+      mentions: [senderCanon]
+    });
+    return;
+  }
+
+  if (sub === 'randomizar' || sub === 'sortear') {
+    if (!estado?.ativo) {
+      await responder('⚖️ Nenhum tribunal aberto. Use `!tribunal abrir` para começar.');
+      return;
+    }
+    await executarRandomizacao(sock, chatId, msg, estado, db, idsSet, isGroupAdmin, mapa, sub2);
     return;
   }
 
@@ -451,6 +634,12 @@ export async function processarComandoTribunal(msg, chatId, participanteId, cmd,
   const comandosTribunal = new Set([
     '!abrirjulgamento',
     '!fechartribunal',
+    '!comecar',
+    '!começar',
+    '!entrar',
+    '!sair',
+    '!randomizar',
+    '!sortearcargos',
     '!mesa',
     '!elenco',
     '!caso',
@@ -485,10 +674,11 @@ export async function processarComandoTribunal(msg, chatId, participanteId, cmd,
 
   const ehCmdTribunal = comandosTribunal.has(comando);
 
-  // Se não tem tribunal ativo e não é comando do tribunal, sai rápido sem peso
   if (!estado?.ativo && !ehCmdTribunal) {
     return false;
   }
+
+  if (estado?.ativo) garantirCamposEstado(estado);
 
   const mapa = await obterMapaGrupo(sock, chatId);
   const senderCanon = resolverCanonico(participanteId, mapa);
@@ -509,7 +699,6 @@ export async function processarComandoTribunal(msg, chatId, participanteId, cmd,
   const responder = (text, mentions = []) =>
     sock.sendMessage(chatId, { text, mentions }, { quoted: msg });
 
-  // !bolinha taca em QUALQUER UM, mesmo sem tribunal aberto!
   if (comando === '!bolinha') {
     const alvo = extrairAlvo(msg, d, mapa, false);
     if (!alvo) {
@@ -537,7 +726,41 @@ export async function processarComandoTribunal(msg, chatId, participanteId, cmd,
   }
 
   if (!estado || !estado.ativo) {
-    await responder('⚖️ Nenhum tribunal ativo neste grupo. Use `!tribunal abrir` para iniciar!');
+    await responder('⚖️ Nenhum tribunal ativo neste grupo. Use `!tribunal abrir` para montar a mesa!');
+    return true;
+  }
+
+  if (comando === '!entrar') {
+    if (!estado.inscritos.includes(senderCanon)) {
+      estado.inscritos.push(senderCanon);
+      salvarDB(db);
+    }
+    await sock.sendMessage(chatId, {
+      text:
+        `🎟️ ${tag(senderCanon)} entrou no Tribunal! (Total de inscritos: *${estado.inscritos.length}*)\n` +
+        `_Usem \`!randomizar\` (só o resto) ou \`!randomizar todos\` para sortear os cargos._`,
+      mentions: [senderCanon]
+    });
+    return true;
+  }
+
+  if (comando === '!sair') {
+    estado.inscritos = estado.inscritos.filter((id) => id !== senderCanon);
+    salvarDB(db);
+    await sock.sendMessage(chatId, {
+      text: `🚪 ${tag(senderCanon)} saiu da lista de inscritos do Tribunal.`,
+      mentions: [senderCanon]
+    });
+    return true;
+  }
+
+  if (comando === '!randomizar' || comando === '!sortearcargos') {
+    await executarRandomizacao(sock, chatId, msg, estado, db, idsSet, isGroupAdmin, mapa, partes[1]);
+    return true;
+  }
+
+  if (comando === '!comecar' || comando === '!começar') {
+    await iniciarAudiencia(sock, chatId, msg, estado, db, idsSet, isGroupAdmin, mapa);
     return true;
   }
 
@@ -977,6 +1200,7 @@ export async function processarPvTribunal(chatId, participanteId, cmd, d) {
   }
 
   const estado = db.grupos[groupJidPV];
+  garantirCamposEstado(estado);
 
   if (comando === '!criarcarta' || comando === '!novacarta') {
     const [tituloRaw, ...descParts] = resto.split('|');
