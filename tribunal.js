@@ -1,933 +1,916 @@
-import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 
-const DURACAO_INSCRICAO_MS = 60000;   // 1 minuto de entrada
-const DURACAO_AUDIENCIA_MS = 300000;  // 5 minutos de audiencia livre
-const COOLDOWN_ENTRE_SESSOES_MS = 60000;
+const ARQUIVO_DB = path.resolve(process.cwd(), 'tribunal.json');
 
-const tribunaisAtivos = new Map();
-const cooldownFim = new Map();
-
-const CARTAS_EVIDENCIA = [
-    'Foto borrada do réu comendo rejunte com o Chokito às 3h da manhã',
-    'Print de uma conversa onde o réu escreveu "eu sou Cérebro Lisinho mesmo"',
-    'Nota fiscal de +131 cartas compradas no UNO Caos',
-    'Boletim de ocorrência de batida de carro na estrada de Rondônia',
-    'Gravação do réu dizendo "não pode ser verde" e jogando carta verde',
-    'Atestado médico diagnosticando Gabismo agudo (-1000 QI)',
-    'Áudio vazado do réu faltando na call pra buscar a vó no jiu-jitsu',
-    'Cupom de Tempero Knorr encontrado no bolso do acusado',
-    'Recibo suspeito de Pix de R$ 2,50 com descrição "cala a boca"',
-    'Testamento do Dodô jurando que o réu errou o tiro de propósito',
-    'Foto de um sapo com uma faixa escrito "MORTE AOS SAPOS"',
-    'Relatório do Escritório mostrando o réu sabotando o time no Deducto',
-    'Comprovante de curso de aviação duvidoso no Amazonas',
-    'Print do réu trocando de fone no meio do Golf It para não pagar prenda'
-];
-
-const SEGREDOS_TESTEMUNHA = [
-    'Você é o CHOKITO disfarçado. Defenda quem gostar de comer granito/rejunte e ataque o Fujinuma!',
-    'Você é um fã MENTECAPTO que concorda com TUDO que o Promotor disser, mesmo que não faça sentido.',
-    'Você tem CÉREBRO LISINHO: responde às perguntas esquecendo o que acabou de falar e culpando o UNO.',
-    'Você é um motorista perdido de RONDÔNIA: toda resposta sua menciona uma estrada de barro ou 6 palhaços.',
-    'Você presenciou o crime, mas só fala a verdade se o Advogado ou Promotor te elogiar primeiro.',
-    'Você odeia o Réu porque ele te deu +4 no UNO ontem — tente incriminar ele por qualquer motivo.',
-    'Você é o advogado secreto do Réu disfarçado de testemunha: tente jogar a culpa de tudo no Fujinuma.'
-];
-
-function norm(jid) {
-    return (jid || '').replace(/:\d+(?=@)/, '');
-}
-
-function embaralhar(arr) {
-    const copia = [...arr];
-    for (let i = copia.length - 1; i > 0; i--) {
-        const j = crypto.randomInt(0, i + 1);
-        [copia[i], copia[j]] = [copia[j], copia[i]];
+function carregarDB() {
+  try {
+    if (!fs.existsSync(ARQUIVO_DB)) {
+      return { grupos: {}, ultimoGrupoUsuario: {} };
     }
-    return copia;
+    const raw = fs.readFileSync(ARQUIVO_DB, 'utf8');
+    const data = JSON.parse(raw);
+    return {
+      grupos: data.grupos || {},
+      ultimoGrupoUsuario: data.ultimoGrupoUsuario || {}
+    };
+  } catch {
+    return { grupos: {}, ultimoGrupoUsuario: {} };
+  }
 }
 
-function sortearCartas(qtd = 3) {
-    return embaralhar(CARTAS_EVIDENCIA).slice(0, qtd);
+function salvarDB(db) {
+  try {
+    fs.writeFileSync(ARQUIVO_DB, JSON.stringify(db, null, 2), 'utf8');
+  } catch (err) {
+    console.error('[TRIBUNAL] Erro ao salvar tribunal.json:', err.message);
+  }
 }
 
-function extrairTextoCitado(ctx) {
-    const q = ctx?.quotedMessage;
-    if (!q) return '';
-    return (
-        q.conversation ||
-        q.extendedTextMessage?.text ||
-        q.imageMessage?.caption ||
-        q.videoMessage?.caption ||
-        q.documentMessage?.caption ||
-        ''
-    ).trim().slice(0, 140);
+function criarEstadoInicial(hostJid) {
+  return {
+    ativo: true,
+    host: hostJid,
+    casoTitulo: 'Caso ainda não definido (use !caso Título | Descrição)',
+    casoDescricao: '',
+    fase: 'Preparação',
+    juiz: null,
+    promotores: [],
+    advogados: [],
+    reus: [],
+    testemunhas: [],
+    comAPalavra: null,
+    filaFala: [],
+    ordemFalaAtiva: false,
+    calados: [],
+    pombos: [],
+    cartas: {},
+    subornoPendente: null,
+    nomes: {},
+    avisoOrdemCooldown: {}
+  };
 }
 
-function limparTimers(sessao) {
-    if (sessao?.timer) { clearTimeout(sessao.timer); sessao.timer = null; }
-    if (sessao?.timerAviso) { clearTimeout(sessao.timerAviso); sessao.timerAviso = null; }
+export function extrairTextoMsg(msg) {
+  const m = msg?.message;
+  if (!m) return '';
+  return (
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    ''
+  ).trim();
 }
 
-function agendarFimAudiencia(chatId, sessao, ms) {
-    limparTimers(sessao);
-    const sid = sessao.sessionId;
-    sessao.fimAudienciaEm = Date.now() + ms;
+export function getSenderJid(msg) {
+  return msg?.key?.participant || msg?.key?.remoteJid || '';
+}
 
-    if (ms > 70000) {
-        sessao.timerAviso = setTimeout(async () => {
-            const atual = tribunaisAtivos.get(chatId);
-            if (!atual || atual.sessionId !== sid || atual.fase !== 'audiencia') return;
-            await atual.deps.enviarSeguro(chatId, {
-                text: `⏰ *ÚLTIMO MINUTO DE AUDIÊNCIA!* Juiz *${atual.juiz.nome}*, vá preparando o \`!martelo\` (ou dê \`!tempo\`).`
-            });
-        }, ms - 60000);
-        if (sessao.timerAviso.unref) sessao.timerAviso.unref();
+function extrairAlvoJid(msg) {
+  const m = msg?.message;
+  if (!m) return null;
+  const ctx =
+    m.extendedTextMessage?.contextInfo ||
+    m.imageMessage?.contextInfo ||
+    m.videoMessage?.contextInfo ||
+    null;
+
+  if (ctx?.mentionedJid?.length) return ctx.mentionedJid[0];
+  if (ctx?.participant) return ctx.participant;
+  return null;
+}
+
+function tag(jid) {
+  return `@${String(jid).split('@')[0]}`;
+}
+
+function nomePessoa(estado, jid) {
+  return estado?.nomes?.[jid] || tag(jid);
+}
+
+function registrarNome(db, estado, msg) {
+  const sender = getSenderJid(msg);
+  if (!sender) return;
+  if (msg.pushName) {
+    estado.nomes[sender] = msg.pushName;
+  }
+  if (msg.key?.remoteJid?.endsWith('@g.us')) {
+    db.ultimoGrupoUsuario[sender] = msg.key.remoteJid;
+  }
+}
+
+function getCargoLabel(estado, jid) {
+  if (!jid) return 'Membro';
+  if (estado.juiz === jid) return '⚖️ Juiz';
+  if (estado.promotores.includes(jid)) return '⚔️ Promotor';
+  if (estado.advogados.includes(jid)) return '🛡️ Advogado';
+  if (estado.reus.includes(jid)) return '⛓️ Réu';
+  if (estado.testemunhas.includes(jid)) return '👁️ Testemunha';
+  return '👥 Plateia';
+}
+
+function removerDeTodosCargos(estado, jid) {
+  if (estado.juiz === jid) estado.juiz = null;
+  estado.promotores = estado.promotores.filter((id) => id !== jid);
+  estado.advogados = estado.advogados.filter((id) => id !== jid);
+  estado.reus = estado.reus.filter((id) => id !== jid);
+  estado.testemunhas = estado.testemunhas.filter((id) => id !== jid);
+}
+
+async function verificarPermissaoGrupo(sock, groupJid, senderJid) {
+  try {
+    const meta = await sock.groupMetadata(groupJid);
+    const botId = sock.user?.id?.split(':')[0];
+    let senderAdmin = false;
+    let botAdmin = false;
+
+    for (const p of meta.participants || []) {
+      const isAdm = p.admin === 'admin' || p.admin === 'superadmin';
+      if (!isAdm) continue;
+      if (p.id === senderJid) senderAdmin = true;
+      if (botId && p.id.startsWith(botId)) botAdmin = true;
     }
-
-    sessao.timer = setTimeout(async () => {
-        const atual = tribunaisAtivos.get(chatId);
-        if (!atual || atual.sessionId !== sid || atual.fase !== 'audiencia') return;
-        const p = calcularPlacar(atual);
-        const auto = p.vencedor === 'empate' ? 'inocente' : p.vencedor;
-        await finalizarSentenca(chatId, atual, auto, true);
-    }, ms);
-    if (sessao.timer.unref) sessao.timer.unref();
+    return { senderAdmin, botAdmin };
+  } catch {
+    return { senderAdmin: false, botAdmin: false };
+  }
 }
 
-async function resolveNomeSeguro(deps, chatId, jid, pushName = '') {
-    const idNorm = norm(jid);
-    if (pushName && pushName !== 'Participante') return String(pushName).slice(0, 30);
-    try {
-        if (deps.obterNomeUsuario) {
-            const n = deps.obterNomeUsuario(idNorm, [jid], pushName);
-            if (n) return String(n).slice(0, 30);
-        }
-        const rk = deps.lerRanking?.();
-        if (rk?.usuarios?.[idNorm]?.nome) return String(rk.usuarios[idNorm].nome).slice(0, 30);
-        const c = deps.lerConquistas?.();
-        if (c?.usuarios?.[idNorm]?.nome) return String(c.usuarios[idNorm].nome).slice(0, 30);
-    } catch (_) {}
-    return idNorm.split('@')[0].slice(-6) || 'Membro';
+function podeControlarMesa(estado, senderJid, isGroupAdmin) {
+  return isGroupAdmin || estado.juiz === senderJid || estado.host === senderJid;
 }
 
-async function enviarPvSeguro(deps, chatId, userId, texto) {
-    const candidatos = new Set();
-    const normId = norm(userId);
-    try {
-        if (deps.resolverUsuarioCompleto) {
-            const { ids } = await deps.resolverUsuarioCompleto(normId, chatId);
-            for (const id of ids) candidatos.add(norm(id));
-        }
-    } catch (_) {}
-    candidatos.add(normId);
+function podeJulgar(estado, senderJid, isGroupAdmin) {
+  if (estado.juiz) return estado.juiz === senderJid;
+  return isGroupAdmin || estado.host === senderJid;
+}
 
-    const ordenados = [...candidatos].sort((a, b) => {
-        const aPn = a.endsWith('@s.whatsapp.net') ? 0 : 1;
-        const bPn = b.endsWith('@s.whatsapp.net') ? 0 : 1;
-        return aPn - bPn;
+function montarPainelMesa(estado) {
+  const mencoes = [];
+  const addM = (jid) => {
+    if (jid && !mencoes.includes(jid)) mencoes.push(jid);
+  };
+
+  addM(estado.juiz);
+  estado.promotores.forEach(addM);
+  estado.advogados.forEach(addM);
+  estado.reus.forEach(addM);
+  estado.testemunhas.forEach(addM);
+  addM(estado.comAPalavra);
+  estado.filaFala.forEach(addM);
+  estado.calados.forEach(addM);
+  estado.pombos.forEach(addM);
+
+  const fmtLista = (arr) => (arr.length ? arr.map(tag).join(', ') : '_Ninguém_');
+
+  const texto = [
+    `⚖️ *TRIBUNAL DOS GURI — MESA OFICIAL*`,
+    ``,
+    `📌 *Caso:* ${estado.casoTitulo}`,
+    estado.casoDescricao ? `📝 *Detalhes:* ${estado.casoDescricao}` : null,
+    `📍 *Fase atual:* ${estado.fase}`,
+    ``,
+    `👥 *QUEM É QUEM:*`,
+    `• ⚖️ *Juiz:* ${estado.juiz ? tag(estado.juiz) : '_Não definido_'}`,
+    `• ⚔️ *Promotor(es):* ${fmtLista(estado.promotores)}`,
+    `• 🛡️ *Advogado(s):* ${fmtLista(estado.advogados)}`,
+    `• ⛓️ *Réu(s):* ${fmtLista(estado.reus)}`,
+    `• 👁️ *Testemunha(s):* ${fmtLista(estado.testemunhas)}`,
+    ``,
+    `🎙️ *ORGANIZAÇÃO DE FALA:*`,
+    `• *Com a palavra agora:* ${
+      estado.comAPalavra
+        ? `${tag(estado.comAPalavra)} (${getCargoLabel(estado, estado.comAPalavra)})`
+        : '_Debate livre / Ninguém definido_'
+    }`,
+    `• *Modo Ordem de Fala:* ${estado.ordemFalaAtiva ? '🔒 Restrito (só Juiz + vez)' : '🔓 Livre'}`,
+    `• *Fila de fala:* ${
+      estado.filaFala.length
+        ? estado.filaFala.map((id, i) => `${i + 1}. ${tag(id)}`).join(' | ')
+        : '_Vazia_'
+    }`,
+    ``,
+    `🔇 *Silenciados (!calar):* ${fmtLista(estado.calados)}`,
+    `🕊️ *Modo Pombo (!pombo):* ${fmtLista(estado.pombos)}`,
+    estado.subornoPendente
+      ? `💰 *Suborno pendente:* ${tag(estado.subornoPendente.de)} ofereceu "${estado.subornoPendente.oferta}" (aguardando Juiz)`
+      : null
+  ]
+    .filter((l) => l !== null)
+    .join('\n');
+
+  return { texto, mencoes };
+}
+
+function menuTribunal() {
+  return [
+    `⚖️ *COMANDOS DO TRIBUNAL (SEM TIMER)*`,
+    ``,
+    `*📋 Mesa & Caso:*`,
+    `• \`!tribunal abrir\` — Abre um novo tribunal`,
+    `• \`!tribunal encerrar\` — Fecha o tribunal atual`,
+    `• \`!mesa\` (ou \`!tribunal status\`) — Mostra caso, cargos, vez e fila`,
+    `• \`!caso Título | Descrição\` — Define o caso manualmente`,
+    `• \`!fase Nome da Fase\` — Muda a fase (ex: !fase Acusação)`,
+    `• \`!veredito Texto\` — Juiz encerra com a sentença`,
+    ``,
+    `*🎭 Quem é quem (marque @ ou responda a msg):*`,
+    `• \`!juiz @\` | \`!promotor @\` | \`!advogado @\` | \`!reu @\` | \`!testemunha @\``,
+    `• \`!removercargo @\` — Tira a pessoa do cargo`,
+    ``,
+    `*🎙️ Organização de Fala:*`,
+    `• \`!pedirfala\` — Entra na fila para falar`,
+    `• \`!vez @\` — Passa a palavra (ou só \`!vez\` pro próximo da fila)`,
+    `• \`!livrefala\` — Limpa a vez atual`,
+    `• \`!ordemfala on\` / \`off\` — Trava mensagens só pra quem tem a vez + Juiz`,
+    ``,
+    `*🃏 Cartas (antes ou durante o jogo — funciona no PV tbm!):*`,
+    `• \`!criarcarta Título | Efeito\` — Cria carta na sua mão`,
+    `• \`!criarcarta @ | Título | Efeito\` — Juiz/Host cria carta pra outro`,
+    `• \`!minhascartas\` — Vê suas cartas (manda no PV)`,
+    `• \`!usarcarta <número>\` — Usa uma carta na mesa`,
+    `• \`!vercartas\` — Juiz vê quantas cartas cada um tem`,
+    ``,
+    `*⚡ Ações & Caos:*`,
+    `• \`!bolinha @\` — Taca bolinha de papel em qualquer um`,
+    `• \`!calar @\` / \`!descalar @\` — Apaga TODA msg da pessoa`,
+    `• \`!pombo @\` / \`!despombo @\` — Apaga a msg e fala "pruuu pruuu" por ela`,
+    `• \`!subornar <oferta>\` — Propõe suborno ao Juiz`,
+    `• \`!aceitar\` / \`!recusar\` — Juiz decide se compra o suborno`
+  ].join('\n');
+}
+
+export async function processarInterceptacaoTribunal(sock, msg) {
+  if (!msg?.message || msg.key?.fromMe) return false;
+  const groupJid = msg.key?.remoteJid;
+  if (!groupJid || !groupJid.endsWith('@g.us')) return false;
+
+  const db = carregarDB();
+  const estado = db.grupos[groupJid];
+  if (!estado || !estado.ativo) return false;
+
+  const sender = getSenderJid(msg);
+  if (!sender) return false;
+
+  registrarNome(db, estado, msg);
+  salvarDB(db);
+
+  const texto = extrairTextoMsg(msg);
+
+  if (estado.calados.includes(sender)) {
+    try {
+      await sock.sendMessage(groupJid, { delete: msg.key });
+    } catch (e) {
+      console.error('[TRIBUNAL] Falha ao apagar msg de calado:', e.message);
+    }
+    return true;
+  }
+
+  if (estado.pombos.includes(sender)) {
+    try {
+      await sock.sendMessage(groupJid, { delete: msg.key });
+    } catch (e) {
+      console.error('[TRIBUNAL] Falha ao apagar msg de pombo:', e.message);
+    }
+    const nome = nomePessoa(estado, sender);
+    await sock.sendMessage(groupJid, {
+      text: `🕊️ *${nome}* (${tag(sender)}): pruuu pruuu`,
+      mentions: [sender]
     });
+    return true;
+  }
 
-    for (const dest of ordenados) {
-        if (!dest || dest.endsWith('@g.us')) continue;
-        try {
-            await deps.sock.sendMessage(dest, { text: texto });
-            return true;
-        } catch (_) {}
+  if (
+    estado.ordemFalaAtiva &&
+    estado.comAPalavra &&
+    sender !== estado.comAPalavra &&
+    sender !== estado.juiz
+  ) {
+    const cmdLower = texto.toLowerCase();
+    const excecoes = ['!pedirfala', '!mesa', '!tribunal', '!ordemfala', '!vez', '!livrefala'];
+    const ehExcecao = excecoes.some((ex) => cmdLower.startsWith(ex));
+
+    if (!ehExcecao) {
+      try {
+        await sock.sendMessage(groupJid, { delete: msg.key });
+      } catch {}
+      const agora = Date.now();
+      const ultimoAviso = estado.avisoOrdemCooldown[sender] || 0;
+      if (agora - ultimoAviso > 10000) {
+        estado.avisoOrdemCooldown[sender] = agora;
+        salvarDB(db);
+        await sock.sendMessage(groupJid, {
+          text: `🤫 ${tag(sender)}, agora quem fala é ${tag(estado.comAPalavra)} (${getCargoLabel(estado, estado.comAPalavra)}). Use \`!pedirfala\` para entrar na fila.`,
+          mentions: [sender, estado.comAPalavra]
+        });
+      }
+      return true;
     }
-    return false;
+  }
+
+  return false;
 }
 
-function obterPapelUsuario(sessao, userId) {
-    const u = norm(userId);
-    if (sessao.juiz && norm(sessao.juiz.id) === u) return 'juiz';
-    if (sessao.promotor && norm(sessao.promotor.id) === u) return 'promotor';
-    if (sessao.reu && norm(sessao.reu.id) === u) return 'reu';
-    if (sessao.advogado && norm(sessao.advogado.id) === u) return 'advogado';
-    if (sessao.jornalista && norm(sessao.jornalista.id) === u) return 'jornalista';
-    if (sessao.testemunha && norm(sessao.testemunha.id) === u) return 'testemunha';
-    if (sessao.oficial && norm(sessao.oficial.id) === u) return 'oficial';
-    if (sessao.jurados.some(j => norm(j.id) === u)) return 'jurado';
-    return null;
-}
+export async function handleTribunalCommand(sock, msg) {
+  if (!msg?.message || msg.key?.fromMe) return false;
 
-function montarTextoPvPapel(sessao, papel) {
-    const header = `⚖️ *TRIBUNAL DOS GURI — SEU PAPEL*\n📋 *Caso:* ${sessao.motivo}\n🎯 *Réu:* ${sessao.reu.nome}\n\n`;
+  const texto = extrairTextoMsg(msg);
+  if (!texto.startsWith('!')) return false;
 
-    if (papel === 'juiz') {
-        return header
-            + '👨‍⚖️ *Você é o JUIZ!* (Você manda na corte inteira, justo ou corrupto — mesmo sem ser ADM!)\n\n'
-            + '*Seus comandos no grupo:*\n'
-            + '• `!calar @pessoa` — silencia os comandos da pessoa por 30s (máx 3x)\n'
-            + '• `!descartar` — joga no lixo a última prova/notícia apresentada\n'
-            + (sessao.testemunha ? '• `!chamar` — chama a Testemunha secreta para depor\n' : '')
-            + '• `!tempo` — dá +2 minutos na audiência (máx 2x)\n'
-            + '• `!martelo` — encerra e segue a maioria do júri\n'
-            + '• `!martelo culpado` | `!martelo inocente` | `!martelo fuji` — bate o martelo na hora!\n'
-            + '• `!encerrar` — cancela o julgamento sem sentença';
+  const remoteJid = msg.key.remoteJid;
+  const sender = getSenderJid(msg);
+  const isGrupo = remoteJid.endsWith('@g.us');
+
+  const partes = texto.trim().split(/\s+/);
+  const cmd = partes[0].toLowerCase();
+  const resto = texto.slice(partes[0].length).trim();
+
+  const comandosTribunal = new Set([
+    '!tribunal',
+    '!abrirjulgamento',
+    '!fechartribunal',
+    '!mesa',
+    '!elenco',
+    '!caso',
+    '!fase',
+    '!juiz',
+    '!promotor',
+    '!advogado',
+    '!reu',
+    '!testemunha',
+    '!removercargo',
+    '!pedirfala',
+    '!vez',
+    '!livrefala',
+    '!ordemfala',
+    '!criarcarta',
+    '!novacarta',
+    '!minhascartas',
+    '!usarcarta',
+    '!vercartas',
+    '!bolinha',
+    '!calar',
+    '!descalar',
+    '!pombo',
+    '!despombo',
+    '!subornar',
+    '!aceitar',
+    '!aceitarsuborno',
+    '!recusar',
+    '!recusarsuborno',
+    '!veredito'
+  ]);
+
+  if (!comandosTribunal.has(cmd)) return false;
+
+  const db = carregarDB();
+
+  if (!isGrupo) {
+    const groupJidPV =
+      db.ultimoGrupoUsuario[sender] ||
+      Object.keys(db.grupos).find((g) => db.grupos[g]?.ativo);
+
+    if (!groupJidPV || !db.grupos[groupJidPV]?.ativo) {
+      await sock.sendMessage(remoteJid, {
+        text: '⚖️ Não encontrei nenhum tribunal ativo vinculado a você no momento. Abra um no grupo com `!tribunal abrir`.'
+      });
+      return true;
     }
 
-    if (papel === 'promotor') {
-        const cartasTxt = sessao.cartasPromotor.map((c, i) => `${i + 1}. ${c}`).join('\n');
-        return header
-            + '⚔️ *Você é o PROMOTOR!* Convença o Juiz e o Júri de que o Réu é CULPADO!\n\n'
-            + '*Suas Cartas de Evidência Secretas:*\n' + cartasTxt + '\n\n'
-            + '*Seus comandos no grupo:*\n'
-            + '• `!carta 1` (ou 2, 3) — joga uma carta de prova na mesa\n'
-            + '• `!provar <texto>` — inventa/anexa uma prova no processo';
+    const estado = db.grupos[groupJidPV];
+
+    if (cmd === '!criarcarta' || cmd === '!novacarta') {
+      const [tituloRaw, ...descParts] = resto.split('|');
+      const titulo = (tituloRaw || '').trim();
+      const descricao = descParts.join('|').trim();
+      if (!titulo) {
+        await sock.sendMessage(remoteJid, {
+          text: '🃏 Use: `!criarcarta Nome da Carta | Descrição/efeito`'
+        });
+        return true;
+      }
+      if (!estado.cartas[sender]) estado.cartas[sender] = [];
+      estado.cartas[sender].push({
+        titulo,
+        descricao: descricao || 'Sem descrição adicional.',
+        criadaPor: sender
+      });
+      salvarDB(db);
+      await sock.sendMessage(remoteJid, {
+        text: `✅ Carta *${titulo}* criada em segredo na sua mão! (Total: ${estado.cartas[sender].length})`
+      });
+      return true;
     }
 
-    if (papel === 'advogado') {
-        const cartasTxt = sessao.cartasAdvogado.map((c, i) => `${i + 1}. ${c}`).join('\n');
-        return header
-            + '🛡️ *Você é o ADVOGADO DE DEFESA!* Livre a barra do Réu a qualquer custo!\n\n'
-            + '*Suas Cartas de Evidência Secretas:*\n' + cartasTxt + '\n\n'
-            + '*Seus comandos no grupo:*\n'
-            + '• `!carta 1` (ou 2, 3) — joga uma carta de defesa na mesa\n'
-            + '• `!provar <texto>` — apresenta argumento/prova nos autos\n'
-            + '• `!protesto` — impugna e anula 1 voto de Culpado (1x)';
+    if (cmd === '!minhascartas') {
+      const mao = estado.cartas[sender] || [];
+      if (!mao.length) {
+        await sock.sendMessage(remoteJid, { text: '🃏 Você ainda não tem cartas neste tribunal.' });
+        return true;
+      }
+      const lista = mao
+        .map((c, i) => `*${i + 1}. ${c.titulo}*\n   _${c.descricao}_`)
+        .join('\n\n');
+      await sock.sendMessage(remoteJid, {
+        text: `🃏 *SUAS CARTAS NO TRIBUNAL:*\n\n${lista}\n\nPara jogar no grupo, use \`!usarcarta <número>\`.`
+      });
+      return true;
     }
 
-    if (papel === 'reu') {
-        return header
-            + '🎯 *Você é o RÉU!* Tente se defender no chat (ou chore por misericórdia).\n\n'
-            + '*Seu comando especial no grupo:*\n'
-            + '• `!subornar` — arrisca 15 XP tentando comprar o Juiz (50% ajuda você / 50% piora!)';
+    await sock.sendMessage(remoteJid, {
+      text: '⚖️ No PV você pode usar `!criarcarta Título | Efeito` e `!minhascartas` em segredo. Os outros comandos são no grupo!'
+    });
+    return true;
+  }
+
+  let estado = db.grupos[remoteJid];
+  if (estado && msg.pushName) {
+    estado.nomes[sender] = msg.pushName;
+  }
+  db.ultimoGrupoUsuario[sender] = remoteJid;
+
+  const { senderAdmin, botAdmin } = await verificarPermissaoGrupo(sock, remoteJid, sender);
+  const responder = (text, mentions = []) =>
+    sock.sendMessage(remoteJid, { text, mentions }, { quoted: msg });
+
+  if (cmd === '!bolinha') {
+    const alvo = extrairAlvoJid(msg);
+    if (!alvo) {
+      await responder('📄 Marque alguém (`!bolinha @pessoa`) ou responda a mensagem de qualquer um para tacar a bolinha de papel!');
+      return true;
     }
-
-    if (papel === 'jornalista') {
-        return header
-            + `📰 *Você é o JORNALISTA!* Você pode soltar até *3 Plantões Urgentes* (${3 - sessao.noticiasUsadas} restantes) que viram prova no caso!\n\n`
-            + '*Seu comando no grupo:*\n'
-            + '• `!noticia <manchete>` — publica uma Breaking News no grupo!';
-    }
-
-    if (papel === 'testemunha') {
-        return header
-            + '🗣️ *Você é a TESTEMUNHA SECRETA!*\n'
-            + `🎭 *SUA IDENTIDADE NA PLACA (NÃO MOSTRE, INTERPRETE):*\n_${sessao.segredoTestemunha}_\n\n`
-            + 'Fique ligado: quando o Juiz der `!chamar` no grupo, entre no papo interpretando esse personagem!';
-    }
-
-    if (papel === 'oficial') {
-        return header
-            + '🐶 *Você é o OFICIAL DE JUSTIÇA!* Seu trabalho é causar o caos e "manter a ordem"!\n\n'
-            + '*Seus comandos no grupo:*\n'
-            + '• `!bolinha @pessoa` — taca bolinha de papel na cara de alguém\n'
-            + '• `!algemar @pessoa` — trava as ações da pessoa por 30s\n'
-            + '• `!soltar @pessoa` — solta quem está algemado/pombo\n'
-            + '• `!pombo @pessoa` — transforma a pessoa em 🐦 Pombo por 30s!';
-    }
-
-    if (papel === 'jurado') {
-        return header
-            + '👥 *Você é JURADO OFICIAL!* Seu voto vale **PESO 2x**!\n\n'
-            + '*Seus comandos no grupo a qualquer hora:*\n'
-            + '• `!culpado` | `!inocente` | `!fuji`\n'
-            + '• `!placa <frase curta>` — levanta uma plaquinha no plenário!';
-    }
-
-    return 'ℹ️ Você está assistindo a este julgamento. Vote no grupo com `!culpado`, `!inocente` ou `!fuji`!';
-}
-
-async function iniciarAudiencia(chatId, sessao) {
-    const { deps } = sessao;
-    sessao.fase = 'audiencia';
-    sessao.cartasPromotor = sortearCartas(3);
-    sessao.cartasAdvogado = sessao.advogado ? sortearCartas(3) : [];
-    sessao.segredoTestemunha = sessao.testemunha
-        ? SEGREDOS_TESTEMUNHA[crypto.randomInt(0, SEGREDOS_TESTEMUNHA.length)]
-        : '';
-
-    // Envia no PV de cada participante seus comandos e cartas/segredo
-    const falhasPv = [];
-    const todosPapeis = [
-        ['juiz', sessao.juiz],
-        ['promotor', sessao.promotor],
-        ['reu', sessao.reu],
-        ...(sessao.advogado ? [['advogado', sessao.advogado]] : []),
-        ...(sessao.jornalista ? [['jornalista', sessao.jornalista]] : []),
-        ...(sessao.testemunha ? [['testemunha', sessao.testemunha]] : []),
-        ...(sessao.oficial ? [['oficial', sessao.oficial]] : []),
-        ...sessao.jurados.map(j => ['jurado', j])
+    const frases = [
+      `📄💨 ${tag(sender)} amassou uma folha do processo e tacou uma bolinha de papel bem na testa de ${tag(alvo)}!`,
+      `📄🎯 *PLOC!* ${tag(sender)} acertou uma bolinha de papel na orelha de ${tag(alvo)} no meio da audiência!`,
+      `📄💨 ${tag(sender)} jogou uma bolinha de papel em ${tag(alvo)}, mas bateu no ventilador e foi parar na mesa!`,
+      `📄💥 *HEADSHOT!* ${tag(sender)} lançou uma bolinha de papel molhada direto em ${tag(alvo)}!`
     ];
+    const escolhida = frases[Math.floor(Math.random() * frases.length)];
+    await sock.sendMessage(remoteJid, { text: escolhida, mentions: [sender, alvo] });
+    return true;
+  }
 
-    for (const [papel, pessoa] of todosPapeis) {
-        const txtPv = montarTextoPvPapel(sessao, papel);
-        const okPv = await enviarPvSeguro(deps, chatId, pessoa.id, txtPv);
-        if (!okPv) falhasPv.push(pessoa.nome);
+  if (cmd === '!tribunal' || cmd === '!abrirjulgamento' || cmd === '!fechartribunal') {
+    const sub = cmd === '!abrirjulgamento'
+      ? 'abrir'
+      : cmd === '!fechartribunal'
+      ? 'encerrar'
+      : (partes[1] || '').toLowerCase();
+
+    if (!sub || sub === 'ajuda' || sub === 'menu') {
+      await responder(menuTribunal());
+      return true;
     }
 
-    const resumoGrupo = [
-        '⚖️ *GUILTY AS GURI — AUDIÊNCIA ABERTA (5 MINUTOS LIVRES)!*',
-        '',
-        `📋 *Acusação:* ${sessao.motivo}`,
-        sessao.prova ? `📎 *Prova inicial:* "${sessao.prova}"` : null,
-        '',
-        `👨‍⚖️ *Juiz:* ${sessao.juiz.nome} _(manda em tudo)_`,
-        `⚔️ *Promotor:* ${sessao.promotor.nome}`,
-        `🎯 *Réu:* ${sessao.reu.nome}`,
-        sessao.advogado ? `🛡️ *Advogado:* ${sessao.advogado.nome}` : null,
-        sessao.jornalista ? `📰 *Jornalista:* ${sessao.jornalista.nome}` : null,
-        sessao.testemunha ? `🗣️ *Testemunha:* ${sessao.testemunha.nome}` : null,
-        sessao.oficial ? `🐶 *Oficial de Justiça:* ${sessao.oficial.nome}` : null,
-        sessao.jurados.length > 0 ? `👥 *Jurados (2x):* ${sessao.jurados.map(j => j.nome).join(', ')}` : null,
-        '',
-        '📩 *Mandei no PV de cada um suas cartas, segredos e comandos!*',
-        '_(Se perdeu ou não chegou, mande `!meupapel` aqui ou no PV do bot)_',
-        '',
-        '🗣️ *Debate livre no chat!* O grupo todo pode ir votando ao vivo:',
-        '• `!culpado` | `!inocente` | `!fuji` | `!placa <frase>` | `!placar`',
-        `• Juiz ${sessao.juiz.nome} encerra quando quiser com \`!martelo\``,
-        falhasPv.length > 0 ? `\n⚠️ _Não consegui chamar no PV: ${falhasPv.join(', ')}. Mandem um "oi" no privado do bot e digitem \`!meupapel\`._` : null
-    ].filter(Boolean).join('\n');
-
-    await deps.enviarSeguro(chatId, { text: resumoGrupo });
-    agendarFimAudiencia(chatId, sessao, DURACAO_AUDIENCIA_MS);
-}
-
-function calcularPlacar(sessao) {
-    let culpado = 0;
-    let inocente = 0;
-    let fuji = 0;
-
-    for (const v of sessao.votos.values()) {
-        if (v.opcao === 'culpado') culpado += v.peso;
-        else if (v.opcao === 'inocente') inocente += v.peso;
-        else if (v.opcao === 'fuji') fuji += v.peso;
+    if (sub === 'abrir' || sub === 'iniciar') {
+      if (estado?.ativo) {
+        await responder('⚖️ Já existe um tribunal aberto neste grupo! Use `!mesa` para ver ou `!tribunal encerrar` para fechar.');
+        return true;
+      }
+      db.grupos[remoteJid] = criarEstadoInicial(sender);
+      if (msg.pushName) db.grupos[remoteJid].nomes[sender] = msg.pushName;
+      salvarDB(db);
+      await responder(
+        `⚖️ *TRIBUNAL ABERTO! (Sem limite de tempo)*\n\n` +
+          `1️⃣ Defina o caso: \`!caso Título | Descrição\`\n` +
+          `2️⃣ Escolha quem é quem: \`!juiz @\`, \`!promotor @\`, \`!advogado @\`, \`!reu @\`, \`!testemunha @\`\n` +
+          `3️⃣ Façam suas cartas (no grupo ou no PV): \`!criarcarta Título | Efeito\`\n` +
+          `4️⃣ Veja a mesa organizada a qualquer hora com \`!mesa\``
+      );
+      return true;
     }
 
-    culpado += sessao.bonusCulpado;
-    inocente += sessao.bonusInocente;
-    if (sessao.protestoUsado && culpado > 0) culpado = Math.max(0, culpado - 1);
+    if (sub === 'encerrar' || sub === 'fechar') {
+      if (!estado?.ativo) {
+        await responder('⚖️ Não há nenhum tribunal aberto neste grupo.');
+        return true;
+      }
+      if (!podeControlarMesa(estado, sender, senderAdmin)) {
+        await responder('🚫 Apenas o Juiz, o Host ou um Admin do grupo pode encerrar o tribunal.');
+        return true;
+      }
+      delete db.grupos[remoteJid];
+      salvarDB(db);
+      await responder('🔨 *Sessão encerrada!* O tribunal foi fechado.');
+      return true;
+    }
 
-    let vencedor = 'empate';
-    if (culpado > inocente && culpado > fuji) vencedor = 'culpado';
-    else if (inocente > culpado && inocente > fuji) vencedor = 'inocente';
-    else if (fuji > culpado && fuji > inocente) vencedor = 'fuji';
+    if (sub === 'status') {
+      if (!estado?.ativo) {
+        await responder('⚖️ Nenhum tribunal aberto. Use `!tribunal abrir` para começar.');
+        return true;
+      }
+      const { texto: painel, mencoes } = montarPainelMesa(estado);
+      await sock.sendMessage(remoteJid, { text: painel, mentions: mencoes });
+      return true;
+    }
 
-    return { culpado, inocente, fuji, vencedor };
-}
+    await responder(menuTribunal());
+    return true;
+  }
 
-async function finalizarSentenca(chatId, sessao, resultado, automatico = false) {
-    const { deps } = sessao;
-    limparTimers(sessao);
-    tribunaisAtivos.delete(chatId);
-    cooldownFim.set(chatId, Date.now());
+  if (!estado || !estado.ativo) {
+    await responder('⚖️ Nenhum tribunal ativo neste grupo. Use `!tribunal abrir` para iniciar!');
+    return true;
+  }
 
-    const penasZoadas = [
-        'comer rejunte e granito com o Chokito',
-        'ir buscar a vó do Guinas no jiu-jitsu',
-        'pagar 131 cartas no UNO Caos',
-        'ser exilado na Viagem de Rondônia',
-        'receber o selo oficial de Cérebro Lisinho',
-        'ouvir "Não Pode Ser Verde" em loop por 2 horas'
-    ];
-    const pena = penasZoadas[crypto.randomInt(0, penasZoadas.length)];
+  if (cmd === '!mesa' || cmd === '!elenco') {
+    const { texto: painel, mencoes } = montarPainelMesa(estado);
+    await sock.sendMessage(remoteJid, { text: painel, mentions: mencoes });
+    return true;
+  }
 
-    const altXp = (id, delta, nome) => {
-        try {
-            if (deps.alterarXpUsuario) {
-                return deps.alterarXpUsuario(id, delta, nome, deps.lerRanking);
-            }
-        } catch (e) {
-            deps.registrarLog?.('ERRO', `alterarXpUsuario tribunal: ${e.message}`);
-        }
-        return { deltaAplicado: 0 };
+  if (cmd === '!caso') {
+    if (!resto) {
+      await responder('📌 Use: `!caso Título do Caso | Descrição opcional`');
+      return true;
+    }
+    const [tituloRaw, ...descParts] = resto.split('|');
+    estado.casoTitulo = (tituloRaw || '').trim();
+    estado.casoDescricao = descParts.join('|').trim();
+    salvarDB(db);
+    await responder(
+      `📌 *Caso atualizado!*\n• *Título:* ${estado.casoTitulo}` +
+        (estado.casoDescricao ? `\n• *Detalhes:* ${estado.casoDescricao}` : '')
+    );
+    return true;
+  }
+
+  if (cmd === '!fase') {
+    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+      await responder('🚫 Apenas o Juiz, Host ou Admin pode mudar a fase.');
+      return true;
+    }
+    if (!resto) {
+      await responder('📍 Use: `!fase <nome>` (ex: `!fase Acusação`, `!fase Defesa`, `!fase Julgamento`)');
+      return true;
+    }
+    estado.fase = resto;
+    salvarDB(db);
+    await responder(`📍 *Nova fase do tribunal:* *${estado.fase}*`);
+    return true;
+  }
+
+  if (['!juiz', '!promotor', '!advogado', '!reu', '!testemunha', '!removercargo'].includes(cmd)) {
+    const alvo = extrairAlvoJid(msg);
+    if (!alvo) {
+      await responder(`🎭 Marque a pessoa (\`${cmd} @alguem\`) ou responda uma mensagem dela.`);
+      return true;
+    }
+
+    removerDeTodosCargos(estado, alvo);
+
+    if (cmd === '!removercargo') {
+      salvarDB(db);
+      await responder(`✅ ${tag(alvo)} foi removido(a) dos cargos e voltou para a plateia.`, [alvo]);
+      return true;
+    }
+
+    const mapa = {
+      '!juiz': ['⚖️ Juiz', () => (estado.juiz = alvo)],
+      '!promotor': ['⚔️ Promotor(a)', () => estado.promotores.push(alvo)],
+      '!advogado': ['🛡️ Advogado(a)', () => estado.advogados.push(alvo)],
+      '!reu': ['⛓️ Réu', () => estado.reus.push(alvo)],
+      '!testemunha': ['👁️ Testemunha', () => estado.testemunhas.push(alvo)]
     };
 
-    const placar = calcularPlacar(sessao);
-    const linhas = [
-        `🔨 *MARTELO BATIDO${automatico ? ' (TEMPO ESGOTADO)' : ''}!*`,
-        `👨‍⚖️ *Juiz:* ${sessao.juiz.nome}`,
-        `📊 *Júri:* 🔨 ${placar.culpado} | 🛡️ ${placar.inocente} | 🤡 ${placar.fuji}`,
-        ''
-    ];
+    const [nomeCargo, aplicar] = mapa[cmd];
+    aplicar();
+    salvarDB(db);
+    await sock.sendMessage(remoteJid, {
+      text: `🎭 *Cargo definido!* ${tag(alvo)} agora é *${nomeCargo}*.`,
+      mentions: [alvo]
+    });
+    return true;
+  }
 
-    if (resultado === 'culpado') {
-        const rReu = altXp(sessao.reu.id, -25, sessao.reu.nome);
-        altXp(sessao.promotor.id, 15, sessao.promotor.nome);
-        altXp(sessao.juiz.id, 10, sessao.juiz.nome);
-        if (sessao.advogado) altXp(sessao.advogado.id, -10, sessao.advogado.nome);
+  if (cmd === '!pedirfala') {
+    if (!estado.filaFala.includes(sender)) {
+      estado.filaFala.push(sender);
+      salvarDB(db);
+    }
+    const pos = estado.filaFala.indexOf(sender) + 1;
+    await sock.sendMessage(remoteJid, {
+      text: `🙋 ${tag(sender)} (${getCargoLabel(estado, sender)}) entrou na fila de fala na posição *#${pos}*.`,
+      mentions: [sender]
+    });
+    return true;
+  }
 
-        linhas.push(
-            `🚨 *VEREDITO: ${sessao.reu.nome} É CULPADO!*`,
-            `⚖️ *Pena simbólica:* Condenado a *${pena}*!`,
-            `💸 *XP:* Réu (${rReu.deltaAplicado}) | Promotor (+15) | Juiz (+10)${sessao.advogado ? ' | Advogado (-10)' : ''}`
-        );
-    } else if (resultado === 'inocente') {
-        const rProm = altXp(sessao.promotor.id, -20, sessao.promotor.nome);
-        altXp(sessao.reu.id, 15, sessao.reu.nome);
-        altXp(sessao.juiz.id, 10, sessao.juiz.nome);
-        if (sessao.advogado) altXp(sessao.advogado.id, 20, sessao.advogado.nome);
-
-        linhas.push(
-            `🛡️ *VEREDITO: ${sessao.reu.nome} É INOCENTE!*`,
-            `🤡 *Calúnia!* Promotor ${sessao.promotor.nome} perdeu a causa!`,
-            `💸 *XP:* Promotor (${rProm.deltaAplicado}) | Réu (+15) | Juiz (+10)${sessao.advogado ? ` | Advogado ${sessao.advogado.nome} (+20)` : ''}`
-        );
+  if (cmd === '!vez') {
+    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+      await responder('🚫 Apenas o Juiz, Host ou Admin organiza quem fala.');
+      return true;
+    }
+    let alvo = extrairAlvoJid(msg);
+    if (!alvo) {
+      alvo = estado.filaFala.shift() || null;
     } else {
-        const candidatosBode = [
-            sessao.promotor, sessao.reu,
-            ...(sessao.advogado ? [sessao.advogado] : []),
-            ...(sessao.jornalista ? [sessao.jornalista] : []),
-            ...(sessao.testemunha ? [sessao.testemunha] : []),
-            ...(sessao.oficial ? [sessao.oficial] : []),
-            ...sessao.jurados
-        ];
-        const bode = candidatosBode[crypto.randomInt(0, candidatosBode.length)];
-        const rBode = altXp(bode.id, -10, bode.nome);
-        altXp(sessao.juiz.id, 10, sessao.juiz.nome);
-
-        linhas.push(
-            '🤡 *VEREDITO: A CULPA É DO FUJINUMA!*',
-            `O réu escapou e sobrou pra *${bode.nome}* pagar as custas!`,
-            `💸 *XP:* ${bode.nome} (${rBode.deltaAplicado}) | Juiz (+10)`
-        );
+      estado.filaFala = estado.filaFala.filter((id) => id !== alvo);
     }
 
-    if (sessao.testemunha) {
-        linhas.push(`\n🎭 *Segredo da Testemunha (${sessao.testemunha.nome}):* _${sessao.segredoTestemunha}_`);
+    if (!alvo) {
+      await responder('🎙️ A fila de fala está vazia. Marque alguém (`!vez @pessoa`) ou aguarde `!pedirfala`.');
+      return true;
     }
 
-    await deps.enviarSeguro(chatId, { text: linhas.join('\n') });
-    deps.registrarLog?.('TRIBUNAL', `Encerrado em ${chatId} | Reu: ${sessao.reu.nome} | Resultado: ${resultado}`);
-}
+    estado.comAPalavra = alvo;
+    salvarDB(db);
+    await sock.sendMessage(remoteJid, {
+      text:
+        `🎙️ *COM A PALAVRA AGORA:*\n` +
+        `👤 ${tag(alvo)}\n` +
+        `🏷️ *Cargo:* ${getCargoLabel(estado, alvo)}`,
+      mentions: [alvo]
+    });
+    return true;
+  }
 
-export async function executarTribunal(msg, chatId, partId, texto, deps) {
-    const existente = tribunaisAtivos.get(chatId);
-    if (existente) {
-        await deps.enviarSeguro(chatId, {
-            text: `⚖️ Já existe um tribunal rodando aqui!\n_Use \`!meupapel\` para receber seus comandos no PV, \`!placar\` para ver a votação, ou \`!entrar\` se ainda estiver nas inscrições._`
-        });
-        return;
+  if (cmd === '!livrefala') {
+    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+      await responder('🚫 Apenas o Juiz, Host ou Admin pode liberar a fala.');
+      return true;
+    }
+    estado.comAPalavra = null;
+    salvarDB(db);
+    await responder('🔓 *Palavra liberada!* Ninguém específico está na vez agora.');
+    return true;
+  }
+
+  if (cmd === '!ordemfala') {
+    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+      await responder('🚫 Apenas o Juiz, Host ou Admin altera a ordem de fala.');
+      return true;
+    }
+    const arg = (partes[1] || '').toLowerCase();
+    if (arg === 'on' || arg === 'ativar') estado.ordemFalaAtiva = true;
+    else if (arg === 'off' || arg === 'desativar') estado.ordemFalaAtiva = false;
+    else estado.ordemFalaAtiva = !estado.ordemFalaAtiva;
+
+    salvarDB(db);
+    await responder(
+      estado.ordemFalaAtiva
+        ? '🔒 *Modo Ordem de Fala ATIVADO!* Só o Juiz e quem estiver com `!vez` podem mandar mensagem (o bot apaga as outras).' +
+            (!botAdmin ? '\n⚠️ _Atenção: dê admin ao bot para ele conseguir apagar mensagens._' : '')
+        : '🔓 *Modo Ordem de Fala DESATIVADO!* Todos podem falar livremente (exceto quem estiver com `!calar` ou `!pombo`).'
+    );
+    return true;
+  }
+
+  if (cmd === '!calar' || cmd === '!descalar') {
+    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+      await responder('🚫 Apenas o Juiz, Host ou Admin pode usar esse comando.');
+      return true;
+    }
+    const alvo = extrairAlvoJid(msg);
+    if (!alvo) {
+      await responder(`🔇 Marque alguém (\`${cmd} @pessoa\`) ou responda a mensagem dela.`);
+      return true;
     }
 
-    const ultimoFim = cooldownFim.get(chatId) || 0;
-    const faltaCd = COOLDOWN_ENTRE_SESSOES_MS - (Date.now() - ultimoFim);
-    if (faltaCd > 0) {
-        await deps.enviarSeguro(chatId, {
-            text: `⏳ Aguarde *${Math.ceil(faltaCd / 1000)}s* para abrir um novo tribunal.`
-        });
-        return;
+    if (cmd === '!calar') {
+      if (!estado.calados.includes(alvo)) estado.calados.push(alvo);
+      salvarDB(db);
+      await sock.sendMessage(remoteJid, {
+        text:
+          `🔇 *ORDEM DE SILÊNCIO!* ${tag(alvo)} foi calado(a). Qualquer mensagem enviada será apagada até \`!descalar\`.` +
+          (!botAdmin ? '\n⚠️ _O bot precisa ser Admin do grupo para apagar mensagens!_' : ''),
+        mentions: [alvo]
+      });
+    } else {
+      estado.calados = estado.calados.filter((id) => id !== alvo);
+      salvarDB(db);
+      await sock.sendMessage(remoteJid, {
+        text: `🔊 ${tag(alvo)} teve a voz devolvida!`,
+        mentions: [alvo]
+      });
+    }
+    return true;
+  }
+
+  if (cmd === '!pombo' || cmd === '!despombo') {
+    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+      await responder('🚫 Apenas o Juiz, Host ou Admin pode usar esse comando.');
+      return true;
+    }
+    const alvo = extrairAlvoJid(msg);
+    if (!alvo) {
+      await responder(`🕊️ Marque alguém (\`${cmd} @pessoa\`) ou responda a mensagem dela.`);
+      return true;
     }
 
-    const partReal = norm(await deps.resolverJidReal(deps.sock, chatId, partId).catch(() => partId));
-    const nomeCriador = await resolveNomeSeguro(deps, chatId, partReal, msg.pushName);
+    if (cmd === '!pombo') {
+      if (!estado.pombos.includes(alvo)) estado.pombos.push(alvo);
+      salvarDB(db);
+      await sock.sendMessage(remoteJid, {
+        text:
+          `🕊️ *PRUUU PRUUU!* ${tag(alvo)} virou um pombo! Tudo que mandar será apagado e virará "pruuu pruuu".` +
+          (!botAdmin ? '\n⚠️ _O bot precisa ser Admin do grupo para apagar a mensagem original!_' : ''),
+        mentions: [alvo]
+      });
+    } else {
+      estado.pombos = estado.pombos.filter((id) => id !== alvo);
+      salvarDB(db);
+      await sock.sendMessage(remoteJid, {
+        text: `🧑 ${tag(alvo)} voltou a ser humano!`,
+        mentions: [alvo]
+      });
+    }
+    return true;
+  }
 
-    const ctx = deps.extrairContextInfo(msg);
-    const textoCitado = extrairTextoCitado(ctx);
-    const mencaoRaw = ctx?.mentionedJid?.[0] || ctx?.participant;
+  if (cmd === '!subornar') {
+    if (!estado.juiz) {
+      await responder('⚖️ Ainda não há um `!juiz` definido para receber o suborno!');
+      return true;
+    }
+    if (sender === estado.juiz) {
+      await responder('⚖️ Você é o Juiz! Não dá pra subornar a si mesmo.');
+      return true;
+    }
+    const oferta = resto.replace(/@\d+/g, '').trim();
+    if (!oferta) {
+      await responder('💰 Escreva o que está oferecendo: `!subornar R$ 500 no pix e um cafezinho`');
+      return true;
+    }
+    estado.subornoPendente = { de: sender, oferta };
+    salvarDB(db);
+    await sock.sendMessage(remoteJid, {
+      text:
+        `💼 *PROPOSTA DE SUBORNO NA MESA!*\n` +
+        `• *De:* ${tag(sender)} (${getCargoLabel(estado, sender)})\n` +
+        `• *Para:* ${tag(estado.juiz)} (⚖️ Juiz)\n` +
+        `• *Oferta:* "${oferta}"\n\n` +
+        `⚖️ ${tag(estado.juiz)}, você escolhe: mande \`!aceitar\` ou \`!recusar\`.`,
+      mentions: [sender, estado.juiz]
+    });
+    return true;
+  }
 
-    const bruto = String(texto || '').trim().split(/\s+/).slice(1)
-        .filter(p => !p.startsWith('@')).join(' ').trim();
-    const motivo = (bruto || 'Vacilar com os Guri').slice(0, 120);
+  if (['!aceitar', '!aceitarsuborno', '!recusar', '!recusarsuborno'].includes(cmd)) {
+    if (!podeJulgar(estado, sender, senderAdmin)) {
+      await responder('🚫 Quem decide se compra ou não o suborno é somente o *Juiz*!');
+      return true;
+    }
+    if (!estado.subornoPendente) {
+      await responder('💼 Não há nenhum suborno pendente no momento.');
+      return true;
+    }
+    const { de, oferta } = estado.subornoPendente;
+    estado.subornoPendente = null;
+    salvarDB(db);
 
-    const inscritos = new Map();
-    inscritos.set(partReal, { id: partReal, nome: nomeCriador });
+    if (cmd.startsWith('!aceitar')) {
+      await sock.sendMessage(remoteJid, {
+        text: `🤑 *SUBORNO ACEITO!* O Juiz ${tag(sender)} comprou a proposta de ${tag(de)} ("${oferta}")!`,
+        mentions: [sender, de]
+      });
+    } else {
+      await sock.sendMessage(remoteJid, {
+        text: `⚖️ *SUBORNO RECUSADO!* O Juiz ${tag(sender)} rejeitou a tentativa de ${tag(de)} ("${oferta}")!`,
+        mentions: [sender, de]
+      });
+    }
+    return true;
+  }
 
-    if (mencaoRaw) {
-        const alvoReal = norm(await deps.resolverJidReal(deps.sock, chatId, mencaoRaw).catch(() => mencaoRaw));
-        if (alvoReal && alvoReal !== partReal) {
-            const nomeAlvo = await resolveNomeSeguro(deps, chatId, alvoReal);
-            inscritos.set(alvoReal, { id: alvoReal, nome: nomeAlvo });
-        }
+  if (cmd === '!criarcarta' || cmd === '!novacarta') {
+    const alvo = extrairAlvoJid(msg);
+    let dono = sender;
+    let textoCarta = resto;
+
+    if (alvo && podeControlarMesa(estado, sender, senderAdmin)) {
+      dono = alvo;
+      textoCarta = textoCarta.replace(/@\d+/g, '').replace(/^\s*\|/, '').trim();
     }
 
-    const sessao = {
-        sessionId: `${Date.now()}_${crypto.randomInt(1000, 9999)}`,
-        chatId,
-        criadorId: partReal,
-        fase: 'inscricao',
-        motivo,
-        prova: textoCitado,
-        ultimaProva: textoCitado ? { autor: 'Autos', texto: textoCitado } : null,
-        inscritos,
-        juiz: null,
-        promotor: null,
-        reu: null,
-        advogado: null,
-        jornalista: null,
-        testemunha: null,
-        oficial: null,
-        jurados: [],
-        cartasPromotor: [],
-        cartasAdvogado: [],
-        cartasUsadasProm: new Set(),
-        cartasUsadasAdv: new Set(),
-        segredoTestemunha: '',
-        testemunhaChamada: false,
-        noticiasUsadas: 0,
-        subornoUsado: false,
-        protestoUsado: false,
-        caladasUsadas: 0,
-        temposUsados: 0,
-        ultimoOficialEm: 0,
-        placasPorUser: new Map(),
-        silenciadosAte: new Map(),
-        pombosAte: new Map(),
-        bonusCulpado: 0,
-        bonusInocente: 0,
-        votos: new Map(),
-        timer: null,
-        timerAviso: null,
-        fimAudienciaEm: 0,
-        deps
-    };
+    const [tituloRaw, ...descParts] = textoCarta.split('|');
+    const titulo = (tituloRaw || '').trim();
+    const descricao = descParts.join('|').trim();
 
-    tribunaisAtivos.set(chatId, sessao);
-
-    const listaInic = [...inscritos.values()].map(p => p.nome).join(', ');
-    const abertura = [
-        '⚖️ *GUILTY AS GURI — INSCRIÇÕES ABERTAS (1 minuto)!*',
-        '',
-        `📋 *Acusação:* ${motivo}`,
-        textoCitado ? `📎 *Prova anexada:* "${textoCitado}"` : null,
-        `👥 *Inscritos (${inscritos.size}):* ${listaInic}`,
-        '',
-        '🎲 *Papéis sorteados na hora:* Juiz, Promotor, Réu, Advogado, Jornalista, Testemunha, Oficial de Justiça e Jurados!',
-        '📩 _Cada jogador recebe suas cartas, segredo e comandos direto no PV!_',
-        '',
-        '👉 Mande **`!entrar`** nos próximos **60 segundos** para jogar!',
-        `_(Mínimo 3 • ${nomeCriador} pode adiantar com \`!comecar\` ou cancelar com \`!cancelar\`)_`
-    ].filter(Boolean).join('\n');
-
-    await deps.enviarSeguro(chatId, { text: abertura });
-
-    const sid = sessao.sessionId;
-    sessao.timer = setTimeout(async () => {
-        const atual = tribunaisAtivos.get(chatId);
-        if (!atual || atual.sessionId !== sid || atual.fase !== 'inscricao') return;
-        if (atual.inscritos.size < 3) {
-            tribunaisAtivos.delete(chatId);
-            await deps.enviarSeguro(chatId, {
-                text: `⚖️ *Tribunal cancelado:* entraram apenas *${atual.inscritos.size}* pessoa(s) (mínimo 3).`
-            });
-            return;
-        }
-        sortearPapeis(atual);
-        await iniciarAudiencia(chatId, atual);
-    }, DURACAO_INSCRICAO_MS);
-    if (sessao.timer.unref) sessao.timer.unref();
-}
-
-function sortearPapeis(sessao) {
-    const s = embaralhar([...sessao.inscritos.values()]);
-    sessao.juiz = s[0];
-    sessao.promotor = s[1];
-    sessao.reu = s[2];
-    sessao.advogado = s[3] || null;
-    sessao.jornalista = s[4] || null;
-    sessao.testemunha = s[5] || null;
-    sessao.oficial = s[6] || null;
-    sessao.jurados = s.slice(7);
-}
-
-export async function processarPvTribunal(pvJid, partId, cmd, deps) {
-    const tok = (cmd || '').trim().split(/\s+/)[0];
-    if (!['!meupapel', '!meuscomandos', '!cartas'].includes(tok)) return false;
-
-    const uNorm = norm(partId);
-    for (const sessao of tribunaisAtivos.values()) {
-        if (sessao.fase !== 'audiencia') continue;
-        let papel = obterPapelUsuario(sessao, uNorm);
-        if (!papel && deps.resolverUsuarioCompleto) {
-            try {
-                const { ids } = await deps.resolverUsuarioCompleto(uNorm, sessao.chatId);
-                for (const id of ids) {
-                    papel = obterPapelUsuario(sessao, id);
-                    if (papel) break;
-                }
-            } catch (_) {}
-        }
-        if (papel) {
-            await deps.sock.sendMessage(pvJid, { text: montarTextoPvPapel(sessao, papel) });
-            return true;
-        }
-    }
-    return false;
-}
-
-export async function processarComandoTribunal(msg, chatId, partId, cmd, texto, autorizado, deps) {
-    const sessao = tribunaisAtivos.get(chatId);
-    if (!sessao) return false;
-
-    const cmdLimpo = (cmd || '').trim();
-    const primeiroToken = cmdLimpo.split(/\s+/)[0];
-    const comandosValidos = [
-        '!entrar', '!comecar', '!iniciar', '!cancelar', '!encerrar',
-        '!meupapel', '!meuscomandos', '!cartas', '!caso', '!placar',
-        '!calar', '!descartar', '!chamar', '!tempo', '!martelo',
-        '!carta', '!provar', '!protesto', '!subornar', '!noticia',
-        '!bolinha', '!algemar', '!soltar', '!pombo',
-        '!culpado', '!inocente', '!fuji', '!placa'
-    ];
-    if (!comandosValidos.includes(primeiroToken)) return false;
-
-    const userReal = norm(await deps.resolverJidReal(deps.sock, chatId, partId).catch(() => partId));
-    const nomeUser = await resolveNomeSeguro(deps, chatId, userReal, msg.pushName);
-    const papel = obterPapelUsuario(sessao, userReal);
-
-    // --- FASE INSCRICAO ---
-    if (sessao.fase === 'inscricao') {
-        if (primeiroToken === '!entrar') {
-            if (sessao.inscritos.has(userReal)) {
-                await deps.enviarSeguro(chatId, { text: `ℹ️ *${nomeUser}*, você já está inscrito (${sessao.inscritos.size} na sala).` });
-                return true;
-            }
-            if (sessao.inscritos.size >= 20) {
-                await deps.enviarSeguro(chatId, { text: '⚠️ Sala lotada (máximo 20 jogadores).' });
-                return true;
-            }
-            sessao.inscritos.set(userReal, { id: userReal, nome: nomeUser });
-            await deps.enviarSeguro(chatId, { react: { text: '⚖️', key: msg.key } });
-            return true;
-        }
-
-        if (primeiroToken === '!comecar' || primeiroToken === '!iniciar') {
-            if (userReal !== sessao.criadorId && !autorizado) {
-                await deps.enviarSeguro(chatId, { text: '⚠️ Só quem abriu o tribunal (ou ADM) pode adiantar o início.' });
-                return true;
-            }
-            if (sessao.inscritos.size < 3) {
-                await deps.enviarSeguro(chatId, { text: `⚠️ Mínimo de *3* inscritos para sortear os papéis (atual: ${sessao.inscritos.size}).` });
-                return true;
-            }
-            limparTimers(sessao);
-            sortearPapeis(sessao);
-            await iniciarAudiencia(chatId, sessao);
-            return true;
-        }
-
-        if (primeiroToken === '!cancelar' || primeiroToken === '!encerrar') {
-            if (userReal !== sessao.criadorId && !autorizado) {
-                await deps.enviarSeguro(chatId, { text: '⚠️ Só quem abriu (ou ADM) pode cancelar agora.' });
-                return true;
-            }
-            limparTimers(sessao);
-            tribunaisAtivos.delete(chatId);
-            await deps.enviarSeguro(chatId, { text: '🚫 *Tribunal cancelado antes de começar.*' });
-            return true;
-        }
-        return false;
+    if (!titulo) {
+      await responder(
+        '🃏 Use: `!criarcarta Título | Efeito` (ou no PV do bot pra ninguém ver!).\n' +
+          'Juiz/Host também pode dar pra outro: `!criarcarta @pessoa | Título | Efeito`'
+      );
+      return true;
     }
 
-    // --- FASE AUDIENCIA LIVRE ---
-    if (primeiroToken === '!meupapel' || primeiroToken === '!meuscomandos' || primeiroToken === '!cartas') {
-        const okPv = await enviarPvSeguro(deps, chatId, userReal, montarTextoPvPapel(sessao, papel));
-        if (okPv) {
-            await deps.enviarSeguro(chatId, { react: { text: '📩', key: msg.key } });
-        } else {
-            await deps.enviarSeguro(chatId, { text: `⚠️ *${nomeUser}*, não consegui enviar no seu PV. Mande um "oi" no privado do bot e tente \`!meupapel\` lá!` });
-        }
-        return true;
+    if (!estado.cartas[dono]) estado.cartas[dono] = [];
+    estado.cartas[dono].push({
+      titulo,
+      descricao: descricao || 'Sem descrição adicional.',
+      criadaPor: sender
+    });
+    salvarDB(db);
+
+    let apagou = false;
+    if (botAdmin) {
+      try {
+        await sock.sendMessage(remoteJid, { delete: msg.key });
+        apagou = true;
+      } catch {}
     }
 
-    if (primeiroToken === '!caso' || primeiroToken === '!placar') {
-        const p = calcularPlacar(sessao);
-        const rest = Math.max(0, Math.ceil((sessao.fimAudienciaEm - Date.now()) / 1000));
-        await deps.enviarSeguro(chatId, {
-            text: `⚖️ *PLACAR AO VIVO* (restam ~${rest}s)\n• 🔨 Culpado: *${p.culpado}* | 🛡️ Inocente: *${p.inocente}* | 🤡 Fuji: *${p.fuji}*\n• 👨‍⚖️ Juiz: *${sessao.juiz.nome}* | 🎯 Réu: *${sessao.reu.nome}*\n_(Use \`!meupapel\` para ver seus comandos no PV)_`
-        });
-        return true;
+    await sock.sendMessage(remoteJid, {
+      text:
+        `🃏 Carta registrada na mão de ${tag(dono)}! (Total: ${estado.cartas[dono].length})` +
+        (apagou ? ' _[msg apagada por sigilo]_' : ''),
+      mentions: [dono]
+    });
+    return true;
+  }
+
+  if (cmd === '!minhascartas') {
+    const mao = estado.cartas[sender] || [];
+    if (!mao.length) {
+      await responder('🃏 Você ainda não tem cartas. Crie com `!criarcarta Título | Efeito`.');
+      return true;
     }
+    const lista = mao
+      .map((c, i) => `*${i + 1}. ${c.titulo}*\n   _${c.descricao}_`)
+      .join('\n\n');
 
-    // Checa se usuario esta algemado, calado pelo Juiz ou transformado em Pombo (exceto comandos do Juiz / cancelar)
-    const agora = Date.now();
-    const naoEhJuizCmd = !['!calar', '!descartar', '!chamar', '!tempo', '!martelo', '!encerrar', '!cancelar'].includes(primeiroToken);
-    if (naoEhJuizCmd && papel !== 'juiz') {
-        const pomboAte = sessao.pombosAte.get(userReal) || 0;
-        if (agora < pomboAte) {
-            await deps.enviarSeguro(chatId, { text: `🐦 *${nomeUser}* tentou falar na corte, mas só saiu: _PRUUU PRUUU!_` });
-            return true;
-        }
-        const silenciadoAte = sessao.silenciadosAte.get(userReal) || 0;
-        if (agora < silenciadoAte) {
-            await deps.enviarSeguro(chatId, { text: `🔨 Silêncio, *${nomeUser}*! Você está travado pelo tribunal por mais *${Math.ceil((silenciadoAte - agora) / 1000)}s*!` });
-            return true;
-        }
+    try {
+      await sock.sendMessage(sender, {
+        text: `🃏 *SUAS CARTAS NO TRIBUNAL:*\n\n${lista}\n\nJogue no grupo usando \`!usarcarta <número>\`.`
+      });
+      await responder('📩 Enviei suas cartas no seu PV para ninguém colar!');
+    } catch {
+      await responder(`🃏 *SUAS CARTAS:*\n\n${lista}`);
     }
+    return true;
+  }
 
-    // --- JUIZ (manda em tudo, independente de ser ADM!) ---
-    if (primeiroToken === '!encerrar' || primeiroToken === '!cancelar') {
-        if (papel !== 'juiz' && !autorizado) {
-            await deps.enviarSeguro(chatId, { text: `👨‍⚖️ Só o Juiz *${sessao.juiz.nome}* (ou ADM) pode encerrar.` });
-            return true;
-        }
-        limparTimers(sessao);
-        tribunaisAtivos.delete(chatId);
-        cooldownFim.set(chatId, Date.now());
-        await deps.enviarSeguro(chatId, { text: `🔨 *Audiência encerrada por ${papel === 'juiz' ? `Juiz ${sessao.juiz.nome}` : 'Admin'}!*` });
-        return true;
+  if (cmd === '!vercartas') {
+    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+      await responder('🚫 Apenas o Juiz, Host ou Admin vê a contagem geral de cartas.');
+      return true;
     }
-
-    if (primeiroToken === '!tempo') {
-        if (papel !== 'juiz') {
-            await deps.enviarSeguro(chatId, { text: `👨‍⚖️ Só o Juiz *${sessao.juiz.nome}* pode dar mais tempo!` });
-            return true;
-        }
-        if (sessao.temposUsados >= 2) {
-            await deps.enviarSeguro(chatId, { text: '⚠️ Limite de 2 extensões de tempo atingido.' });
-            return true;
-        }
-        sessao.temposUsados++;
-        const novoRestante = Math.max(10000, sessao.fimAudienciaEm - Date.now()) + 120000;
-        agendarFimAudiencia(chatId, sessao, novoRestante);
-        await deps.enviarSeguro(chatId, { text: `⏱️ *Juiz ${sessao.juiz.nome} deu +2 minutos de audiência!*` });
-        return true;
+    const entradas = Object.entries(estado.cartas).filter(([, arr]) => arr.length > 0);
+    if (!entradas.length) {
+      await responder('🃏 Ninguém criou cartas ainda.');
+      return true;
     }
+    const mencoes = entradas.map(([jid]) => jid);
+    const resumo = entradas
+      .map(([jid, arr]) => `• ${tag(jid)} (${getCargoLabel(estado, jid)}): *${arr.length}* carta(s)`)
+      .join('\n');
+    await sock.sendMessage(remoteJid, {
+      text: `🃏 *CARTAS NAS MÃOS DOS JOGADORES:*\n\n${resumo}`,
+      mentions: mencoes
+    });
+    return true;
+  }
 
-    if (primeiroToken === '!calar') {
-        if (papel !== 'juiz') {
-            await deps.enviarSeguro(chatId, { text: `👨‍⚖️ Só o Juiz *${sessao.juiz.nome}* pode dar martelada de silêncio!` });
-            return true;
-        }
-        if (sessao.caladasUsadas >= 3) {
-            await deps.enviarSeguro(chatId, { text: '⚠️ O Juiz já deu 3 marteladas de silêncio nesta sessão.' });
-            return true;
-        }
-        const ctx = deps.extrairContextInfo(msg);
-        const alvoRaw = ctx?.mentionedJid?.[0] || ctx?.participant;
-        if (!alvoRaw) {
-            await deps.enviarSeguro(chatId, { text: '⚠️ Use: `!calar @pessoa` ou responda a mensagem.' });
-            return true;
-        }
-        const alvoReal = norm(await deps.resolverJidReal(deps.sock, chatId, alvoRaw).catch(() => alvoRaw));
-        const nomeAlvo = await resolveNomeSeguro(deps, chatId, alvoReal);
-        sessao.caladasUsadas++;
-        sessao.silenciadosAte.set(alvoReal, Date.now() + 30000);
-        await deps.enviarSeguro(chatId, { text: `🔨 *ORDEM NO TRIBUNAL!* Juiz *${sessao.juiz.nome}* deu uma martelada em *${nomeAlvo}* (ações travadas por 30s)!` });
-        return true;
+  if (cmd === '!usarcarta') {
+    const mao = estado.cartas[sender] || [];
+    const idx = parseInt(partes[1], 10) - 1;
+    if (!mao.length) {
+      await responder('🃏 Você não tem cartas na mão!');
+      return true;
     }
-
-    if (primeiroToken === '!descartar') {
-        if (papel !== 'juiz') {
-            await deps.enviarSeguro(chatId, { text: `👨‍⚖️ Só o Juiz *${sessao.juiz.nome}* pode descartar provas!` });
-            return true;
-        }
-        if (!sessao.ultimaProva) {
-            await deps.enviarSeguro(chatId, { text: 'ℹ️ Nenhuma prova recente para jogar no lixo.' });
-            return true;
-        }
-        const descartada = sessao.ultimaProva;
-        sessao.ultimaProva = null;
-        await deps.enviarSeguro(chatId, {
-            text: `🗑️ *PROVA DESCARTADA!* Juiz *${sessao.juiz.nome}* jogou fora a prova de ${descartada.autor}: _"${descartada.texto}"_ — "Ridícula!"`
-        });
-        return true;
+    if (Number.isNaN(idx) || idx < 0 || idx >= mao.length) {
+      await responder(`🃏 Informe o número da carta (1 a ${mao.length}). Use \`!minhascartas\` para conferir.`);
+      return true;
     }
+    const [carta] = mao.splice(idx, 1);
+    salvarDB(db);
+    await sock.sendMessage(remoteJid, {
+      text:
+        `🃏 *CARTA JOGADA NA MESA!*\n` +
+        `👤 *Por:* ${tag(sender)} (${getCargoLabel(estado, sender)})\n` +
+        `📛 *Carta:* *${carta.titulo}*\n` +
+        `📜 *Efeito:* ${carta.descricao}`,
+      mentions: [sender]
+    });
+    return true;
+  }
 
-    if (primeiroToken === '!chamar') {
-        if (papel !== 'juiz') {
-            await deps.enviarSeguro(chatId, { text: `👨‍⚖️ Só o Juiz *${sessao.juiz.nome}* pode chamar a Testemunha!` });
-            return true;
-        }
-        if (!sessao.testemunha) {
-            await deps.enviarSeguro(chatId, { text: 'ℹ️ Não há Testemunha sorteada nesta sessão (precisa de 6+ jogadores).' });
-            return true;
-        }
-        sessao.testemunhaChamada = true;
-        await deps.enviarSeguro(chatId, {
-            text: `🗣️ *TESTEMUNHA NO BANCO!* Juiz *${sessao.juiz.nome}* chamou *${sessao.testemunha.nome}* para depor!\n_Promotor e Advogado, interroguem ela agora no chat!_`
-        });
-        return true;
+  if (cmd === '!veredito') {
+    if (!podeJulgar(estado, sender, senderAdmin)) {
+      await responder('🚫 Somente o Juiz pode proferir o veredito!');
+      return true;
     }
-
-    if (primeiroToken === '!martelo') {
-        if (papel !== 'juiz') {
-            await deps.enviarSeguro(chatId, { text: `👨‍⚖️ Só o Juiz *${sessao.juiz.nome}* pode bater o martelo final!` });
-            return true;
-        }
-        const arg = (cmdLimpo.split(/\s+/)[1] || '').toLowerCase();
-        const p = calcularPlacar(sessao);
-        let escolhido = p.vencedor === 'empate' ? 'inocente' : p.vencedor;
-        if (arg === 'culpado' || arg === '1') escolhido = 'culpado';
-        else if (arg === 'inocente' || arg === '2') escolhido = 'inocente';
-        else if (arg === 'fuji' || arg === 'fujinuma' || arg === '3') escolhido = 'fuji';
-        await finalizarSentenca(chatId, sessao, escolhido, false);
-        return true;
+    if (!resto) {
+      await responder('🔨 Escreva a sentença: `!veredito Culpado! Pena: pagar um açaí pro grupo`');
+      return true;
     }
+    const tituloCaso = estado.casoTitulo;
+    delete db.grupos[remoteJid];
+    salvarDB(db);
+    await sock.sendMessage(remoteJid, {
+      text:
+        `🔨 *VEREDITO FINAL PROFERIDO!*\n\n` +
+        `📌 *Caso:* ${tituloCaso}\n` +
+        `⚖️ *Juiz:* ${tag(sender)}\n` +
+        `📜 *Sentença:* ${resto}\n\n` +
+        `_Tribunal encerrado._`,
+      mentions: [sender]
+    });
+    return true;
+  }
 
-    // --- PROMOTOR & ADVOGADO ---
-    if (primeiroToken === '!carta') {
-        if (papel !== 'promotor' && papel !== 'advogado') {
-            await deps.enviarSeguro(chatId, { text: 'ℹ️ Só o Promotor e o Advogado têm cartas de evidência.' });
-            return true;
-        }
-        const idx = parseInt(cmdLimpo.split(/\s+/)[1], 10) - 1;
-        const baralho = papel === 'promotor' ? sessao.cartasPromotor : sessao.cartasAdvogado;
-        const usadas = papel === 'promotor' ? sessao.cartasUsadasProm : sessao.cartasUsadasAdv;
-        if (isNaN(idx) || !baralho[idx]) {
-            await deps.enviarSeguro(chatId, { text: '⚠️ Use `!carta 1`, `!carta 2` ou `!carta 3` (veja suas cartas no PV com `!meupapel`).' });
-            return true;
-        }
-        if (usadas.has(idx)) {
-            await deps.enviarSeguro(chatId, { text: `⚠️ Você já jogou a carta ${idx + 1}!` });
-            return true;
-        }
-        usadas.add(idx);
-        const cartaTxt = baralho[idx];
-        sessao.ultimaProva = { autor: nomeUser, texto: cartaTxt };
-        const titulo = papel === 'promotor' ? `⚔️ *PROVA DA ACUSAÇÃO (${nomeUser}):*` : `🛡️ *PROVA DA DEFESA (${nomeUser}):*`;
-        await deps.enviarSeguro(chatId, { text: `${titulo}\n🃏 _"${cartaTxt}"_` });
-        return true;
-    }
-
-    if (primeiroToken === '!provar') {
-        if (papel !== 'promotor' && papel !== 'advogado') {
-            await deps.enviarSeguro(chatId, { text: 'ℹ️ Só o Promotor e o Advogado podem anexar provas com `!provar`.' });
-            return true;
-        }
-        const arg = String(texto || '').replace(/^!provar\s*/i, '').trim().slice(0, 260);
-        if (!arg) {
-            await deps.enviarSeguro(chatId, { text: '⚠️ Escreva a prova! Ex: `!provar ele deu +4 no UNO sem dó`' });
-            return true;
-        }
-        sessao.ultimaProva = { autor: nomeUser, texto: arg };
-        const titulo = papel === 'promotor' ? `⚔️ *ACUSAÇÃO ANEXA PROVA (${nomeUser}):*` : `🛡️ *DEFESA ANEXA PROVA (${nomeUser}):*`;
-        await deps.enviarSeguro(chatId, { text: `${titulo}\n📄 _"${arg}"_` });
-        return true;
-    }
-
-    if (primeiroToken === '!protesto') {
-        if (papel !== 'advogado') {
-            await deps.enviarSeguro(chatId, { text: sessao.advogado ? `🛡️ Só o Advogado *${sessao.advogado.nome}* pode mandar \`!protesto\`!` : 'ℹ️ Não há Advogado nesta sessão.' });
-            return true;
-        }
-        if (sessao.protestoUsado) {
-            await deps.enviarSeguro(chatId, { text: '⚠️ Você já usou `!protesto` neste julgamento!' });
-            return true;
-        }
-        sessao.protestoUsado = true;
-        await deps.enviarSeguro(chatId, { text: `📣 *PROTESTO!* Advogado *${nomeUser}* anulou *1 voto de Culpado*!` });
-        return true;
-    }
-
-    // --- REU ---
-    if (primeiroToken === '!subornar') {
-        if (papel !== 'reu') {
-            await deps.enviarSeguro(chatId, { text: `🎯 Só o Réu *${sessao.reu.nome}* pode tentar subornar o Juiz!` });
-            return true;
-        }
-        if (sessao.subornoUsado) {
-            await deps.enviarSeguro(chatId, { text: '⚠️ Você já tentou subornar o Juiz neste julgamento!' });
-            return true;
-        }
-        sessao.subornoUsado = true;
-        if (crypto.randomInt(0, 2) === 1) {
-            deps.alterarXpUsuario?.(sessao.reu.id, -15, sessao.reu.nome, deps.lerRanking);
-            deps.alterarXpUsuario?.(sessao.juiz.id, 15, sessao.juiz.nome, deps.lerRanking);
-            sessao.bonusInocente += 2;
-            await deps.enviarSeguro(chatId, {
-                text: `🤫 *PIX MISTERIOSO!* O Juiz *${sessao.juiz.nome}* aceitou 15 XP por baixo dos panos e somou *+2 votos* para Inocente!`
-            });
-        } else {
-            sessao.bonusCulpado += 2;
-            await deps.enviarSeguro(chatId, {
-                text: `🚨 *SUBORNO EXPOSTO!* O Réu *${sessao.reu.nome}* tentou comprar o Juiz *${sessao.juiz.nome}* e levou *+2 votos de Culpado*!`
-            });
-        }
-        return true;
-    }
-
-    // --- JORNALISTA ---
-    if (primeiroToken === '!noticia') {
-        if (papel !== 'jornalista') {
-            await deps.enviarSeguro(chatId, { text: sessao.jornalista ? `📰 Só o Jornalista *${sessao.jornalista.nome}* pode publicar notícias!` : 'ℹ️ Não há Jornalista nesta sessão (precisa de 5+ jogadores).' });
-            return true;
-        }
-        if (sessao.noticiasUsadas >= 3) {
-            await deps.enviarSeguro(chatId, { text: '⚠️ Você já publicou suas 3 notícias urgentes!' });
-            return true;
-        }
-        const arg = String(texto || '').replace(/^!noticia\s*/i, '').trim().slice(0, 220);
-        if (!arg) {
-            await deps.enviarSeguro(chatId, { text: '⚠️ Escreva a manchete! Ex: `!noticia Réu visto fugindo em Rondônia`' });
-            return true;
-        }
-        sessao.noticiasUsadas++;
-        sessao.ultimaProva = { autor: `Jornalista ${nomeUser}`, texto: arg };
-        await deps.enviarSeguro(chatId, {
-            text: `📺 *PLANTÃO URGENTE DOS GURI (${sessao.noticiasUsadas}/3)*\n🗞️ *MANCHETE:* "${arg}"\n_Por ${nomeUser} — Agora vale como prova nos autos!_`
-        });
-        return true;
-    }
-
-    // --- OFICIAL DE JUSTICA ---
-    if (['!bolinha', '!algemar', '!soltar', '!pombo'].includes(primeiroToken)) {
-        if (papel !== 'oficial') {
-            await deps.enviarSeguro(chatId, { text: sessao.oficial ? `🐶 Só o Oficial de Justiça *${sessao.oficial.nome}* tem esse poder!` : 'ℹ️ Não há Oficial de Justiça nesta sessão (precisa de 7+ jogadores).' });
-            return true;
-        }
-        const ctx = deps.extrairContextInfo(msg);
-        const alvoRaw = ctx?.mentionedJid?.[0] || ctx?.participant;
-        if (!alvoRaw) {
-            await deps.enviarSeguro(chatId, { text: `⚠️ Use: \`${primeiroToken} @pessoa\` ou responda a mensagem.` });
-            return true;
-        }
-        const alvoReal = norm(await deps.resolverJidReal(deps.sock, chatId, alvoRaw).catch(() => alvoRaw));
-        const nomeAlvo = await resolveNomeSeguro(deps, chatId, alvoReal);
-
-        if (primeiroToken === '!bolinha') {
-            if (agora - sessao.ultimoOficialEm < 12000) return true;
-            sessao.ultimoOficialEm = agora;
-            await deps.enviarSeguro(chatId, { text: `📄💥 *${nomeUser}* tacou uma bolinha de papel bem na testa de *${nomeAlvo}*!` });
-            return true;
-        }
-
-        if (primeiroToken === '!soltar') {
-            sessao.silenciadosAte.delete(alvoReal);
-            sessao.pombosAte.delete(alvoReal);
-            await deps.enviarSeguro(chatId, { text: `🔓 Oficial *${nomeUser}* soltou *${nomeAlvo}*!` });
-            return true;
-        }
-
-        if (norm(sessao.juiz.id) === alvoReal) {
-            await deps.enviarSeguro(chatId, { text: `🦅 *${nomeUser}* tentou usar \`${primeiroToken}\` no Juiz *${sessao.juiz.nome}* e levou uma martelada de volta!` });
-            return true;
-        }
-
-        if (agora - sessao.ultimoOficialEm < 35000) {
-            await deps.enviarSeguro(chatId, { text: `⏳ Oficial, espere *${Math.ceil((35000 - (agora - sessao.ultimoOficialEm)) / 1000)}s* para usar outra habilidade.` });
-            return true;
-        }
-        sessao.ultimoOficialEm = agora;
-
-        if (primeiroToken === '!algemar') {
-            sessao.silenciadosAte.set(alvoReal, agora + 30000);
-            await deps.enviarSeguro(chatId, { text: `⛓️ *ALGEMADO!* Oficial *${nomeUser}* algemou *${nomeAlvo}* por 30 segundos!` });
-        } else if (primeiroToken === '!pombo') {
-            sessao.pombosAte.set(alvoReal, agora + 30000);
-            await deps.enviarSeguro(chatId, { text: `🪄🐦 *VIROU POMBO!* Oficial *${nomeUser}* transformou *${nomeAlvo}* em pombo por 30 segundos! _Pruuu pruuu!_` });
-        }
-        return true;
-    }
-
-    // --- JURI / GRUPO (AO VIVO) ---
-    if (primeiroToken === '!placa') {
-        const usadasPlaca = sessao.placasPorUser.get(userReal) || 0;
-        if (usadasPlaca >= 2) {
-            await deps.enviarSeguro(chatId, { text: '⚠️ Você já levantou 2 plaquinhas neste julgamento!' });
-            return true;
-        }
-        const frase = String(texto || '').replace(/^!placa\s*/i, '').trim().slice(0, 80);
-        if (!frase) {
-            await deps.enviarSeguro(chatId, { text: '⚠️ Escreva a frase! Ex: `!placa solta o homem juiz`' });
-            return true;
-        }
-        sessao.placasPorUser.set(userReal, usadasPlaca + 1);
-        await deps.enviarSeguro(chatId, { text: `🪧 *PLACA DO JÚRI (${nomeUser}):* _"${frase}"_` });
-        return true;
-    }
-
-    if (['!culpado', '!inocente', '!fuji'].includes(primeiroToken)) {
-        const mapa = { '!culpado': 'culpado', '!inocente': 'inocente', '!fuji': 'fuji' };
-        const opcao = mapa[primeiroToken];
-        const peso = papel === 'jurado' ? 2 : 1;
-        sessao.votos.set(userReal, { opcao, peso, nome: nomeUser });
-        await deps.enviarSeguro(chatId, { react: { text: opcao === 'culpado' ? '🔨' : (opcao === 'inocente' ? '🛡️' : '🤡'), key: msg.key } });
-        return true;
-    }
-
-    return false;
+  return false;
 }
