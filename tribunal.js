@@ -51,52 +51,128 @@ function criarEstadoInicial(hostJid) {
   };
 }
 
-export function extrairTextoMsg(msg) {
-  const m = msg?.message;
-  if (!m) return '';
-  return (
-    m.conversation ||
-    m.extendedTextMessage?.text ||
-    m.imageMessage?.caption ||
-    m.videoMessage?.caption ||
-    ''
-  ).trim();
-}
-
-export function getSenderJid(msg) {
-  return msg?.key?.participant || msg?.key?.remoteJid || '';
-}
-
-function extrairAlvoJid(msg) {
+function extrairCtx(msg, d) {
+  if (typeof d?.extrairContextInfo === 'function') {
+    const c = d.extrairContextInfo(msg);
+    if (c) return c;
+  }
   const m = msg?.message;
   if (!m) return null;
-  const ctx =
+  return (
     m.extendedTextMessage?.contextInfo ||
     m.imageMessage?.contextInfo ||
     m.videoMessage?.contextInfo ||
-    null;
-
-  if (ctx?.mentionedJid?.length) return ctx.mentionedJid[0];
-  if (ctx?.participant) return ctx.participant;
-  return null;
+    m.stickerMessage?.contextInfo ||
+    m.audioMessage?.contextInfo ||
+    m.documentMessage?.contextInfo ||
+    null
+  );
 }
 
 function tag(jid) {
-  return `@${String(jid).split('@')[0]}`;
+  return `@${String(jid || '').split('@')[0].split(':')[0]}`;
 }
 
-function nomePessoa(estado, jid) {
-  return estado?.nomes?.[jid] || tag(jid);
+function limparJidBasico(jid) {
+  if (!jid) return '';
+  return String(jid).replace(/:\d+@/, '@');
 }
 
-function registrarNome(db, estado, msg) {
-  const sender = getSenderJid(msg);
-  if (!sender) return;
-  if (msg.pushName) {
-    estado.nomes[sender] = msg.pushName;
+async function obterMapaGrupo(sock, chatId) {
+  try {
+    const meta = await sock.groupMetadata(chatId);
+    const botNum = sock.user?.id?.split(':')[0]?.split('@')[0];
+    let botAdmin = false;
+    const admins = new Set();
+    const aliasParaCanonico = new Map();
+    const canonicoParaAliases = new Map();
+
+    for (const p of meta.participants || []) {
+      const canon = limparJidBasico(p.phoneNumber || p.id);
+      const lista = [p.id, p.lid, p.phoneNumber, canon].filter(Boolean).map(limparJidBasico);
+      for (const a of lista) {
+        aliasParaCanonico.set(a, canon);
+      }
+      canonicoParaAliases.set(canon, [...new Set(lista)]);
+
+      const isAdm = p.admin === 'admin' || p.admin === 'superadmin';
+      if (isAdm) {
+        for (const a of lista) admins.add(a);
+        if (botNum && lista.some((a) => a.startsWith(`${botNum}@`))) {
+          botAdmin = true;
+        }
+      }
+    }
+
+    return { botAdmin, admins, aliasParaCanonico, canonicoParaAliases };
+  } catch {
+    return {
+      botAdmin: false,
+      admins: new Set(),
+      aliasParaCanonico: new Map(),
+      canonicoParaAliases: new Map()
+    };
   }
-  if (msg.key?.remoteJid?.endsWith('@g.us')) {
-    db.ultimoGrupoUsuario[sender] = msg.key.remoteJid;
+}
+
+function resolverCanonico(jid, mapa) {
+  const limpo = limparJidBasico(jid);
+  if (!limpo) return '';
+  return mapa.aliasParaCanonico.get(limpo) || limpo;
+}
+
+function coletarIdsRemetente(msg, participanteId, mapa) {
+  const brutos = [participanteId, msg?.key?.participant, msg?.key?.participantAlt]
+    .filter(Boolean)
+    .map(limparJidBasico);
+  const conjunto = new Set();
+  for (const b of brutos) {
+    conjunto.add(b);
+    const canon = resolverCanonico(b, mapa);
+    conjunto.add(canon);
+    for (const al of mapa.canonicoParaAliases.get(canon) || []) {
+      conjunto.add(al);
+    }
+  }
+  return conjunto;
+}
+
+function usuarioNaLista(lista, idsSet, mapa) {
+  if (!Array.isArray(lista) || !lista.length) return false;
+  for (const item of lista) {
+    const c = resolverCanonico(item, mapa);
+    if (idsSet.has(limparJidBasico(item)) || idsSet.has(c)) return true;
+  }
+  return false;
+}
+
+function extrairAlvo(msg, d, mapa, apenasMencao = false) {
+  const ctx = extrairCtx(msg, d);
+  if (!ctx) return null;
+  if (ctx.mentionedJid?.length) {
+    return resolverCanonico(ctx.mentionedJid[0], mapa);
+  }
+  if (!apenasMencao && ctx.participant) {
+    return resolverCanonico(ctx.participant, mapa);
+  }
+  return null;
+}
+
+function nomePessoa(estado, jid, d) {
+  if (estado?.nomes?.[jid]) return estado.nomes[jid];
+  if (typeof d?.obterNomeUsuario === 'function') {
+    const n = d.obterNomeUsuario(jid);
+    if (n) return n;
+  }
+  return tag(jid);
+}
+
+function registrarNome(db, estado, msg, canonico, chatId, d) {
+  if (!canonico) return;
+  const nome = msg?.pushName || d?.obterNomeUsuario?.(canonico);
+  if (nome) estado.nomes[canonico] = nome;
+  if (chatId?.endsWith('@g.us')) {
+    db.ultimoGrupoUsuario[canonico] = chatId;
   }
 }
 
@@ -118,32 +194,18 @@ function removerDeTodosCargos(estado, jid) {
   estado.testemunhas = estado.testemunhas.filter((id) => id !== jid);
 }
 
-async function verificarPermissaoGrupo(sock, groupJid, senderJid) {
-  try {
-    const meta = await sock.groupMetadata(groupJid);
-    const botId = sock.user?.id?.split(':')[0];
-    let senderAdmin = false;
-    let botAdmin = false;
+function podeControlarMesa(estado, idsSet, isGroupAdmin, mapa) {
+  if (isGroupAdmin) return true;
+  if (estado.juiz && (idsSet.has(estado.juiz) || idsSet.has(resolverCanonico(estado.juiz, mapa)))) return true;
+  if (estado.host && (idsSet.has(estado.host) || idsSet.has(resolverCanonico(estado.host, mapa)))) return true;
+  return false;
+}
 
-    for (const p of meta.participants || []) {
-      const isAdm = p.admin === 'admin' || p.admin === 'superadmin';
-      if (!isAdm) continue;
-      if (p.id === senderJid) senderAdmin = true;
-      if (botId && p.id.startsWith(botId)) botAdmin = true;
-    }
-    return { senderAdmin, botAdmin };
-  } catch {
-    return { senderAdmin: false, botAdmin: false };
+function podeJulgar(estado, idsSet, isGroupAdmin, mapa) {
+  if (estado.juiz) {
+    return idsSet.has(estado.juiz) || idsSet.has(resolverCanonico(estado.juiz, mapa));
   }
-}
-
-function podeControlarMesa(estado, senderJid, isGroupAdmin) {
-  return isGroupAdmin || estado.juiz === senderJid || estado.host === senderJid;
-}
-
-function podeJulgar(estado, senderJid, isGroupAdmin) {
-  if (estado.juiz) return estado.juiz === senderJid;
-  return isGroupAdmin || estado.host === senderJid;
+  return podeControlarMesa(estado, idsSet, isGroupAdmin, mapa);
 }
 
 function montarPainelMesa(estado) {
@@ -241,42 +303,28 @@ function menuTribunal() {
   ].join('\n');
 }
 
-export async function processarInterceptacaoTribunal(sock, msg) {
-  if (!msg?.message || msg.key?.fromMe) return false;
-  const groupJid = msg.key?.remoteJid;
-  if (!groupJid || !groupJid.endsWith('@g.us')) return false;
+async function verificarBloqueioMensagem(sock, msg, chatId, senderCanon, idsSet, mapa, estado, db, texto, d) {
+  if (!estado || !estado.ativo || msg?.key?.fromMe) return false;
 
-  const db = carregarDB();
-  const estado = db.grupos[groupJid];
-  if (!estado || !estado.ativo) return false;
-
-  const sender = getSenderJid(msg);
-  if (!sender) return false;
-
-  registrarNome(db, estado, msg);
-  salvarDB(db);
-
-  const texto = extrairTextoMsg(msg);
-
-  if (estado.calados.includes(sender)) {
+  if (usuarioNaLista(estado.calados, idsSet, mapa)) {
     try {
-      await sock.sendMessage(groupJid, { delete: msg.key });
+      await sock.sendMessage(chatId, { delete: msg.key });
     } catch (e) {
       console.error('[TRIBUNAL] Falha ao apagar msg de calado:', e.message);
     }
     return true;
   }
 
-  if (estado.pombos.includes(sender)) {
+  if (usuarioNaLista(estado.pombos, idsSet, mapa)) {
     try {
-      await sock.sendMessage(groupJid, { delete: msg.key });
+      await sock.sendMessage(chatId, { delete: msg.key });
     } catch (e) {
       console.error('[TRIBUNAL] Falha ao apagar msg de pombo:', e.message);
     }
-    const nome = nomePessoa(estado, sender);
-    await sock.sendMessage(groupJid, {
-      text: `🕊️ *${nome}* (${tag(sender)}): pruuu pruuu`,
-      mentions: [sender]
+    const nome = nomePessoa(estado, senderCanon, d);
+    await sock.sendMessage(chatId, {
+      text: `🕊️ *${nome}* (${tag(senderCanon)}): pruuu pruuu`,
+      mentions: [senderCanon]
     });
     return true;
   }
@@ -284,25 +332,24 @@ export async function processarInterceptacaoTribunal(sock, msg) {
   if (
     estado.ordemFalaAtiva &&
     estado.comAPalavra &&
-    sender !== estado.comAPalavra &&
-    sender !== estado.juiz
+    !idsSet.has(estado.comAPalavra) &&
+    !idsSet.has(resolverCanonico(estado.comAPalavra, mapa)) &&
+    (!estado.juiz || (!idsSet.has(estado.juiz) && !idsSet.has(resolverCanonico(estado.juiz, mapa))))
   ) {
-    const cmdLower = texto.toLowerCase();
+    const cmdLower = String(texto || '').trim().toLowerCase();
     const excecoes = ['!pedirfala', '!mesa', '!tribunal', '!ordemfala', '!vez', '!livrefala'];
-    const ehExcecao = excecoes.some((ex) => cmdLower.startsWith(ex));
-
-    if (!ehExcecao) {
+    if (!excecoes.some((ex) => cmdLower.startsWith(ex))) {
       try {
-        await sock.sendMessage(groupJid, { delete: msg.key });
+        await sock.sendMessage(chatId, { delete: msg.key });
       } catch {}
       const agora = Date.now();
-      const ultimoAviso = estado.avisoOrdemCooldown[sender] || 0;
+      const ultimoAviso = estado.avisoOrdemCooldown[senderCanon] || 0;
       if (agora - ultimoAviso > 10000) {
-        estado.avisoOrdemCooldown[sender] = agora;
+        estado.avisoOrdemCooldown[senderCanon] = agora;
         salvarDB(db);
-        await sock.sendMessage(groupJid, {
-          text: `🤫 ${tag(sender)}, agora quem fala é ${tag(estado.comAPalavra)} (${getCargoLabel(estado, estado.comAPalavra)}). Use \`!pedirfala\` para entrar na fila.`,
-          mentions: [sender, estado.comAPalavra]
+        await sock.sendMessage(chatId, {
+          text: `🤫 ${tag(senderCanon)}, agora quem fala é ${tag(estado.comAPalavra)} (${getCargoLabel(estado, estado.comAPalavra)}). Use \`!pedirfala\` para entrar na fila.`,
+          mentions: [senderCanon, estado.comAPalavra]
         });
       }
       return true;
@@ -312,22 +359,96 @@ export async function processarInterceptacaoTribunal(sock, msg) {
   return false;
 }
 
-export async function handleTribunalCommand(sock, msg) {
-  if (!msg?.message || msg.key?.fromMe) return false;
+/**
+ * Chamado pelo index.js quando cmd começa com !tribunal
+ */
+export async function executarTribunal(msg, chatId, participanteId, texto, d) {
+  const { sock } = d;
+  const db = carregarDB();
+  const mapa = await obterMapaGrupo(sock, chatId);
+  const senderCanon = resolverCanonico(participanteId, mapa);
+  const idsSet = coletarIdsRemetente(msg, participanteId, mapa);
+  const isGroupAdmin = [...idsSet].some((id) => mapa.admins.has(id));
 
-  const texto = extrairTextoMsg(msg);
-  if (!texto.startsWith('!')) return false;
+  let estado = db.grupos[chatId];
+  if (estado?.ativo) {
+    registrarNome(db, estado, msg, senderCanon, chatId, d);
+    if (await verificarBloqueioMensagem(sock, msg, chatId, senderCanon, idsSet, mapa, estado, db, texto, d)) {
+      salvarDB(db);
+      return;
+    }
+  }
 
-  const remoteJid = msg.key.remoteJid;
-  const sender = getSenderJid(msg);
-  const isGrupo = remoteJid.endsWith('@g.us');
+  const partes = String(texto || '').trim().split(/\s+/);
+  const sub = (partes[1] || '').toLowerCase();
+  const responder = (text, mentions = []) =>
+    sock.sendMessage(chatId, { text, mentions }, { quoted: msg });
 
-  const partes = texto.trim().split(/\s+/);
-  const cmd = partes[0].toLowerCase();
-  const resto = texto.slice(partes[0].length).trim();
+  if (!sub || sub === 'ajuda' || sub === 'menu') {
+    await responder(menuTribunal());
+    return;
+  }
+
+  if (sub === 'abrir' || sub === 'iniciar') {
+    if (estado?.ativo) {
+      await responder('⚖️ Já existe um tribunal aberto neste grupo! Use `!mesa` para ver ou `!tribunal encerrar` para fechar.');
+      return;
+    }
+    estado = criarEstadoInicial(senderCanon);
+    registrarNome(db, estado, msg, senderCanon, chatId, d);
+    db.grupos[chatId] = estado;
+    salvarDB(db);
+    await responder(
+      `⚖️ *TRIBUNAL ABERTO! (Sem limite de tempo)*\n\n` +
+        `1️⃣ Defina o caso: \`!caso Título | Descrição\`\n` +
+        `2️⃣ Escolha quem é quem: \`!juiz @\`, \`!promotor @\`, \`!advogado @\`, \`!reu @\`, \`!testemunha @\`\n` +
+        `3️⃣ Façam suas cartas (no grupo ou no PV): \`!criarcarta Título | Efeito\`\n` +
+        `4️⃣ Veja a mesa organizada a qualquer hora com \`!mesa\``
+    );
+    return;
+  }
+
+  if (sub === 'encerrar' || sub === 'fechar') {
+    if (!estado?.ativo) {
+      await responder('⚖️ Não há nenhum tribunal aberto neste grupo.');
+      return;
+    }
+    if (!podeControlarMesa(estado, idsSet, isGroupAdmin, mapa)) {
+      await responder('🚫 Apenas o Juiz, o Host ou um Admin do grupo pode encerrar o tribunal.');
+      return;
+    }
+    delete db.grupos[chatId];
+    salvarDB(db);
+    await responder('🔨 *Sessão encerrada!* O tribunal foi fechado.');
+    return;
+  }
+
+  if (sub === 'status' || sub === 'mesa') {
+    if (!estado?.ativo) {
+      await responder('⚖️ Nenhum tribunal aberto. Use `!tribunal abrir` para começar.');
+      return;
+    }
+    const { texto: painel, mencoes } = montarPainelMesa(estado);
+    await sock.sendMessage(chatId, { text: painel, mentions: mencoes });
+    return;
+  }
+
+  await responder(menuTribunal());
+}
+
+/**
+ * Chamado pelo index.js para todas as mensagens de grupo
+ */
+export async function processarComandoTribunal(msg, chatId, participanteId, cmd, texto, autorizado, d) {
+  const { sock } = d;
+  const db = carregarDB();
+  let estado = db.grupos[chatId];
+
+  const partes = String(texto || '').trim().split(/\s+/);
+  const comando = (partes[0] || '').toLowerCase();
+  const resto = String(texto || '').trim().slice(partes[0].length).trim();
 
   const comandosTribunal = new Set([
-    '!tribunal',
     '!abrirjulgamento',
     '!fechartribunal',
     '!mesa',
@@ -362,151 +483,56 @@ export async function handleTribunalCommand(sock, msg) {
     '!veredito'
   ]);
 
-  if (!comandosTribunal.has(cmd)) return false;
+  const ehCmdTribunal = comandosTribunal.has(comando);
 
-  const db = carregarDB();
+  // Se não tem tribunal ativo e não é comando do tribunal, sai rápido sem peso
+  if (!estado?.ativo && !ehCmdTribunal) {
+    return false;
+  }
 
-  if (!isGrupo) {
-    const groupJidPV =
-      db.ultimoGrupoUsuario[sender] ||
-      Object.keys(db.grupos).find((g) => db.grupos[g]?.ativo);
+  const mapa = await obterMapaGrupo(sock, chatId);
+  const senderCanon = resolverCanonico(participanteId, mapa);
+  const idsSet = coletarIdsRemetente(msg, participanteId, mapa);
+  const isGroupAdmin = Boolean(autorizado) || [...idsSet].some((id) => mapa.admins.has(id));
 
-    if (!groupJidPV || !db.grupos[groupJidPV]?.ativo) {
-      await sock.sendMessage(remoteJid, {
-        text: '⚖️ Não encontrei nenhum tribunal ativo vinculado a você no momento. Abra um no grupo com `!tribunal abrir`.'
-      });
-      return true;
-    }
-
-    const estado = db.grupos[groupJidPV];
-
-    if (cmd === '!criarcarta' || cmd === '!novacarta') {
-      const [tituloRaw, ...descParts] = resto.split('|');
-      const titulo = (tituloRaw || '').trim();
-      const descricao = descParts.join('|').trim();
-      if (!titulo) {
-        await sock.sendMessage(remoteJid, {
-          text: '🃏 Use: `!criarcarta Nome da Carta | Descrição/efeito`'
-        });
-        return true;
-      }
-      if (!estado.cartas[sender]) estado.cartas[sender] = [];
-      estado.cartas[sender].push({
-        titulo,
-        descricao: descricao || 'Sem descrição adicional.',
-        criadaPor: sender
-      });
+  if (estado?.ativo) {
+    registrarNome(db, estado, msg, senderCanon, chatId, d);
+    if (await verificarBloqueioMensagem(sock, msg, chatId, senderCanon, idsSet, mapa, estado, db, texto, d)) {
       salvarDB(db);
-      await sock.sendMessage(remoteJid, {
-        text: `✅ Carta *${titulo}* criada em segredo na sua mão! (Total: ${estado.cartas[sender].length})`
-      });
       return true;
     }
-
-    if (cmd === '!minhascartas') {
-      const mao = estado.cartas[sender] || [];
-      if (!mao.length) {
-        await sock.sendMessage(remoteJid, { text: '🃏 Você ainda não tem cartas neste tribunal.' });
-        return true;
-      }
-      const lista = mao
-        .map((c, i) => `*${i + 1}. ${c.titulo}*\n   _${c.descricao}_`)
-        .join('\n\n');
-      await sock.sendMessage(remoteJid, {
-        text: `🃏 *SUAS CARTAS NO TRIBUNAL:*\n\n${lista}\n\nPara jogar no grupo, use \`!usarcarta <número>\`.`
-      });
-      return true;
-    }
-
-    await sock.sendMessage(remoteJid, {
-      text: '⚖️ No PV você pode usar `!criarcarta Título | Efeito` e `!minhascartas` em segredo. Os outros comandos são no grupo!'
-    });
-    return true;
+    salvarDB(db);
   }
 
-  let estado = db.grupos[remoteJid];
-  if (estado && msg.pushName) {
-    estado.nomes[sender] = msg.pushName;
-  }
-  db.ultimoGrupoUsuario[sender] = remoteJid;
+  if (!ehCmdTribunal) return false;
 
-  const { senderAdmin, botAdmin } = await verificarPermissaoGrupo(sock, remoteJid, sender);
   const responder = (text, mentions = []) =>
-    sock.sendMessage(remoteJid, { text, mentions }, { quoted: msg });
+    sock.sendMessage(chatId, { text, mentions }, { quoted: msg });
 
-  if (cmd === '!bolinha') {
-    const alvo = extrairAlvoJid(msg);
+  // !bolinha taca em QUALQUER UM, mesmo sem tribunal aberto!
+  if (comando === '!bolinha') {
+    const alvo = extrairAlvo(msg, d, mapa, false);
     if (!alvo) {
       await responder('📄 Marque alguém (`!bolinha @pessoa`) ou responda a mensagem de qualquer um para tacar a bolinha de papel!');
       return true;
     }
     const frases = [
-      `📄💨 ${tag(sender)} amassou uma folha do processo e tacou uma bolinha de papel bem na testa de ${tag(alvo)}!`,
-      `📄🎯 *PLOC!* ${tag(sender)} acertou uma bolinha de papel na orelha de ${tag(alvo)} no meio da audiência!`,
-      `📄💨 ${tag(sender)} jogou uma bolinha de papel em ${tag(alvo)}, mas bateu no ventilador e foi parar na mesa!`,
-      `📄💥 *HEADSHOT!* ${tag(sender)} lançou uma bolinha de papel molhada direto em ${tag(alvo)}!`
+      `📄💨 ${tag(senderCanon)} amassou uma folha do processo e tacou uma bolinha de papel bem na testa de ${tag(alvo)}!`,
+      `📄🎯 *PLOC!* ${tag(senderCanon)} acertou uma bolinha de papel na orelha de ${tag(alvo)} no meio da audiência!`,
+      `📄💨 ${tag(senderCanon)} jogou uma bolinha de papel em ${tag(alvo)}, mas bateu no ventilador e foi parar na mesa!`,
+      `📄💥 *HEADSHOT!* ${tag(senderCanon)} lançou uma bolinha de papel molhada direto em ${tag(alvo)}!`
     ];
     const escolhida = frases[Math.floor(Math.random() * frases.length)];
-    await sock.sendMessage(remoteJid, { text: escolhida, mentions: [sender, alvo] });
+    await sock.sendMessage(chatId, { text: escolhida, mentions: [senderCanon, alvo] });
     return true;
   }
 
-  if (cmd === '!tribunal' || cmd === '!abrirjulgamento' || cmd === '!fechartribunal') {
-    const sub = cmd === '!abrirjulgamento'
-      ? 'abrir'
-      : cmd === '!fechartribunal'
-      ? 'encerrar'
-      : (partes[1] || '').toLowerCase();
-
-    if (!sub || sub === 'ajuda' || sub === 'menu') {
-      await responder(menuTribunal());
-      return true;
-    }
-
-    if (sub === 'abrir' || sub === 'iniciar') {
-      if (estado?.ativo) {
-        await responder('⚖️ Já existe um tribunal aberto neste grupo! Use `!mesa` para ver ou `!tribunal encerrar` para fechar.');
-        return true;
-      }
-      db.grupos[remoteJid] = criarEstadoInicial(sender);
-      if (msg.pushName) db.grupos[remoteJid].nomes[sender] = msg.pushName;
-      salvarDB(db);
-      await responder(
-        `⚖️ *TRIBUNAL ABERTO! (Sem limite de tempo)*\n\n` +
-          `1️⃣ Defina o caso: \`!caso Título | Descrição\`\n` +
-          `2️⃣ Escolha quem é quem: \`!juiz @\`, \`!promotor @\`, \`!advogado @\`, \`!reu @\`, \`!testemunha @\`\n` +
-          `3️⃣ Façam suas cartas (no grupo ou no PV): \`!criarcarta Título | Efeito\`\n` +
-          `4️⃣ Veja a mesa organizada a qualquer hora com \`!mesa\``
-      );
-      return true;
-    }
-
-    if (sub === 'encerrar' || sub === 'fechar') {
-      if (!estado?.ativo) {
-        await responder('⚖️ Não há nenhum tribunal aberto neste grupo.');
-        return true;
-      }
-      if (!podeControlarMesa(estado, sender, senderAdmin)) {
-        await responder('🚫 Apenas o Juiz, o Host ou um Admin do grupo pode encerrar o tribunal.');
-        return true;
-      }
-      delete db.grupos[remoteJid];
-      salvarDB(db);
-      await responder('🔨 *Sessão encerrada!* O tribunal foi fechado.');
-      return true;
-    }
-
-    if (sub === 'status') {
-      if (!estado?.ativo) {
-        await responder('⚖️ Nenhum tribunal aberto. Use `!tribunal abrir` para começar.');
-        return true;
-      }
-      const { texto: painel, mencoes } = montarPainelMesa(estado);
-      await sock.sendMessage(remoteJid, { text: painel, mentions: mencoes });
-      return true;
-    }
-
-    await responder(menuTribunal());
+  if (comando === '!abrirjulgamento') {
+    await executarTribunal(msg, chatId, participanteId, '!tribunal abrir', d);
+    return true;
+  }
+  if (comando === '!fechartribunal') {
+    await executarTribunal(msg, chatId, participanteId, '!tribunal encerrar', d);
     return true;
   }
 
@@ -515,13 +541,13 @@ export async function handleTribunalCommand(sock, msg) {
     return true;
   }
 
-  if (cmd === '!mesa' || cmd === '!elenco') {
+  if (comando === '!mesa' || comando === '!elenco') {
     const { texto: painel, mencoes } = montarPainelMesa(estado);
-    await sock.sendMessage(remoteJid, { text: painel, mentions: mencoes });
+    await sock.sendMessage(chatId, { text: painel, mentions: mencoes });
     return true;
   }
 
-  if (cmd === '!caso') {
+  if (comando === '!caso') {
     if (!resto) {
       await responder('📌 Use: `!caso Título do Caso | Descrição opcional`');
       return true;
@@ -537,8 +563,8 @@ export async function handleTribunalCommand(sock, msg) {
     return true;
   }
 
-  if (cmd === '!fase') {
-    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+  if (comando === '!fase') {
+    if (!podeControlarMesa(estado, idsSet, isGroupAdmin, mapa)) {
       await responder('🚫 Apenas o Juiz, Host ou Admin pode mudar a fase.');
       return true;
     }
@@ -552,22 +578,22 @@ export async function handleTribunalCommand(sock, msg) {
     return true;
   }
 
-  if (['!juiz', '!promotor', '!advogado', '!reu', '!testemunha', '!removercargo'].includes(cmd)) {
-    const alvo = extrairAlvoJid(msg);
+  if (['!juiz', '!promotor', '!advogado', '!reu', '!testemunha', '!removercargo'].includes(comando)) {
+    const alvo = extrairAlvo(msg, d, mapa, false);
     if (!alvo) {
-      await responder(`🎭 Marque a pessoa (\`${cmd} @alguem\`) ou responda uma mensagem dela.`);
+      await responder(`🎭 Marque a pessoa (\`${comando} @alguem\`) ou responda uma mensagem dela.`);
       return true;
     }
 
     removerDeTodosCargos(estado, alvo);
 
-    if (cmd === '!removercargo') {
+    if (comando === '!removercargo') {
       salvarDB(db);
       await responder(`✅ ${tag(alvo)} foi removido(a) dos cargos e voltou para a plateia.`, [alvo]);
       return true;
     }
 
-    const mapa = {
+    const mapaCargos = {
       '!juiz': ['⚖️ Juiz', () => (estado.juiz = alvo)],
       '!promotor': ['⚔️ Promotor(a)', () => estado.promotores.push(alvo)],
       '!advogado': ['🛡️ Advogado(a)', () => estado.advogados.push(alvo)],
@@ -575,35 +601,35 @@ export async function handleTribunalCommand(sock, msg) {
       '!testemunha': ['👁️ Testemunha', () => estado.testemunhas.push(alvo)]
     };
 
-    const [nomeCargo, aplicar] = mapa[cmd];
+    const [nomeCargo, aplicar] = mapaCargos[comando];
     aplicar();
     salvarDB(db);
-    await sock.sendMessage(remoteJid, {
+    await sock.sendMessage(chatId, {
       text: `🎭 *Cargo definido!* ${tag(alvo)} agora é *${nomeCargo}*.`,
       mentions: [alvo]
     });
     return true;
   }
 
-  if (cmd === '!pedirfala') {
-    if (!estado.filaFala.includes(sender)) {
-      estado.filaFala.push(sender);
+  if (comando === '!pedirfala') {
+    if (!estado.filaFala.includes(senderCanon)) {
+      estado.filaFala.push(senderCanon);
       salvarDB(db);
     }
-    const pos = estado.filaFala.indexOf(sender) + 1;
-    await sock.sendMessage(remoteJid, {
-      text: `🙋 ${tag(sender)} (${getCargoLabel(estado, sender)}) entrou na fila de fala na posição *#${pos}*.`,
-      mentions: [sender]
+    const pos = estado.filaFala.indexOf(senderCanon) + 1;
+    await sock.sendMessage(chatId, {
+      text: `🙋 ${tag(senderCanon)} (${getCargoLabel(estado, senderCanon)}) entrou na fila de fala na posição *#${pos}*.`,
+      mentions: [senderCanon]
     });
     return true;
   }
 
-  if (cmd === '!vez') {
-    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+  if (comando === '!vez') {
+    if (!podeControlarMesa(estado, idsSet, isGroupAdmin, mapa)) {
       await responder('🚫 Apenas o Juiz, Host ou Admin organiza quem fala.');
       return true;
     }
-    let alvo = extrairAlvoJid(msg);
+    let alvo = extrairAlvo(msg, d, mapa, false);
     if (!alvo) {
       alvo = estado.filaFala.shift() || null;
     } else {
@@ -617,7 +643,7 @@ export async function handleTribunalCommand(sock, msg) {
 
     estado.comAPalavra = alvo;
     salvarDB(db);
-    await sock.sendMessage(remoteJid, {
+    await sock.sendMessage(chatId, {
       text:
         `🎙️ *COM A PALAVRA AGORA:*\n` +
         `👤 ${tag(alvo)}\n` +
@@ -627,8 +653,8 @@ export async function handleTribunalCommand(sock, msg) {
     return true;
   }
 
-  if (cmd === '!livrefala') {
-    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+  if (comando === '!livrefala') {
+    if (!podeControlarMesa(estado, idsSet, isGroupAdmin, mapa)) {
       await responder('🚫 Apenas o Juiz, Host ou Admin pode liberar a fala.');
       return true;
     }
@@ -638,8 +664,8 @@ export async function handleTribunalCommand(sock, msg) {
     return true;
   }
 
-  if (cmd === '!ordemfala') {
-    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+  if (comando === '!ordemfala') {
+    if (!podeControlarMesa(estado, idsSet, isGroupAdmin, mapa)) {
       await responder('🚫 Apenas o Juiz, Host ou Admin altera a ordem de fala.');
       return true;
     }
@@ -652,36 +678,36 @@ export async function handleTribunalCommand(sock, msg) {
     await responder(
       estado.ordemFalaAtiva
         ? '🔒 *Modo Ordem de Fala ATIVADO!* Só o Juiz e quem estiver com `!vez` podem mandar mensagem (o bot apaga as outras).' +
-            (!botAdmin ? '\n⚠️ _Atenção: dê admin ao bot para ele conseguir apagar mensagens._' : '')
+            (!mapa.botAdmin ? '\n⚠️ _Atenção: dê admin ao bot para ele conseguir apagar mensagens._' : '')
         : '🔓 *Modo Ordem de Fala DESATIVADO!* Todos podem falar livremente (exceto quem estiver com `!calar` ou `!pombo`).'
     );
     return true;
   }
 
-  if (cmd === '!calar' || cmd === '!descalar') {
-    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+  if (comando === '!calar' || comando === '!descalar') {
+    if (!podeControlarMesa(estado, idsSet, isGroupAdmin, mapa)) {
       await responder('🚫 Apenas o Juiz, Host ou Admin pode usar esse comando.');
       return true;
     }
-    const alvo = extrairAlvoJid(msg);
+    const alvo = extrairAlvo(msg, d, mapa, false);
     if (!alvo) {
-      await responder(`🔇 Marque alguém (\`${cmd} @pessoa\`) ou responda a mensagem dela.`);
+      await responder(`🔇 Marque alguém (\`${comando} @pessoa\`) ou responda a mensagem dela.`);
       return true;
     }
 
-    if (cmd === '!calar') {
+    if (comando === '!calar') {
       if (!estado.calados.includes(alvo)) estado.calados.push(alvo);
       salvarDB(db);
-      await sock.sendMessage(remoteJid, {
+      await sock.sendMessage(chatId, {
         text:
           `🔇 *ORDEM DE SILÊNCIO!* ${tag(alvo)} foi calado(a). Qualquer mensagem enviada será apagada até \`!descalar\`.` +
-          (!botAdmin ? '\n⚠️ _O bot precisa ser Admin do grupo para apagar mensagens!_' : ''),
+          (!mapa.botAdmin ? '\n⚠️ _O bot precisa ser Admin do grupo para apagar mensagens!_' : ''),
         mentions: [alvo]
       });
     } else {
       estado.calados = estado.calados.filter((id) => id !== alvo);
       salvarDB(db);
-      await sock.sendMessage(remoteJid, {
+      await sock.sendMessage(chatId, {
         text: `🔊 ${tag(alvo)} teve a voz devolvida!`,
         mentions: [alvo]
       });
@@ -689,30 +715,30 @@ export async function handleTribunalCommand(sock, msg) {
     return true;
   }
 
-  if (cmd === '!pombo' || cmd === '!despombo') {
-    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+  if (comando === '!pombo' || comando === '!despombo') {
+    if (!podeControlarMesa(estado, idsSet, isGroupAdmin, mapa)) {
       await responder('🚫 Apenas o Juiz, Host ou Admin pode usar esse comando.');
       return true;
     }
-    const alvo = extrairAlvoJid(msg);
+    const alvo = extrairAlvo(msg, d, mapa, false);
     if (!alvo) {
-      await responder(`🕊️ Marque alguém (\`${cmd} @pessoa\`) ou responda a mensagem dela.`);
+      await responder(`🕊️ Marque alguém (\`${comando} @pessoa\`) ou responda a mensagem dela.`);
       return true;
     }
 
-    if (cmd === '!pombo') {
+    if (comando === '!pombo') {
       if (!estado.pombos.includes(alvo)) estado.pombos.push(alvo);
       salvarDB(db);
-      await sock.sendMessage(remoteJid, {
+      await sock.sendMessage(chatId, {
         text:
           `🕊️ *PRUUU PRUUU!* ${tag(alvo)} virou um pombo! Tudo que mandar será apagado e virará "pruuu pruuu".` +
-          (!botAdmin ? '\n⚠️ _O bot precisa ser Admin do grupo para apagar a mensagem original!_' : ''),
+          (!mapa.botAdmin ? '\n⚠️ _O bot precisa ser Admin do grupo para apagar a mensagem original!_' : ''),
         mentions: [alvo]
       });
     } else {
       estado.pombos = estado.pombos.filter((id) => id !== alvo);
       salvarDB(db);
-      await sock.sendMessage(remoteJid, {
+      await sock.sendMessage(chatId, {
         text: `🧑 ${tag(alvo)} voltou a ser humano!`,
         mentions: [alvo]
       });
@@ -720,12 +746,12 @@ export async function handleTribunalCommand(sock, msg) {
     return true;
   }
 
-  if (cmd === '!subornar') {
+  if (comando === '!subornar') {
     if (!estado.juiz) {
       await responder('⚖️ Ainda não há um `!juiz` definido para receber o suborno!');
       return true;
     }
-    if (sender === estado.juiz) {
+    if (idsSet.has(estado.juiz) || idsSet.has(resolverCanonico(estado.juiz, mapa))) {
       await responder('⚖️ Você é o Juiz! Não dá pra subornar a si mesmo.');
       return true;
     }
@@ -734,22 +760,22 @@ export async function handleTribunalCommand(sock, msg) {
       await responder('💰 Escreva o que está oferecendo: `!subornar R$ 500 no pix e um cafezinho`');
       return true;
     }
-    estado.subornoPendente = { de: sender, oferta };
+    estado.subornoPendente = { de: senderCanon, oferta };
     salvarDB(db);
-    await sock.sendMessage(remoteJid, {
+    await sock.sendMessage(chatId, {
       text:
         `💼 *PROPOSTA DE SUBORNO NA MESA!*\n` +
-        `• *De:* ${tag(sender)} (${getCargoLabel(estado, sender)})\n` +
+        `• *De:* ${tag(senderCanon)} (${getCargoLabel(estado, senderCanon)})\n` +
         `• *Para:* ${tag(estado.juiz)} (⚖️ Juiz)\n` +
         `• *Oferta:* "${oferta}"\n\n` +
         `⚖️ ${tag(estado.juiz)}, você escolhe: mande \`!aceitar\` ou \`!recusar\`.`,
-      mentions: [sender, estado.juiz]
+      mentions: [senderCanon, estado.juiz]
     });
     return true;
   }
 
-  if (['!aceitar', '!aceitarsuborno', '!recusar', '!recusarsuborno'].includes(cmd)) {
-    if (!podeJulgar(estado, sender, senderAdmin)) {
+  if (['!aceitar', '!aceitarsuborno', '!recusar', '!recusarsuborno'].includes(comando)) {
+    if (!podeJulgar(estado, idsSet, isGroupAdmin, mapa)) {
       await responder('🚫 Quem decide se compra ou não o suborno é somente o *Juiz*!');
       return true;
     }
@@ -761,27 +787,27 @@ export async function handleTribunalCommand(sock, msg) {
     estado.subornoPendente = null;
     salvarDB(db);
 
-    if (cmd.startsWith('!aceitar')) {
-      await sock.sendMessage(remoteJid, {
-        text: `🤑 *SUBORNO ACEITO!* O Juiz ${tag(sender)} comprou a proposta de ${tag(de)} ("${oferta}")!`,
-        mentions: [sender, de]
+    if (comando.startsWith('!aceitar')) {
+      await sock.sendMessage(chatId, {
+        text: `🤑 *SUBORNO ACEITO!* O Juiz ${tag(senderCanon)} comprou a proposta de ${tag(de)} ("${oferta}")!`,
+        mentions: [senderCanon, de]
       });
     } else {
-      await sock.sendMessage(remoteJid, {
-        text: `⚖️ *SUBORNO RECUSADO!* O Juiz ${tag(sender)} rejeitou a tentativa de ${tag(de)} ("${oferta}")!`,
-        mentions: [sender, de]
+      await sock.sendMessage(chatId, {
+        text: `⚖️ *SUBORNO RECUSADO!* O Juiz ${tag(senderCanon)} rejeitou a tentativa de ${tag(de)} ("${oferta}")!`,
+        mentions: [senderCanon, de]
       });
     }
     return true;
   }
 
-  if (cmd === '!criarcarta' || cmd === '!novacarta') {
-    const alvo = extrairAlvoJid(msg);
-    let dono = sender;
+  if (comando === '!criarcarta' || comando === '!novacarta') {
+    const alvoMencionado = extrairAlvo(msg, d, mapa, true);
+    let dono = senderCanon;
     let textoCarta = resto;
 
-    if (alvo && podeControlarMesa(estado, sender, senderAdmin)) {
-      dono = alvo;
+    if (alvoMencionado && podeControlarMesa(estado, idsSet, isGroupAdmin, mapa)) {
+      dono = alvoMencionado;
       textoCarta = textoCarta.replace(/@\d+/g, '').replace(/^\s*\|/, '').trim();
     }
 
@@ -801,19 +827,19 @@ export async function handleTribunalCommand(sock, msg) {
     estado.cartas[dono].push({
       titulo,
       descricao: descricao || 'Sem descrição adicional.',
-      criadaPor: sender
+      criadaPor: senderCanon
     });
     salvarDB(db);
 
     let apagou = false;
-    if (botAdmin) {
+    if (mapa.botAdmin) {
       try {
-        await sock.sendMessage(remoteJid, { delete: msg.key });
+        await sock.sendMessage(chatId, { delete: msg.key });
         apagou = true;
       } catch {}
     }
 
-    await sock.sendMessage(remoteJid, {
+    await sock.sendMessage(chatId, {
       text:
         `🃏 Carta registrada na mão de ${tag(dono)}! (Total: ${estado.cartas[dono].length})` +
         (apagou ? ' _[msg apagada por sigilo]_' : ''),
@@ -822,8 +848,8 @@ export async function handleTribunalCommand(sock, msg) {
     return true;
   }
 
-  if (cmd === '!minhascartas') {
-    const mao = estado.cartas[sender] || [];
+  if (comando === '!minhascartas') {
+    const mao = estado.cartas[senderCanon] || [];
     if (!mao.length) {
       await responder('🃏 Você ainda não tem cartas. Crie com `!criarcarta Título | Efeito`.');
       return true;
@@ -833,7 +859,7 @@ export async function handleTribunalCommand(sock, msg) {
       .join('\n\n');
 
     try {
-      await sock.sendMessage(sender, {
+      await sock.sendMessage(senderCanon, {
         text: `🃏 *SUAS CARTAS NO TRIBUNAL:*\n\n${lista}\n\nJogue no grupo usando \`!usarcarta <número>\`.`
       });
       await responder('📩 Enviei suas cartas no seu PV para ninguém colar!');
@@ -843,8 +869,8 @@ export async function handleTribunalCommand(sock, msg) {
     return true;
   }
 
-  if (cmd === '!vercartas') {
-    if (!podeControlarMesa(estado, sender, senderAdmin)) {
+  if (comando === '!vercartas') {
+    if (!podeControlarMesa(estado, idsSet, isGroupAdmin, mapa)) {
       await responder('🚫 Apenas o Juiz, Host ou Admin vê a contagem geral de cartas.');
       return true;
     }
@@ -857,15 +883,15 @@ export async function handleTribunalCommand(sock, msg) {
     const resumo = entradas
       .map(([jid, arr]) => `• ${tag(jid)} (${getCargoLabel(estado, jid)}): *${arr.length}* carta(s)`)
       .join('\n');
-    await sock.sendMessage(remoteJid, {
+    await sock.sendMessage(chatId, {
       text: `🃏 *CARTAS NAS MÃOS DOS JOGADORES:*\n\n${resumo}`,
       mentions: mencoes
     });
     return true;
   }
 
-  if (cmd === '!usarcarta') {
-    const mao = estado.cartas[sender] || [];
+  if (comando === '!usarcarta') {
+    const mao = estado.cartas[senderCanon] || [];
     const idx = parseInt(partes[1], 10) - 1;
     if (!mao.length) {
       await responder('🃏 Você não tem cartas na mão!');
@@ -877,19 +903,19 @@ export async function handleTribunalCommand(sock, msg) {
     }
     const [carta] = mao.splice(idx, 1);
     salvarDB(db);
-    await sock.sendMessage(remoteJid, {
+    await sock.sendMessage(chatId, {
       text:
         `🃏 *CARTA JOGADA NA MESA!*\n` +
-        `👤 *Por:* ${tag(sender)} (${getCargoLabel(estado, sender)})\n` +
+        `👤 *Por:* ${tag(senderCanon)} (${getCargoLabel(estado, senderCanon)})\n` +
         `📛 *Carta:* *${carta.titulo}*\n` +
         `📜 *Efeito:* ${carta.descricao}`,
-      mentions: [sender]
+      mentions: [senderCanon]
     });
     return true;
   }
 
-  if (cmd === '!veredito') {
-    if (!podeJulgar(estado, sender, senderAdmin)) {
+  if (comando === '!veredito') {
+    if (!podeJulgar(estado, idsSet, isGroupAdmin, mapa)) {
       await responder('🚫 Somente o Juiz pode proferir o veredito!');
       return true;
     }
@@ -898,16 +924,94 @@ export async function handleTribunalCommand(sock, msg) {
       return true;
     }
     const tituloCaso = estado.casoTitulo;
-    delete db.grupos[remoteJid];
+    delete db.grupos[chatId];
     salvarDB(db);
-    await sock.sendMessage(remoteJid, {
+    await sock.sendMessage(chatId, {
       text:
         `🔨 *VEREDITO FINAL PROFERIDO!*\n\n` +
         `📌 *Caso:* ${tituloCaso}\n` +
-        `⚖️ *Juiz:* ${tag(sender)}\n` +
+        `⚖️ *Juiz:* ${tag(senderCanon)}\n` +
         `📜 *Sentença:* ${resto}\n\n` +
         `_Tribunal encerrado._`,
-      mentions: [sender]
+      mentions: [senderCanon]
+    });
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Chamado pelo index.js no PV (!ehGrupo)
+ */
+export async function processarPvTribunal(chatId, participanteId, cmd, d) {
+  const { sock } = d;
+  const texto = String(cmd || '').trim();
+  if (!texto.startsWith('!')) return false;
+
+  const partes = texto.split(/\s+/);
+  const comando = partes[0].toLowerCase();
+  const resto = texto.slice(partes[0].length).trim();
+
+  if (!['!criarcarta', '!novacarta', '!minhascartas', '!tribunal'].includes(comando)) {
+    return false;
+  }
+
+  if (comando === '!tribunal') {
+    await sock.sendMessage(chatId, { text: menuTribunal() });
+    return true;
+  }
+
+  const db = carregarDB();
+  const senderCanon = limparJidBasico(participanteId || chatId);
+
+  const groupJidPV =
+    db.ultimoGrupoUsuario[senderCanon] ||
+    Object.keys(db.grupos).find((g) => db.grupos[g]?.ativo);
+
+  if (!groupJidPV || !db.grupos[groupJidPV]?.ativo) {
+    await sock.sendMessage(chatId, {
+      text: '⚖️ Não encontrei nenhum tribunal ativo vinculado a você. Abra um no grupo com `!tribunal abrir`.'
+    });
+    return true;
+  }
+
+  const estado = db.grupos[groupJidPV];
+
+  if (comando === '!criarcarta' || comando === '!novacarta') {
+    const [tituloRaw, ...descParts] = resto.split('|');
+    const titulo = (tituloRaw || '').trim();
+    const descricao = descParts.join('|').trim();
+    if (!titulo) {
+      await sock.sendMessage(chatId, {
+        text: '🃏 Use: `!criarcarta nome da carta | descrição ou efeito`'
+      });
+      return true;
+    }
+    if (!estado.cartas[senderCanon]) estado.cartas[senderCanon] = [];
+    estado.cartas[senderCanon].push({
+      titulo,
+      descricao: descricao || 'Sem descrição adicional.',
+      criadaPor: senderCanon
+    });
+    salvarDB(db);
+    await sock.sendMessage(chatId, {
+      text: `✅ Carta *${titulo}* criada em segredo na sua mão! (Total: ${estado.cartas[senderCanon].length})`
+    });
+    return true;
+  }
+
+  if (comando === '!minhascartas') {
+    const mao = estado.cartas[senderCanon] || [];
+    if (!mao.length) {
+      await sock.sendMessage(chatId, { text: '🃏 Você ainda não tem cartas neste tribunal.' });
+      return true;
+    }
+    const lista = mao
+      .map((c, i) => `*${i + 1}. ${c.titulo}*\n   _${c.descricao}_`)
+      .join('\n\n');
+    await sock.sendMessage(chatId, {
+      text: `🃏 *SUAS CARTAS NO TRIBUNAL:*\n\n${lista}\n\nNo grupo, use \`!usarcarta <número>\`.`
     });
     return true;
   }
