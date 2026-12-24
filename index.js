@@ -2818,6 +2818,36 @@ async function iniciarBot() {
             return;
         }
 
+        if (ehGrupo) {
+            const _textoEco = typeof texto !== 'undefined' ? texto : (typeof body !== 'undefined' ? body : cmd);
+            const _baseEco = _textoEco.trim().split(/\s+/)[0].toLowerCase();
+            const _ecoTratado = await processarComandosEconomia({
+                cmd, textoOriginal: _textoEco,
+                chatId, participanteId, nomeContato, msg,
+                sock, enviarSeguro, extrairContextInfo, resolverJidReal, cooldownPublico, autorizado
+            });
+            if (_ecoTratado) {
+                try {
+                    const _evMissao = {};
+                    if (['!daily', '!diario'].includes(_baseEco)) _evMissao.daily = 1;
+                    else if (['!pix', '!transferir', '!pagar'].includes(_baseEco)) _evMissao.pix = 1;
+                    else if (['!comprar', '!buy'].includes(_baseEco)) _evMissao.compra = 1;
+                    else if (['!saldo', '!carteira', '!gc', '!coins', '!guricoins'].includes(_baseEco)) _evMissao.consulta = 1;
+                    if (Object.keys(_evMissao).length > 0) {
+                        const _rEcoM = registrarProgressoMissao(participanteId, nomeContato, _evMissao);
+                        if (_rEcoM.fechouTodas4Agora) {
+                            const _cEm = lerConquistas();
+                            if (darConquista(_cEm, participanteId, 'mestre_missoes')) {
+                                salvarConquistas(_cEm, false);
+                                await notificarNovasConquistas(chatId, participanteId, ['mestre_missoes']).catch(() => {});
+                            }
+                        }
+                    }
+                } catch (_) {}
+                return;
+            }
+        }
+
         if (ehGrupo && (cmd === '!patente' || cmd.startsWith('!patente ') || cmd === '!level' || cmd === '!nivel' || cmd === '!lvl')) {
             const aLv = Date.now(), kLv = `${chatId}_${participanteId}_lvl`;
             if (!autorizado && aLv - (cooldownPublico.get(kLv) || 0) < 8000) return;
