@@ -4407,6 +4407,46 @@ async function iniciarBot() {
                     const temBoostPessoal = usuarioTemBoost2xAtivo(participanteId);
                     const multAtivo = (naHoraDourada || noUltimoAto || naRelampago || noModoResenha || temBoostPessoal) ? 2 : 1;
                     rk.usuarios[participanteId].mensagens += multAtivo;
+                    try { registrarMensagemGuriCoin(participanteId, nomeContato); } catch (_) {}
+                    try {
+                        const _dbPm = lerPatoMissoes();
+                        const _ressuscitou = Boolean(_dbPm.ultimaMsgGrupoTs && (Date.now() - _dbPm.ultimaMsgGrupoTs >= 10 * 60 * 1000));
+                        _dbPm.ultimaMsgGrupoTs = Date.now();
+                        salvarPatoMissoes(_dbPm);
+                        const _baseM = extrairMensagemBase(msg) || msg?.message || {};
+                        const _ctxM = extrairContextInfo(msg);
+                        const _temAudio = Boolean(_baseM.audioMessage);
+                        const _temMidia = Boolean(_baseM.imageMessage || _baseM.videoMessage);
+                        const _temMencao = Array.isArray(_ctxM?.mentionedJid) && _ctxM.mentionedJid.length > 0 ? 1 : 0;
+                        const _temReply = _ctxM?.stanzaId ? 1 : 0;
+                        const _resM = registrarProgressoMissao(participanteId, nomeContato, {
+                            msgs: 1,
+                            is2x: multAtivo > 1,
+                            ressuscitar: _ressuscitou ? 1 : 0,
+                            audio: _temAudio ? 1 : 0,
+                            midia: _temMidia ? 1 : 0,
+                            mencao: _temMencao,
+                            replyEnviado: _temReply
+                        });
+                        if (_ctxM?.participant && _ctxM.participant !== participanteId) {
+                            const _autorResp = await resolverJidReal(sock, chatId, _ctxM.participant).catch(() => _ctxM.participant);
+                            const _resAutor = registrarProgressoMissao(_autorResp, '', { replyRecebido: 1 });
+                            if (_resAutor.fechouTodas4Agora) {
+                                const _cA = lerConquistas();
+                                if (darConquista(_cA, _autorResp, 'mestre_missoes')) {
+                                    salvarConquistas(_cA, false);
+                                    await notificarNovasConquistas(chatId, _autorResp, ['mestre_missoes']).catch(() => {});
+                                }
+                            }
+                        }
+                        if (_resM.fechouTodas4Agora) {
+                            const _cM = lerConquistas();
+                            if (darConquista(_cM, participanteId, 'mestre_missoes')) {
+                                salvarConquistas(_cM, false);
+                                await notificarNovasConquistas(chatId, participanteId, ['mestre_missoes']).catch(() => {});
+                            }
+                        }
+                    } catch (_) {}
                     registrarMensagemGuriCoin(participanteId, nomeContato);
                     if (!rk.historico) rk.historico = {};
                     rk.historico[participanteId] = Math.max(rk.historico[participanteId] || 0, rk.usuarios[participanteId].mensagens - multAtivo) + multAtivo;
