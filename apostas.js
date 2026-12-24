@@ -239,22 +239,24 @@ export async function processarComandosApostas({
     // 2. APOSTAS PVP ESTILO LORITTA (!apostar @pessoa <valor>, !coinflip, !ppt)
     // =========================================================================
     if (['!apostar', '!bet', '!duelo', '!coinflip', '!cf', '!ppt'].includes(base)) {
-        const ctx = extrairContextInfo(msg);
-        const rawAlvo = ctx?.mentionedJid?.[0] || ctx?.participant;
-        const valorArg = partes.find(p => /^\d+$/.test(p) || ['all', 'tudo', 'metade', 'half'].includes(p.toLowerCase()));
+        const ctx = extrairContextInfo(msg) || msg?.message?.extendedTextMessage?.contextInfo || {};
+        const rawAlvo = (Array.isArray(ctx.mentionedJid) && ctx.mentionedJid[0]) || ctx.participant || '';
+        // Pega o valor numérico (ignorando o @numero da menção no texto!)
+        const tokensSemMencao = partes.slice(1).filter(p => !p.startsWith('@'));
+        const valorArg = tokensSemMencao.find(p => /^\d+$/.test(p) || ['all', 'tudo', 'metade', 'half'].includes(p.toLowerCase()));
         const aposta = parseValorAposta(valorArg, eu.coins);
-
         const ehPptAmistoso = (base === '!ppt' && !valorArg);
+
         if (!rawAlvo || (!ehPptAmistoso && aposta < 5)) {
             const ajudaPvp = [
-                '🎲 *APOSTAS DOS GURI (ESTILO LORITTA)* 🪙',
+                '🎲 *APOSTAS DOS GURI (JUSTAS)* 🪙',
                 '',
                 '🃏 *Modo Solo (Contra o Bot):*',
                 '• *!bj <valor>* — Blackjack (21) justo (*!hit*, *!stand*, *!double*)',
                 '',
                 '⚔️ *Modo Duelo PvP (Contra outro membro):*',
-                '• *!apostar @pessoa <valor>* — Cara ou Coroa 50/50',
-                '• *!ppt @pessoa <valor>* — Pedra, Papel ou Tesoura',
+                '• *!apostar @pessoa <valor>* — Cara ou Coroa 50/50 justo',
+                '• *!ppt @pessoa [valor]* — Pedra, Papel ou Tesoura (escolha secreta na DM!)',
                 '• *!aceitar* / *!recusar* — Responde a um desafio'
             ].join('\n');
             await enviarSeguro(chatId, { text: ajudaPvp });
@@ -266,7 +268,7 @@ export async function processarComandosApostas({
             await enviarSeguro(chatId, { text: '🤡 Você não pode apostar contra si mesmo! Use *!bj <valor>* para jogar solo.' });
             return true;
         }
-        if (eu.coins < aposta) {
+        if (!ehPptAmistoso && eu.coins < aposta) {
             await enviarSeguro(chatId, { text: `❌ Saldo insuficiente! Você tem *${eu.coins} GuriCoins*.` });
             return true;
         }
@@ -283,7 +285,7 @@ export async function processarComandosApostas({
             desafianteId: participanteId,
             desafianteNome: nomeContato,
             desafiadoId: alvoId,
-            aposta,
+            aposta: ehPptAmistoso ? 0 : aposta,
             modalidade,
             criadoEm: agora
         });
@@ -420,9 +422,21 @@ async function finalizarTurnoDealer(mesa, chaveMesa, chatId, eu, db, enviarSegur
 }
 
 
-export async function processarJogadaPptPrivado({ senderJid, textoOriginal, enviarSeguro }) {
-    const duelo = duelosPptAtivos.get(senderJid);
-    if (!duelo) return false;
+export async function processarJogadaPptPrivado({ senderJid, senderAltJid, textoOriginal, enviarSeguro }) {
+    const limparNum = (j) => String(j || '').split('@')[0].replace(/\D/g, '');
+    const numSender = limparNum(senderJid);
+    const numAlt = limparNum(senderAltJid);
+    let chaveEncontrada = null;
+    for (const [k, d] of duelosPptAtivos.entries()) {
+        const nk = limparNum(k);
+        if (k === senderJid || k === senderAltJid || (numSender && nk === numSender) || (numAlt && nk === numAlt)) {
+            chaveEncontrada = k;
+            break;
+        }
+    }
+    if (!chaveEncontrada) return false;
+    const duelo = duelosPptAtivos.get(chaveEncontrada);
+    const jogadorKey = chaveEncontrada;
 
     if (Date.now() > duelo.expiraEm) {
         duelosPptAtivos.delete(duelo.p1Id);
@@ -437,13 +451,13 @@ export async function processarJogadaPptPrivado({ senderJid, textoOriginal, envi
     else if (['tesoura', 'scissors', '✌️'].includes(limpo)) jogada = 'tesoura';
     else return false;
 
-    if (duelo.escolhas[senderJid]) {
-        await enviarSeguro(senderJid, { text: `✅ Você já escolheu *${duelo.escolhas[senderJid].toUpperCase()}*! Aguardando seu oponente escolher...` });
+    if (duelo.escolhas[jogadorKey]) {
+        await enviarSeguro(senderJid, { text: `✅ Você já escolheu *${duelo.escolhas[jogadorKey].toUpperCase()}*! Aguardando seu oponente escolher...` });
         return true;
     }
 
-    duelo.escolhas[senderJid] = jogada;
-    const outroId = senderJid === duelo.p1Id ? duelo.p2Id : duelo.p1Id;
+    duelo.escolhas[jogadorKey] = jogada;
+    const outroId = jogadorKey === duelo.p1Id ? duelo.p2Id : duelo.p1Id;
 
     if (!duelo.escolhas[outroId]) {
         await enviarSeguro(senderJid, { text: `🔒 Jogada *${jogada.toUpperCase()}* registrada! Aguardando o outro jogador responder no privado...` });

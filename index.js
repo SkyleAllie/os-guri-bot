@@ -2536,7 +2536,7 @@ async function iniciarBot() {
             filaProcessamento = filaProcessamento
                 .then(() => processarMensagem(msg))
                 .catch(err => {
-                    console.error('Erro ao processar mensagem:', err.message);
+                    console.error('Erro ao processar mensagem:', err.stack || err.message);
                     registrarLog('ERRO', `processarMensagem: ${err.message}`);
                 });
         }
@@ -2556,6 +2556,11 @@ async function iniciarBot() {
             ? (msg.key.participantAlt || msg.key.participant)
             : (msg.key.remoteJidAlt || chatId);
         const nomeContato = msg.pushName || 'Participante';
+        if (!ehGrupo && !msg.key.fromMe && texto) {
+            const _realDmJid = await resolverJidReal(sock, chatId, participanteId).catch(() => participanteId);
+            const _pptDm = await processarJogadaPptPrivado({ senderJid: _realDmJid, senderAltJid: participanteId, textoOriginal: texto, enviarSeguro });
+            if (_pptDm) return;
+        }
 
         const dadosUA = lerDados();
         const noUltimoAtoPre = Boolean(dadosUA.ultimoAtoAte && Date.now() < dadosUA.ultimoAtoAte && (!dadosUA.ultimoAtoGrupoId || dadosUA.ultimoAtoGrupoId === chatId));
@@ -2819,11 +2824,6 @@ async function iniciarBot() {
             return;
         }
 
-        if (!ehGrupo) {
-            const _txtDmPpt = typeof texto !== 'undefined' ? texto : (typeof body !== 'undefined' ? body : cmd);
-            const _pptDm = await processarJogadaPptPrivado({ senderJid: participanteId, textoOriginal: _txtDmPpt, enviarSeguro });
-            if (_pptDm) return;
-        }
 
         if (ehGrupo) {
             const _textoEco = typeof texto !== 'undefined' ? texto : (typeof body !== 'undefined' ? body : cmd);
