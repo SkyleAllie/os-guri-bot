@@ -113,12 +113,6 @@ async function encerrarMesaBlackjack(mesa, chatId, enviarSeguro) {
     const ptsDealer = calcularPontosMao(mesa.dealer);
     const dealerEstourou = ptsDealer > 21;
 
-    if (['!bj', '!blackjack', '!21', '!apostar', '!bet', '!duelo', '!coinflip', '!cf', '!ppt'].includes(base)) {
-        if (usuarioEstaEndividado(participanteId)) {
-            await enviarSeguro(chatId, { text: '🦈 *BLOQUEADO PELO AGIOTA!*\nVocê está com dívida ativa e não pode apostar até quitar com *!quitar*!' });
-            return true;
-        }
-    }
     const db = lerEconomia();
     const mencoes = [];
     const resumo = [];
@@ -193,6 +187,12 @@ export async function processarComandosApostas({
         if (agora - d.criadoEm > 2 * 60 * 1000) desafiosPvp.delete(k);
     }
 
+    if (['!bj', '!blackjack', '!21', '!apostar', '!bet', '!duelo', '!coinflip', '!cf', '!ppt'].includes(base)) {
+        if (usuarioEstaEndividado(participanteId)) {
+            await enviarSeguro(chatId, { text: '🦈 *BLOQUEADO PELO AGIOTA!*\nVocê está com dívida ativa e não pode apostar até quitar com *!quitar*!' });
+            return true;
+        }
+    }
     const db = lerEconomia();
     const eu = garantirUsuarioEco(db, participanteId, nomeContato);
 

@@ -203,7 +203,7 @@ export function registrarMensagemGuriCoin(jid, nome = '') {
     if (u.msgsProgresso >= 10) {
         const ganhas = Math.floor(u.msgsProgresso / 10);
         u.msgsProgresso = u.msgsProgresso % 10;
-        const divMsg = atualizarDividaUsuario(u, agora);
+        const divMsg = atualizarDividaUsuario(u, Date.now());
         if (divMsg && divMsg.saldo > 0) {
             const abatido = Math.min(divMsg.saldo, ganhas);
             divMsg.saldo -= abatido;
