@@ -77,18 +77,25 @@ function prepararListaRankingComDeltas(rk, atualizarSnapshot = false) {
 
 function gerarLegendaCompetitiva(lista) {
     if (!lista || lista.length < 2) return '_Top 10 mais ativos do grupo_';
-    const linhas = ['_Top 10 mais ativos do grupo_'];
+    const linhas = [];
     const p1 = lista[0], p2 = lista[1];
-    if (p1 && p2 && p1.mensagens > p2.mensagens) {
-        const dif1 = p1.mensagens - p2.mensagens;
-        if (dif1 <= 80) linhas.push(`🎯 *${p2.nome}* está a apenas *${dif1} msgs* do 1º lugar (*${p1.nome}*)!`);
+    if (p1 && p2) {
+        const dif1 = (p1.mensagens || 0) - (p2.mensagens || 0);
+        if (dif1 <= 20) linhas.push(`🚨 *ALERTA NO TRONO!* *${p2.nome}* tá colado a *${dif1} msgs* de derrubar *${p1.nome}* e levar +25 msgs!`);
+        else if (dif1 <= 120) linhas.push(`⚔️ *DISPUTA PELO 1º:* *${p2.nome}* precisa de *${dif1} msgs* pra derrubar *${p1.nome}* (Bounty +25 msgs)!`);
+        else linhas.push(`👑 *${p1.nome}* segura a coroa com *${dif1} msgs* de folga — quem derrubar leva *+25 msgs*!`);
     }
     if (lista.length >= 4) {
         const p3 = lista[2], p4 = lista[3];
-        const dif3 = p3.mensagens - p4.mensagens;
-        if (dif3 >= 0 && dif3 <= 60) linhas.push(`🔥 *${p4.nome}* está a *${dif3} msgs* de entrar no Top 3 (3x no sorteio)!`);
+        const dif3 = (p3.mensagens || 0) - (p4.mensagens || 0);
+        if (dif3 <= 80) linhas.push(`🔥 *PÓDIO (3x) EM RISCO:* *${p4.nome}* está a apenas *${dif3} msgs* de tomar o 3º lugar de *${p3.nome}*!`);
     }
-    return linhas.join('\n');
+    if (lista.length >= 11) {
+        const p10 = lista[9], p11 = lista[10];
+        const dif10 = (p10.mensagens || 0) - (p11.mensagens || 0);
+        if (dif10 <= 70) linhas.push(`💀 *BEIRA DA DEGOLA:* *${p11.nome}* (11º) tá a *${dif10} msgs* de expulsar *${p10.nome}* do Top 10!`);
+    }
+    return linhas.length ? linhas.join('\n') : '_Disputa aberta no Top 10!';
 }
 
 async function finalizarHoraRelampago(manual = false) {
@@ -991,9 +998,8 @@ function salvarRanking(rk, imediato = false) {
 
 function gerarImagemRanking(usuarios, tituloExtra = '') {
     const cfg = lerRankingConfig();
-    const lista = [...usuarios]
-        .sort((a, b) => b.mensagens - a.mensagens)
-        .slice(0, 10);
+    const ordenadosAll = [...usuarios].sort((a, b) => (b.mensagens || 0) - (a.mensagens || 0));
+    const lista = ordenadosAll.slice(0, 10);
 
     const W = cfg.largura;
     const H = cfg.altura;
@@ -1076,18 +1082,55 @@ function gerarImagemRanking(usuarios, tituloExtra = '') {
 
         ctx.fillStyle = cfg.corNome;
         ctx.font = `bold ${cfg.fonteNome}px sans-serif`;
-        const nome = (u.nome || 'Sem nome').slice(0, 28);
         const nSplit = String(u.nome || 'Sem nome').split(' • ');
- const nomeP = nSplit[0].slice(0, 22);
- const patP = nSplit.slice(1).join(' • ');
- if (patP) {
- ctx.fillText(nomeP, 130, y + 29, W - 300);
- ctx.fillStyle = i < 3 ? '#fde68a' : '#cbd5e1';
- ctx.font = 'bold 13px sans-serif';
- ctx.fillText(patP, 130, y + 48, W - 300);
- } else {
- ctx.fillText(nomeP, 130, y + 39, W - 300);
- }
+        const nomeP = nSplit[0].slice(0, 22);
+        const nomeExibCard = (i === 0 || u.ehRei) ? ('👑 ' + nomeP) : nomeP;
+
+        const acima = i > 0 ? ordenadosAll[i - 1] : null;
+        const abaixo = ordenadosAll[i + 1] || null;
+        const difAcima = acima ? Math.max(0, (acima.mensagens || 0) - (u.mensagens || 0)) : 0;
+        const difAbaixo = abaixo ? Math.max(0, (u.mensagens || 0) - (abaixo.mensagens || 0)) : 9999;
+
+        let movTxt = '';
+        let movCor = '#94a3b8';
+        if (u.ehNovo) { movTxt = '🆕 NO TOP 10'; movCor = '#fbbf24'; }
+        else if (typeof u.deltaPos === 'number' && u.deltaPos > 0) { movTxt = `▲ +${u.deltaPos} POS`; movCor = '#10b981'; }
+        else if (typeof u.deltaPos === 'number' && u.deltaPos < 0) { movTxt = `▼ ${u.deltaPos} POS`; movCor = '#f43f5e'; }
+
+        let tensaoTxt = '';
+        let tensaoCor = '#94a3b8';
+        if (i === 0) {
+            if (abaixo && difAbaixo <= 40) { tensaoTxt = `⚠️ A ${difAbaixo} MSGS DE CAIR!`; tensaoCor = '#f43f5e'; }
+            else if (u.ehRei) { tensaoTxt = 'BOUNTY +25 MSGS SE CAIR'; tensaoCor = '#fbbf24'; }
+        } else if (i === 1 && difAcima <= 120) {
+            tensaoTxt = `⚔️ CAÇANDO O 1º (-${difAcima} msgs)`; tensaoCor = '#38bdf8';
+        } else if (i === 2 && abaixo && difAbaixo <= 70) {
+            tensaoTxt = `🔥 PÓDIO AMEAÇADO (+${difAbaixo} pro 4º)`; tensaoCor = '#fb923c';
+        } else if (i === 3 && difAcima <= 80) {
+            tensaoTxt = `🎯 A ${difAcima} MSGS DO TOP 3 (3x)`; tensaoCor = '#38bdf8';
+        } else if (i === 9 && abaixo && difAbaixo <= 70) {
+            tensaoTxt = `💀 CORDA BAMBA (+${difAbaixo} pro 11º)`; tensaoCor = '#f43f5e';
+        } else if (difAcima > 0 && difAcima <= 25) {
+            tensaoTxt = `⚡ A ${difAcima} MSGS DO ${i}º`; tensaoCor = '#cbd5e1';
+        }
+
+        const temSub = Boolean(movTxt || tensaoTxt);
+        ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 6;
+        if (temSub) {
+            ctx.fillText(nomeExibCard, 130, y + 29, W - 300);
+            ctx.font = 'bold 12px sans-serif';
+            if (movTxt && tensaoTxt) {
+                ctx.fillStyle = movCor;
+                const subLinha = `${movTxt} • ${tensaoTxt}`;
+                ctx.fillText(subLinha, 130, y + 49, W - 300);
+            } else {
+                ctx.fillStyle = movTxt ? movCor : tensaoCor;
+                ctx.fillText(movTxt || tensaoTxt, 130, y + 49, W - 300);
+            }
+        } else {
+            ctx.fillText(nomeExibCard, 130, y + 39, W - 300);
+        }
+        ctx.shadowBlur = 0;
 
         ctx.textAlign = 'right';
         ctx.fillStyle = cfg.corMsgs;
@@ -4128,6 +4171,22 @@ async function iniciarBot() {
                                     await enviarSeguro(chatId, { text: `⚡ *${dep.nome}* tomou o *${pIdx + 1}º lugar* de *${ant.nome}*!` });
                                 }
                             }
+                        }
+                    }
+
+                    const todosDep = Object.values(rk.usuarios).filter(u => (u.mensagens || 0) > 0).sort((a, b) => b.mensagens - a.mensagens);
+                    if (todosDep[0] && todosDep[1] && todosDep[1].id === participanteId && todosDep[0].mensagens >= 20) {
+                        const difL = todosDep[0].mensagens - todosDep[1].mensagens;
+                        if (difL > 0 && difL <= 10 && agoraMsC - (cooldownUltrapassagem.get('encostou_pos1') || 0) >= 600000) {
+                            cooldownUltrapassagem.set('encostou_pos1', agoraMsC);
+                            await enviarSeguro(chatId, { text: `🚨 *PRESSÃO NO TRONO!* *${todosDep[1].nome}* encostou — faltam só *${difL} msgs* pra derrubar *${todosDep[0].nome}* e roubar +25 msgs!` });
+                        }
+                    }
+                    if (todosDep[2] && todosDep[3] && todosDep[3].id === participanteId && todosDep[2].mensagens >= 20) {
+                        const difP = todosDep[2].mensagens - todosDep[3].mensagens;
+                        if (difP > 0 && difP <= 10 && agoraMsC - (cooldownUltrapassagem.get('encostou_pos3') || 0) >= 600000) {
+                            cooldownUltrapassagem.set('encostou_pos3', agoraMsC);
+                            await enviarSeguro(chatId, { text: `🔥 *PÓDIO AMEAÇADO!* *${todosDep[3].nome}* tá a apenas *${difP} msgs* de tomar o 3º lugar (3x no sorteio) de *${todosDep[2].nome}*!` });
                         }
                     }
 
