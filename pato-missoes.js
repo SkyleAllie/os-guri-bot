@@ -58,13 +58,13 @@ function obterInfoTempoSP() {
 export function lerPatoMissoes() {
     try {
         if (!fs.existsSync(ARQ_PATO_MISSOES)) {
-            return { patoAtivo: null, ultimoSpawnTs: 0, ultimaMsgGrupoTs: 0, totalPatosPegos: 0, missoesUsuarios: {} };
+            return { patoAtivo: null, ultimoSpawnTs: 0, ultimaMsgGrupoTs: 0, totalPatosPegos: 0, contagemMsgsPato: 0, metaMsgsPato: crypto.randomInt(150, 251), missoesUsuarios: {} };
         }
         const d = JSON.parse(fs.readFileSync(ARQ_PATO_MISSOES, 'utf8'));
         if (!d.missoesUsuarios) d.missoesUsuarios = {};
         return d;
     } catch (_) {
-        return { patoAtivo: null, ultimoSpawnTs: 0, ultimaMsgGrupoTs: 0, totalPatosPegos: 0, missoesUsuarios: {} };
+        return { patoAtivo: null, ultimoSpawnTs: 0, ultimaMsgGrupoTs: 0, totalPatosPegos: 0, contagemMsgsPato: 0, metaMsgsPato: crypto.randomInt(150, 251), missoesUsuarios: {} };
     }
 }
 
@@ -284,12 +284,56 @@ export async function tickPegaOPato({ sockGlobal, grupoId, enviarSeguro }) {
         const pato = gerarPatoRNG(grupoId);
         db.patoAtivo = pato;
         db.ultimoSpawnTs = agora;
+        db.contagemMsgsPato = 0;
+        db.metaMsgsPato = crypto.randomInt(150, 251);
         salvarPatoMissoes(db);
 
         await enviarSeguro(grupoId, {
             text: `${pato.titulo}\n\n🎯 Seja o *primeiro* a digitar *!pato* (ou *!pegar*) para capturar ele antes que fuja!\n⏳ _Ele foge em 4 minutos!_`
         }).catch(() => {});
     }
+}
+
+
+/**
+ * Incrementa contador silencioso de mensagens do grupo.
+ * Quando atingir a meta secreta (entre 150 e 250 msgs), spawna o pato sem revelar a meta e sorteia uma nova!
+ */
+export async function registrarMensagemPatoMetaSecreta({ sockGlobal, grupoId, enviarSeguro }) {
+    if (!sockGlobal || !grupoId) return false;
+    const db = lerPatoMissoes();
+    const agora = Date.now();
+
+    if (typeof db.metaMsgsPato !== 'number' || db.metaMsgsPato < 150 || db.metaMsgsPato > 250) {
+        db.metaMsgsPato = crypto.randomInt(150, 251);
+    }
+    if (typeof db.contagemMsgsPato !== 'number') {
+        db.contagemMsgsPato = 0;
+    }
+
+    // Se já tem um pato ativo na tela, não acumula até ele ser pego ou fugir
+    if (db.patoAtivo && agora < db.patoAtivo.expiraEm) {
+        return false;
+    }
+
+    db.contagemMsgsPato += 1;
+
+    if (db.contagemMsgsPato >= db.metaMsgsPato) {
+        const pato = gerarPatoRNG(grupoId);
+        db.patoAtivo = pato;
+        db.ultimoSpawnTs = agora;
+        db.contagemMsgsPato = 0;
+        db.metaMsgsPato = crypto.randomInt(150, 251); // Nova meta secreta entre 150 e 250
+        salvarPatoMissoes(db);
+
+        await enviarSeguro(grupoId, {
+            text: `${pato.titulo}\n\n🎯 Seja o *primeiro* a digitar *!pato* (ou *!pegar*) para capturar ele antes que fuja!\n⏳ _Ele foge em 4 minutos!_`
+        }).catch(() => {});
+        return true;
+    }
+
+    salvarPatoMissoes(db);
+    return false;
 }
 
 export async function forcarSpawnPato(grupoId, enviarSeguro) {

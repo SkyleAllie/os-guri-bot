@@ -14,7 +14,7 @@ import { resolverJidReal } from './jid.js';
 import { executarPerfil } from './perfil.js';
 import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, processarComandosEconomia, tickCobrancaAgiota } from './economia.js';
 import { processarComandosApostas, processarJogadaPptPrivado } from './apostas.js';
-import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, forcarSpawnPato, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
+import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, registrarMensagemPatoMetaSecreta, forcarSpawnPato, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
 import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp, resetarXpUsuario } from './xp.js';
 import { executarDesaparecido } from './desaparecido.js';
@@ -4468,6 +4468,7 @@ async function iniciarBot() {
                     rk.usuarios[participanteId].mensagens += multAtivo;
                     try { registrarMensagemGuriCoin(participanteId, nomeContato); } catch (_) {}
                     try {
+                        await registrarMensagemPatoMetaSecreta({ sockGlobal: sock, grupoId: chatId, enviarSeguro });
                         const _dbPm = lerPatoMissoes();
                         const _ressuscitou = Boolean(_dbPm.ultimaMsgGrupoTs && (Date.now() - _dbPm.ultimaMsgGrupoTs >= 10 * 60 * 1000));
                         _dbPm.ultimaMsgGrupoTs = Date.now();
