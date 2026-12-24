@@ -379,7 +379,7 @@ export async function processarComandosEconomia({
             '• *!settag <texto>* — Define sua Tag VIP no !perfil (após comprar item 3)',
             '',
             '🎲 *JOGOS JUSTOS (SOLO & PVP)*',
-            '• *!bj <valor>* — Mesa de Blackjack (solo ou até 5 jogadores com *!entrar* e *!iniciar*)',
+            '• *!bj <valor>* — Mesa de Blackjack (solo ou até 5 jogadores com *!entrar*, *!iniciar* e *!cancelar*)',
             '• *!apostar @pessoa <valor>* — Duelo Cara ou Coroa 50/50 justo',
             '• *!ppt @pessoa [valor]* — Pedra, Papel ou Tesoura (escolha secreta na DM!)',
             '• *!aceitar* / *!recusar* — Responde a um desafio de duelo',

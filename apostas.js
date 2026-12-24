@@ -158,7 +158,7 @@ async function encerrarMesaBlackjack(mesa, chatId, enviarSeguro) {
 
 export async function processarComandosApostas({
     textoOriginal, chatId, participanteId, nomeContato, msg,
-    sock, enviarSeguro, extrairContextInfo, resolverJidReal
+    sock, enviarSeguro, extrairContextInfo, resolverJidReal, autorizado = false
 }) {
     const partes = textoOriginal.trim().split(/\s+/);
     const base = partes[0].toLowerCase();
@@ -166,6 +166,7 @@ export async function processarComandosApostas({
     const comandosValidos = [
         '!bj', '!blackjack', '!21',
         '!entrar', '!iniciar', '!comecar',
+        '!cancelar', '!cancelarbj', '!sairbj', '!fecharbj',
         '!hit', '!pedir', '!carta',
         '!stand', '!parar', '!ficar',
         '!double', '!dobrar',
@@ -244,7 +245,7 @@ export async function processarComandosApostas({
         const aposta = parseValorAposta(partes[1], eu.coins);
         if (aposta < 1) {
             await enviarSeguro(chatId, {
-                text: '🃏 *BLACKJACK (21) — SOLO OU MULTIPLAYER*\n\n• *!bj <valor>* — Abre uma mesa (mínimo *1 GC* ou *!bj all*)\n• *!entrar* — Outros jogadores entram na mesma mesa\n• *!iniciar* — Começa na hora (sem esperar os 25s)\n• *!hit* / *!stand* / *!double* — Suas jogadas na rodada'
+                text: '🃏 *BLACKJACK (21) — SOLO OU MULTIPLAYER*\n\n• *!bj <valor>* — Abre uma mesa (mínimo *1 GC* ou *!bj all*)\n• *!entrar* — Outros jogadores entram na mesma mesa\n• *!iniciar* — Começa na hora (sem esperar os 25s)\n• *!cancelar* — Cancela a mesa antes ou durante o jogo e devolve as apostas\n• *!hit* / *!stand* / *!double* — Suas jogadas na rodada'
             });
             return true;
         }
@@ -340,6 +341,66 @@ export async function processarComandosApostas({
             return true;
         }
         await iniciarRodadaBlackjack(mesa, chatId, enviarSeguro);
+        return true;
+    }
+
+    // !cancelar / !cancelarbj / !sairbj / !fecharbj (antes ou durante a partida)
+    if (['!cancelar', '!cancelarbj', '!sairbj', '!fecharbj'].includes(base)) {
+        const mesa = mesasBlackjackGrupo.get(chatId);
+        if (!mesa) {
+            if (base === '!cancelar') return false; // Deixa outros sistemas usarem !cancelar se não houver mesa de BJ
+            await enviarSeguro(chatId, { text: '🃏 Não há nenhuma mesa de Blackjack aberta no momento.' });
+            return true;
+        }
+
+        const estaNaMesa = mesa.jogadores.some(j => j.id === participanteId);
+        const ehHost = mesa.hostId === participanteId;
+
+        if (!estaNaMesa && !autorizado) {
+            await enviarSeguro(chatId, { text: '⚠️ Apenas quem está na mesa (ou um ADM) pode cancelar o Blackjack!' });
+            return true;
+        }
+
+        // Se for mesa multiplayer em andamento e quem pediu não é o host nem ADM, remove só esse jogador devolvendo a aposta dele
+        if (mesa.fase === 'jogando' && mesa.jogadores.length > 1 && !ehHost && !autorizado) {
+            const idxJog = mesa.jogadores.findIndex(j => j.id === participanteId);
+            const jogSaindo = mesa.jogadores[idxJog];
+            mesa.jogadores.splice(idxJog, 1);
+            const uDev = garantirUsuarioEco(db, jogSaindo.id, jogSaindo.nome);
+            uDev.coins += jogSaindo.aposta;
+            salvarEconomia(db);
+
+            if (mesa.jogadores.every(j => j.status !== 'jogando')) {
+                return await encerrarMesaBlackjack(mesa, chatId, enviarSeguro);
+            }
+
+            await enviarSeguro(chatId, {
+                text: `🚪 *@${participanteId.split('@')[0]}* saiu da mesa de Blackjack e recebeu de volta *${jogSaindo.aposta} GC*.\n🃏 A partida continua para os demais jogadores!`,
+                mentions: [participanteId]
+            });
+            return true;
+        }
+
+        // Cancela a mesa inteira (no lobby ou durante o jogo) e devolve 100% das apostas de todos
+        if (mesa.timerLobby) {
+            clearTimeout(mesa.timerLobby);
+            mesa.timerLobby = null;
+        }
+        mesasBlackjackGrupo.delete(chatId);
+
+        const mencoesDev = [];
+        for (const j of mesa.jogadores) {
+            const uDev = garantirUsuarioEco(db, j.id, j.nome);
+            uDev.coins += j.aposta;
+            mencoesDev.push(j.id);
+        }
+        salvarEconomia(db);
+
+        const faseTxt = mesa.fase === 'lobby' ? 'antes de iniciar' : 'em andamento';
+        await enviarSeguro(chatId, {
+            text: `🚫🃏 *MESA DE BLACKJACK CANCELADA!*\n\nA partida (${faseTxt}) foi cancelada por @${participanteId.split('@')[0]}.\n💸 Todas as apostas foram *100% devolvidas*!`,
+            mentions: [...new Set([participanteId, ...mencoesDev])]
+        });
         return true;
     }
 

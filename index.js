@@ -2839,7 +2839,7 @@ async function iniciarBot() {
             const _apostaTratada = await processarComandosApostas({
                 textoOriginal: _textoEco,
                 chatId, participanteId, nomeContato, msg,
-                sock, enviarSeguro, extrairContextInfo, resolverJidReal
+                sock, enviarSeguro, extrairContextInfo, resolverJidReal, autorizado
             });
             if (_apostaTratada) return;
 
