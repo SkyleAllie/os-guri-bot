@@ -193,9 +193,7 @@ export function garantirUsuarioEco(db, jid, nome = '') {
 export function registrarMensagemGuriCoin(jid, nome = '') {
     const db = lerEconomia();
     const u = garantirUsuarioEco(db, jid, nome);
-    const agora = Date.now();
-    if (agora - (u.ultimoMsgTs || 0) < 5000) return false;
-    u.ultimoMsgTs = agora;
+    u.ultimoMsgTs = Date.now();
     u.msgsProgresso = (u.msgsProgresso || 0) + 1;
     if (u.msgsProgresso >= 10) {
         const ganhas = Math.floor(u.msgsProgresso / 10);
@@ -248,7 +246,8 @@ export async function processarComandosEconomia({
         '!loja', '!shop', '!lojinha',
         '!comprar', '!buy',
         '!inventario', '!inv', '!mochila',
-        '!settag', '!tag', '!titulo'
+        '!settag', '!tag', '!titulo',
+        '!eco', '!economia'
     ];
     if (!comandosEco.includes(base)) return false;
 
@@ -259,6 +258,33 @@ export async function processarComandosEconomia({
 
     const db = lerEconomia();
     const eu = garantirUsuarioEco(db, participanteId, nomeContato);
+
+    // 0) !eco ajuda / !economia ajuda / !loja ajuda
+    if (['!eco', '!economia'].includes(base) || (['!loja', '!lojinha'].includes(base) && ['ajuda', 'help', 'info'].includes((partes[1] || '').toLowerCase()))) {
+        const txtAjuda = [
+            '🪙 *CENTRAL DE ECONOMIA, LOJA & EVENTOS* 🪙',
+            '',
+            '💰 *GURICOINS & CARTEIRA*',
+            '• *!daily* / *!diario* — Resgata moedas diárias (+ bônus de streak)',
+            '• *!saldo* / *!carteira* — Vê seu saldo, streak e efeitos ativos',
+            '• *!ricacos* — Top 10 mais ricos em GuriCoins',
+            '• *!pix @pessoa <valor>* — Transfere GuriCoins para alguém',
+            '• *!roubar @pessoa* — Tenta roubar moedas (cuidado com o Escudo!)',
+            '_Dica: você ganha +1 GuriCoin automaticamente a cada 10 msgs contabilizadas!_',
+            '',
+            '🏪 *LOJINHA & TAG VIP*',
+            '• *!loja* — Lista vantagens (Boost 2x, Escudo, Tag) e relíquias dos Guri',
+            '• *!comprar <número>* — Compra um item da loja',
+            '• *!inventario* — Mostra seus itens comprados e ativos',
+            '• *!settag <texto>* — Define sua Tag VIP no !perfil (após comprar item 3)',
+            '',
+            '🦆 *PEGA O PATO & MISSÕES DIÁRIAS*',
+            '• *!pato* / *!pegar* — Captura o pato quando ele aparecer (15 a 250 msgs + GC)',
+            '• *!missoes* — Vê suas 4 missões diárias (feche 4/4 para ganhar conquista!)'
+        ].join('\n');
+        await enviarSeguro(chatId, { text: txtAjuda });
+        return true;
+    }
 
     // 1) !saldo / !carteira / !gc
     if (['!saldo', '!carteira', '!gc', '!coins', '!guricoins'].includes(base)) {
