@@ -3844,6 +3844,18 @@ async function iniciarBot() {
                 return;
             }
 
+            if (cmd === '!rankingalerta on' || cmd === '!rankingalerta off') {
+                const rkAl = lerRanking();
+                rkAl.rankingImgUltrapassagem = cmd.endsWith('on');
+                salvarRanking(rkAl, true);
+                await enviarSeguro(destino, {
+                    text: rkAl.rankingImgUltrapassagem
+                        ? '🔔 *Alerta visual de ultrapassagem ATIVADO!* Toda vez que alguém conquistar nova vaga no Top 10, mando o card do ranking.'
+                        : '🔕 *Alerta visual de ultrapassagem DESATIVADO.*'
+                });
+                return;
+            }
+
             if (cmd === '!zerarranking') {
                 const rk = lerRanking();
                 rk.usuarios = {};
@@ -4035,10 +4047,11 @@ async function iniciarBot() {
                 rk.usuarios[participanteId].nome = nomeContato || rk.usuarios[participanteId].nome;
 
                 // Snapshot Top 3 antes desta mensagem (para alerta de ultrapassagem & Bounty)
-                const top3Antes = Object.values(rk.usuarios)
+                const top10Antes = Object.values(rk.usuarios)
                     .filter(u => (u.mensagens || 0) > 0)
                     .sort((a, b) => b.mensagens - a.mensagens)
-                    .slice(0, 3);
+                    .slice(0, 10);
+                const top3Antes = top10Antes.slice(0, 3);
                 const liderAntes = top3Antes[0];
                 if (liderAntes && liderAntes.mensagens >= 30 && !rk.bountyLiderId) {
                     rk.bountyLiderId = liderAntes.id;
@@ -4175,18 +4188,72 @@ async function iniciarBot() {
                     }
 
                     const todosDep = Object.values(rk.usuarios).filter(u => (u.mensagens || 0) > 0).sort((a, b) => b.mensagens - a.mensagens);
-                    if (todosDep[0] && todosDep[1] && todosDep[1].id === participanteId && todosDep[0].mensagens >= 20) {
-                        const difL = todosDep[0].mensagens - todosDep[1].mensagens;
-                        if (difL > 0 && difL <= 10 && agoraMsC - (cooldownUltrapassagem.get('encostou_pos1') || 0) >= 600000) {
-                            cooldownUltrapassagem.set('encostou_pos1', agoraMsC);
-                            await enviarSeguro(chatId, { text: `🚨 *PRESSÃO NO TRONO!* *${todosDep[1].nome}* encostou — faltam só *${difL} msgs* pra derrubar *${todosDep[0].nome}* e roubar +25 msgs!` });
+                    const top10Depois = todosDep.slice(0, 10);
+
+                    // Verifica se participanteId ou autorRespReal subiu e tomou uma nova vaga no Top 10
+                    let conquistaPosIdx = -1;
+                    let quemSubiu = null;
+                    let quemCaiu = null;
+                    for (let pIdx = 0; pIdx < top10Depois.length; pIdx++) {
+                        const dep = top10Depois[pIdx];
+                        const ant = top10Antes[pIdx];
+                        const atuouAgora = dep.id === participanteId || (autorRespReal && normalizarJid(dep.id) === autorRespReal);
+                        if (!atuouAgora) continue;
+                        if (ant && dep.id !== ant.id && (ant.mensagens || 0) >= 15) {
+                            const idxAntesDele = top10Antes.findIndex(x => x.id === dep.id);
+                            if (idxAntesDele === -1 || idxAntesDele > pIdx) {
+                                conquistaPosIdx = pIdx;
+                                quemSubiu = dep;
+                                quemCaiu = ant;
+                                break;
+                            }
                         }
                     }
-                    if (todosDep[2] && todosDep[3] && todosDep[3].id === participanteId && todosDep[2].mensagens >= 20) {
-                        const difP = todosDep[2].mensagens - todosDep[3].mensagens;
-                        if (difP > 0 && difP <= 10 && agoraMsC - (cooldownUltrapassagem.get('encostou_pos3') || 0) >= 600000) {
-                            cooldownUltrapassagem.set('encostou_pos3', agoraMsC);
-                            await enviarSeguro(chatId, { text: `🔥 *PÓDIO AMEAÇADO!* *${todosDep[3].nome}* tá a apenas *${difP} msgs* de tomar o 3º lugar (3x no sorteio) de *${todosDep[2].nome}*!` });
+
+                    let enviouImgUltrap = false;
+                    if (conquistaPosIdx >= 0 && quemSubiu && quemCaiu && rk.rankingImgUltrapassagem !== false && !noUltimoAto && rk.grupoId === chatId) {
+                        const cdKeyImg = conquistaPosIdx <= 2 ? 'img_top3' : 'img_top10';
+                        const cdMsImg = conquistaPosIdx <= 2 ? 120000 : 300000;
+                        if (agoraMsC - (cooldownUltrapassagem.get(cdKeyImg) || 0) >= cdMsImg) {
+                            cooldownUltrapassagem.set(cdKeyImg, agoraMsC);
+                            try {
+                                const listaComDeltaU = prepararListaRankingComDeltas(rk, true);
+                                const tituloU = conquistaPosIdx === 0
+                                    ? `👑 NOVO 1º LUGAR: ${quemSubiu.nome}`
+                                    : `🔥 NOVO ${conquistaPosIdx + 1}º LUGAR: ${quemSubiu.nome}`;
+                                const bufU = gerarImagemRanking(listaComDeltaU, tituloU);
+                                const legU = gerarLegendaCompetitiva(listaComDeltaU);
+                                const destaqueU = conquistaPosIdx === 0
+                                    ? `👑 *NOVO LÍDER!* *${quemSubiu.nome}* assumiu o *1º lugar* (passou *${quemCaiu.nome}*)!`
+                                    : (conquistaPosIdx <= 2
+                                        ? `🚨 *NOVO ${conquistaPosIdx + 1}º LUGAR!* *${quemSubiu.nome}* tomou a vaga do Top 3 de *${quemCaiu.nome}*!`
+                                        : `⚡ *SUBIU NO TOP 10!* *${quemSubiu.nome}* assumiu o *${conquistaPosIdx + 1}º lugar* (passou *${quemCaiu.nome}*)!`);
+                                await enviarSeguro(chatId, {
+                                    image: bufU,
+                                    mimetype: 'image/png',
+                                    caption: `${destaqueU}\n\n${legU}`
+                                });
+                                enviouImgUltrap = true;
+                            } catch (eImgU) {
+                                registrarLog('ERRO', 'Img ultrapassagem: ' + eImgU.message);
+                            }
+                        }
+                    }
+
+                    if (!enviouImgUltrap) {
+                        if (todosDep[0] && todosDep[1] && todosDep[1].id === participanteId && todosDep[0].mensagens >= 20) {
+                            const difL = todosDep[0].mensagens - todosDep[1].mensagens;
+                            if (difL > 0 && difL <= 10 && agoraMsC - (cooldownUltrapassagem.get('encostou_pos1') || 0) >= 600000) {
+                                cooldownUltrapassagem.set('encostou_pos1', agoraMsC);
+                                await enviarSeguro(chatId, { text: `🚨 *PRESSÃO NO TRONO!* *${todosDep[1].nome}* encostou — faltam só *${difL} msgs* pra derrubar *${todosDep[0].nome}* e roubar +25 msgs!` });
+                            }
+                        }
+                        if (todosDep[2] && todosDep[3] && todosDep[3].id === participanteId && todosDep[2].mensagens >= 20) {
+                            const difP = todosDep[2].mensagens - todosDep[3].mensagens;
+                            if (difP > 0 && difP <= 10 && agoraMsC - (cooldownUltrapassagem.get('encostou_pos3') || 0) >= 600000) {
+                                cooldownUltrapassagem.set('encostou_pos3', agoraMsC);
+                                await enviarSeguro(chatId, { text: `🔥 *PÓDIO AMEAÇADO!* *${todosDep[3].nome}* tá a apenas *${difP} msgs* de tomar o 3º lugar (3x no sorteio) de *${todosDep[2].nome}*!` });
+                            }
                         }
                     }
 
