@@ -1,9 +1,9 @@
 import crypto from 'crypto';
 import { lerEconomia, salvarEconomia, garantirUsuarioEco } from './economia.js';
 
-const mesasBlackjack = new Map(); // chave: chatId_participanteId
-const desafiosPvp = new Map();    // chave: chatId_desafiadoId
-const duelosPptAtivos = new Map(); // chave: jidJogador -> dueloObj
+const mesasBlackjackGrupo = new Map(); // chave: chatId -> objeto da mesa multiplayer/solo
+const desafiosPvp = new Map();         // chave: chatId_desafiadoId
+const duelosPptAtivos = new Map();     // chave: jidJogador -> dueloObj
 
 const NAIPES = ['♠️', '♥️', '♦️', '♣️'];
 const VALORES = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
@@ -58,6 +58,104 @@ function parseValorAposta(arg, saldoAtual) {
     return 0;
 }
 
+async function iniciarRodadaBlackjack(mesa, chatId, enviarSeguro) {
+    if (!mesa || mesa.fase !== 'lobby') return;
+    if (mesa.timerLobby) {
+        clearTimeout(mesa.timerLobby);
+        mesa.timerLobby = null;
+    }
+
+    mesa.fase = 'jogando';
+    mesa.atualizadoEm = Date.now();
+    mesa.baralho = criarBaralhoEmbaralhado();
+    mesa.dealer = [mesa.baralho.pop(), mesa.baralho.pop()];
+
+    const mencoes = [];
+    const linhasJogadores = [];
+
+    for (const j of mesa.jogadores) {
+        j.mao = [mesa.baralho.pop(), mesa.baralho.pop()];
+        const pts = calcularPontosMao(j.mao);
+        mencoes.push(j.id);
+
+        if (pts === 21) {
+            j.status = 'blackjack';
+            linhasJogadores.push(`• @${j.id.split('@')[0]} — ${formatarMao(j.mao)} *(21 NATURAL! ✨)*`);
+        } else {
+            j.status = 'jogando';
+            linhasJogadores.push(`• @${j.id.split('@')[0]} — ${formatarMao(j.mao)} *(${pts} pts)*`);
+        }
+    }
+
+    // Se todos já tiraram 21 natural de primeira, encerra direto!
+    if (mesa.jogadores.every(j => j.status !== 'jogando')) {
+        return await encerrarMesaBlackjack(mesa, chatId, enviarSeguro);
+    }
+
+    await enviarSeguro(chatId, {
+        text: `🃏 *MESA DE BLACKJACK INICIADA!* • Aposta: *${mesa.apostaBase} GC*\n\n🤖 *Dealer:* ${formatarMao(mesa.dealer, true)}\n\n👥 *Jogadores na mesa:*\n${linhasJogadores.join('\n')}\n\n👉 Quem ainda está jogando: digite *!hit* (+1 carta), *!stand* (parar) ou *!double* (dobrar aposta)!`,
+        mentions: mencoes
+    });
+}
+
+async function encerrarMesaBlackjack(mesa, chatId, enviarSeguro) {
+    mesasBlackjackGrupo.delete(chatId);
+    if (mesa.timerLobby) {
+        clearTimeout(mesa.timerLobby);
+        mesa.timerLobby = null;
+    }
+
+    // Dealer puxa até ter pelo menos 17 (regra justa padrão)
+    while (calcularPontosMao(mesa.dealer) < 17) {
+        mesa.dealer.push(mesa.baralho.pop());
+    }
+
+    const ptsDealer = calcularPontosMao(mesa.dealer);
+    const dealerEstourou = ptsDealer > 21;
+
+    const db = lerEconomia();
+    const mencoes = [];
+    const resumo = [];
+
+    for (const j of mesa.jogadores) {
+        mencoes.push(j.id);
+        const u = garantirUsuarioEco(db, j.id, j.nome);
+        const ptsJ = calcularPontosMao(j.mao);
+
+        if (j.status === 'estourou' || ptsJ > 21) {
+            resumo.push(`💥 @${j.id.split('@')[0]} (${ptsJ} pts): ${formatarMao(j.mao)} → *Estourou (- ${j.aposta} GC)*`);
+        } else if (j.status === 'blackjack') {
+            if (ptsDealer === 21 && mesa.dealer.length === 2) {
+                u.coins += j.aposta;
+                resumo.push(`🤝 @${j.id.split('@')[0]} (21): ${formatarMao(j.mao)} → *Empate Natural (devolvido ${j.aposta} GC)*`);
+            } else {
+                const premio = Math.max(j.aposta + 1, Math.floor(j.aposta * 2.5));
+                u.coins += premio;
+                u.totalGanho = (u.totalGanho || 0) + (premio - j.aposta);
+                resumo.push(`✨ @${j.id.split('@')[0]} (21 Natural): ${formatarMao(j.mao)} → *Venceu! (+${premio - j.aposta} GC)*`);
+            }
+        } else if (dealerEstourou || ptsJ > ptsDealer) {
+            const premio = j.aposta * 2;
+            u.coins += premio;
+            u.totalGanho = (u.totalGanho || 0) + j.aposta;
+            resumo.push(`🏆 @${j.id.split('@')[0]} (${ptsJ} pts): ${formatarMao(j.mao)} → *Venceu! (+${j.aposta} GC)*`);
+        } else if (ptsJ === ptsDealer) {
+            u.coins += j.aposta;
+            resumo.push(`🤝 @${j.id.split('@')[0]} (${ptsJ} pts): ${formatarMao(j.mao)} → *Empate (devolvido ${j.aposta} GC)*`);
+        } else {
+            resumo.push(`💀 @${j.id.split('@')[0]} (${ptsJ} pts): ${formatarMao(j.mao)} → *Perdeu (- ${j.aposta} GC)*`);
+        }
+    }
+
+    salvarEconomia(db);
+
+    await enviarSeguro(chatId, {
+        text: `🃏 *BLACKJACK — RESULTADO FINAL DA MESA*\n\n🤖 *Dealer (${ptsDealer} pts${dealerEstourou ? ' • ESTOUROU!' : ''}):* ${formatarMao(mesa.dealer)}\n━━━━━━━━━━━━━━━\n${resumo.join('\n')}`,
+        mentions: mencoes
+    });
+    return true;
+}
+
 export async function processarComandosApostas({
     textoOriginal, chatId, participanteId, nomeContato, msg,
     sock, enviarSeguro, extrairContextInfo, resolverJidReal
@@ -67,6 +165,7 @@ export async function processarComandosApostas({
 
     const comandosValidos = [
         '!bj', '!blackjack', '!21',
+        '!entrar', '!iniciar', '!comecar',
         '!hit', '!pedir', '!carta',
         '!stand', '!parar', '!ficar',
         '!double', '!dobrar',
@@ -77,9 +176,12 @@ export async function processarComandosApostas({
 
     const agora = Date.now();
 
-    // Limpa mesas e desafios expirados (> 3 minutos)
-    for (const [k, m] of mesasBlackjack.entries()) {
-        if (agora - m.criadoEm > 3 * 60 * 1000) mesasBlackjack.delete(k);
+    // Limpa mesas travadas (> 3 minutos) e desafios expirados (> 2 minutos)
+    for (const [k, m] of mesasBlackjackGrupo.entries()) {
+        if (agora - m.atualizadoEm > 3 * 60 * 1000) {
+            if (m.timerLobby) clearTimeout(m.timerLobby);
+            mesasBlackjackGrupo.delete(k);
+        }
     }
     for (const [k, d] of desafiosPvp.entries()) {
         if (agora - d.criadoEm > 2 * 60 * 1000) desafiosPvp.delete(k);
@@ -87,174 +189,293 @@ export async function processarComandosApostas({
 
     const db = lerEconomia();
     const eu = garantirUsuarioEco(db, participanteId, nomeContato);
-    const chaveMesa = `${chatId}_${participanteId}`;
 
     // =========================================================================
-    // 1. BLACKJACK SOLO (!bj <valor>, !hit, !stand, !double)
+    // 1. BLACKJACK SOLO OU MULTIPLAYER (!bj <valor>, !entrar, !iniciar, !hit, !stand, !double)
     // =========================================================================
     if (['!bj', '!blackjack', '!21'].includes(base)) {
-        if (mesasBlackjack.has(chaveMesa)) {
-            const m = mesasBlackjack.get(chaveMesa);
-            await enviarSeguro(chatId, {
-                text: `🃏 *Você já tem uma mesa de Blackjack aberta!*\n\n🧑 *Sua mão (${calcularPontosMao(m.jogador)}):* ${formatarMao(m.jogador)}\n🤖 *Dealer:* ${formatarMao(m.dealer, true)}\n\nDigite *!hit* (pedir carta), *!stand* (parar) ou *!double* (dobrar aposta).`
-            });
-            return true;
+        const mesaExistente = mesasBlackjackGrupo.get(chatId);
+
+        if (mesaExistente) {
+            if (mesaExistente.fase === 'lobby') {
+                if (mesaExistente.jogadores.some(j => j.id === participanteId)) {
+                    await enviarSeguro(chatId, {
+                        text: `🃏 Você já está na mesa de Blackjack (*${mesaExistente.apostaBase} GC*)!\nAguardando mais jogadores entrarem com *!entrar* ou digite *!iniciar* para começar agora.`
+                    });
+                    return true;
+                }
+                if (mesaExistente.jogadores.length >= 5) {
+                    await enviarSeguro(chatId, { text: '⚠️ A mesa atual já está lotada (5/5 jogadores)!' });
+                    return true;
+                }
+                if (eu.coins < mesaExistente.apostaBase) {
+                    await enviarSeguro(chatId, { text: `❌ Essa mesa é de *${mesaExistente.apostaBase} GuriCoins*, e você tem *${eu.coins} GC*.` });
+                    return true;
+                }
+
+                eu.coins -= mesaExistente.apostaBase;
+                salvarEconomia(db);
+                mesaExistente.jogadores.push({
+                    id: participanteId,
+                    nome: nomeContato,
+                    aposta: mesaExistente.apostaBase,
+                    mao: [],
+                    status: 'lobby'
+                });
+                mesaExistente.atualizadoEm = agora;
+
+                await enviarSeguro(chatId, {
+                    text: `🃏 *@${participanteId.split('@')[0]}* entrou na mesa de Blackjack! (*${mesaExistente.jogadores.length}/5* jogadores • *${mesaExistente.apostaBase} GC*)\n👉 Outros podem entrar com *!entrar* ou @${mesaExistente.hostId.split('@')[0]} pode digitar *!iniciar*!`,
+                    mentions: [participanteId, mesaExistente.hostId]
+                });
+                return true;
+            } else {
+                await enviarSeguro(chatId, { text: '⏳ Já existe uma rodada de Blackjack rolando no grupo! Aguarde terminar para abrir outra mesa.' });
+                return true;
+            }
         }
 
         const aposta = parseValorAposta(partes[1], eu.coins);
-        if (aposta < 5) {
-            await enviarSeguro(chatId, { text: '🃏 *BLACKJACK (21) — MODO SOLO*\n\nUse *!bj <valor>* (mínimo *5 GuriCoins* ou *!bj all*).\nEx: *!bj 20*' });
+        if (aposta < 1) {
+            await enviarSeguro(chatId, {
+                text: '🃏 *BLACKJACK (21) — SOLO OU MULTIPLAYER*\n\n• *!bj <valor>* — Abre uma mesa (mínimo *1 GC* ou *!bj all*)\n• *!entrar* — Outros jogadores entram na mesma mesa\n• *!iniciar* — Começa na hora (sem esperar os 25s)\n• *!hit* / *!stand* / *!double* — Suas jogadas na rodada'
+            });
             return true;
         }
         if (aposta > 500) {
-            await enviarSeguro(chatId, { text: '⚠️ A aposta máxima por rodada no Blackjack é de *500 GuriCoins*!' });
+            await enviarSeguro(chatId, { text: '⚠️ A aposta máxima por mesa no Blackjack é de *500 GuriCoins*!' });
             return true;
         }
-        if (!ehPptAmistoso && eu.coins < aposta) {
+        if (eu.coins < aposta) {
             await enviarSeguro(chatId, { text: `❌ Saldo insuficiente! Você tem *${eu.coins} GuriCoins*.` });
             return true;
         }
 
-        // Desconta aposta na entrada
         eu.coins -= aposta;
         salvarEconomia(db);
 
-        const baralho = criarBaralhoEmbaralhado();
-        const jogador = [baralho.pop(), baralho.pop()];
-        const dealer = [baralho.pop(), baralho.pop()];
+        const novaMesa = {
+            chatId,
+            hostId: participanteId,
+            apostaBase: aposta,
+            fase: 'lobby',
+            atualizadoEm: agora,
+            baralho: [],
+            dealer: [],
+            jogadores: [{
+                id: participanteId,
+                nome: nomeContato,
+                aposta,
+                mao: [],
+                status: 'lobby'
+            }],
+            timerLobby: null
+        };
 
-        const ptsJogador = calcularPontosMao(jogador);
-        const ptsDealer = calcularPontosMao(dealer);
+        novaMesa.timerLobby = setTimeout(() => {
+            iniciarRodadaBlackjack(novaMesa, chatId, enviarSeguro).catch(() => {});
+        }, 25000);
 
-        // Blackjack Natural (21 logo nas 2 primeiras cartas -> paga 2.5x!)
-        if (ptsJogador === 21) {
-            if (ptsDealer === 21) {
-                eu.coins += aposta;
-                salvarEconomia(db);
-                await enviarSeguro(chatId, {
-                    text: `🃏 *BLACKJACK — EMPATE NATURAL!*\n\n🧑 *Você (21):* ${formatarMao(jogador)}\n🤖 *Dealer (21):* ${formatarMao(dealer)}\n\n🤝 Ambos tiraram 21 de primeira! Sua aposta de *${aposta} GC* foi devolvida.`
-                });
-            } else {
-                const premio = Math.floor(aposta * 2.5);
-                eu.coins += premio;
-                eu.totalGanho = (eu.totalGanho || 0) + (premio - aposta);
-                salvarEconomia(db);
-                await enviarSeguro(chatId, {
-                    text: `🃏✨ *BLACKJACK NATURAL! (21 DE PRIMEIRA!)*\n\n🧑 *Você (21):* ${formatarMao(jogador)}\n🤖 *Dealer (${ptsDealer}):* ${formatarMao(dealer)}\n\n🎉 Você ganhou *${premio} GuriCoins* (lucro de *+${premio - aposta} GC*)!\n💰 *Saldo atual:* *${eu.coins} GC*`
-                });
-            }
+        mesasBlackjackGrupo.set(chatId, novaMesa);
+
+        await enviarSeguro(chatId, {
+            text: `🃏 *MESA DE BLACKJACK ABERTA!* • Aposta: *${aposta} GuriCoins*\n\n👤 *Host:* @${participanteId.split('@')[0]} (1/5)\n👉 Quem quiser entrar na mesa digite *!entrar* (ou *!bj*)!\n⚡ Para jogar solo agora sem esperar, digite *!iniciar* _(inicia sozinho em 25s)_.`,
+            mentions: [participanteId]
+        });
+        return true;
+    }
+
+    // !entrar (entra na mesa de Blackjack aberta no grupo)
+    if (base === '!entrar') {
+        const mesa = mesasBlackjackGrupo.get(chatId);
+        if (!mesa) return false; // Deixa outros sistemas usarem !entrar se não houver mesa de BJ
+
+        if (mesa.fase !== 'lobby') {
+            await enviarSeguro(chatId, { text: '⏳ Essa mesa já começou a partida! Aguarde a próxima.' });
+            return true;
+        }
+        if (mesa.jogadores.some(j => j.id === participanteId)) {
+            await enviarSeguro(chatId, { text: '🃏 Você já está sentado nessa mesa! Digite *!iniciar* se quiser começar agora.' });
+            return true;
+        }
+        if (mesa.jogadores.length >= 5) {
+            await enviarSeguro(chatId, { text: '⚠️ A mesa já está cheia (5/5 jogadores)!' });
+            return true;
+        }
+        if (eu.coins < mesa.apostaBase) {
+            await enviarSeguro(chatId, { text: `❌ Saldo insuficiente! A aposta da mesa é *${mesa.apostaBase} GC* e você tem *${eu.coins} GC*.` });
             return true;
         }
 
-        mesasBlackjack.set(chaveMesa, {
-            baralho,
-            jogador,
-            dealer,
-            aposta,
-            criadoEm: agora
+        eu.coins -= mesa.apostaBase;
+        salvarEconomia(db);
+        mesa.jogadores.push({
+            id: participanteId,
+            nome: nomeContato,
+            aposta: mesa.apostaBase,
+            mao: [],
+            status: 'lobby'
         });
+        mesa.atualizadoEm = agora;
 
         await enviarSeguro(chatId, {
-            text: `🃏 *BLACKJACK INICIADO* • Aposta: *${aposta} GC*\n\n🧑 *Sua mão (${ptsJogador}):* ${formatarMao(jogador)}\n🤖 *Dealer:* ${formatarMao(dealer, true)}\n\n👉 *!hit* — Pedir +1 carta\n👉 *!stand* — Parar e passar pro Dealer\n👉 *!double* — Dobrar aposta (1 carta final)`
+            text: `🃏 *@${participanteId.split('@')[0]}* entrou na mesa de Blackjack! (*${mesa.jogadores.length}/5* jogadores • *${mesa.apostaBase} GC*)\n👉 Digite *!iniciar* para distribuir as cartas agora!`,
+            mentions: [participanteId]
         });
+        return true;
+    }
+
+    // !iniciar / !comecar (distribui as cartas imediatamente)
+    if (['!iniciar', '!comecar'].includes(base)) {
+        const mesa = mesasBlackjackGrupo.get(chatId);
+        if (!mesa || mesa.fase !== 'lobby') return false;
+        if (!mesa.jogadores.some(j => j.id === participanteId)) {
+            await enviarSeguro(chatId, { text: '⚠️ Entre na mesa com *!entrar* primeiro!' });
+            return true;
+        }
+        await iniciarRodadaBlackjack(mesa, chatId, enviarSeguro);
         return true;
     }
 
     // !hit / !pedir / !carta
     if (['!hit', '!pedir', '!carta'].includes(base)) {
-        const mesa = mesasBlackjack.get(chaveMesa);
-        if (!mesa) {
-            await enviarSeguro(chatId, { text: '🃏 Você não tem nenhuma partida de Blackjack ativa! Comece com *!bj <valor>*.' });
+        const mesa = mesasBlackjackGrupo.get(chatId);
+        if (!mesa || mesa.fase !== 'jogando') {
+            await enviarSeguro(chatId, { text: '🃏 Não há nenhuma partida de Blackjack em andamento agora! Abra uma com *!bj <valor>*.' });
+            return true;
+        }
+        const jogador = mesa.jogadores.find(j => j.id === participanteId);
+        if (!jogador) {
+            await enviarSeguro(chatId, { text: '⚠️ Você não está participando desta mesa de Blackjack!' });
+            return true;
+        }
+        if (jogador.status !== 'jogando') {
+            await enviarSeguro(chatId, { text: '⏳ Você já encerrou sua mão nesta rodada! Aguardando os outros jogadores da mesa.' });
             return true;
         }
 
-        mesa.jogador.push(mesa.baralho.pop());
-        mesa.criadoEm = agora;
-        const pts = calcularPontosMao(mesa.jogador);
+        jogador.mao.push(mesa.baralho.pop());
+        mesa.atualizadoEm = agora;
+        const pts = calcularPontosMao(jogador.mao);
 
         if (pts > 21) {
-            mesasBlackjack.delete(chaveMesa);
+            jogador.status = 'estourou';
+            if (mesa.jogadores.every(j => j.status !== 'jogando')) {
+                return await encerrarMesaBlackjack(mesa, chatId, enviarSeguro);
+            }
             await enviarSeguro(chatId, {
-                text: `💥 *ESTOUROU! (${pts} pontos)*\n\n🧑 *Sua mão (${pts}):* ${formatarMao(mesa.jogador)}\n🤖 *Dealer (${calcularPontosMao(mesa.dealer)}):* ${formatarMao(mesa.dealer)}\n\n💸 Você perdeu *${mesa.aposta} GuriCoins*!\n💰 *Saldo atual:* *${eu.coins} GC*`
+                text: `💥 *@${participanteId.split('@')[0]} ESTOUROU!* (${pts} pts): ${formatarMao(jogador.mao)}\n⏳ Aguardando os demais jogadores da mesa...`,
+                mentions: [participanteId]
             });
             return true;
         }
 
         if (pts === 21) {
-            // Bateu 21 exato, passa automaticamente para o turno do Dealer
-            return await finalizarTurnoDealer(mesa, chaveMesa, chatId, eu, db, enviarSeguro);
+            jogador.status = 'parou';
+            if (mesa.jogadores.every(j => j.status !== 'jogando')) {
+                return await encerrarMesaBlackjack(mesa, chatId, enviarSeguro);
+            }
+            await enviarSeguro(chatId, {
+                text: `🔥 *@${participanteId.split('@')[0]} BATEU 21!* ${formatarMao(jogador.mao)}\n⏳ Aguardando os demais jogadores da mesa...`,
+                mentions: [participanteId]
+            });
+            return true;
         }
 
         await enviarSeguro(chatId, {
-            text: `🃏 *CARTA PUXADA!* • Aposta: *${mesa.aposta} GC*\n\n🧑 *Sua mão (${pts}):* ${formatarMao(mesa.jogador)}\n🤖 *Dealer:* ${formatarMao(mesa.dealer, true)}\n\n👉 *!hit* (pedir carta) ou *!stand* (parar)`
+            text: `🃏 *@${participanteId.split('@')[0]}* puxou carta → ${formatarMao(jogador.mao)} *(${pts} pts)*\n👉 *!hit* (pedir mais) ou *!stand* (parar)`,
+            mentions: [participanteId]
         });
         return true;
     }
 
     // !double / !dobrar
     if (['!double', '!dobrar'].includes(base)) {
-        const mesa = mesasBlackjack.get(chaveMesa);
-        if (!mesa) {
-            await enviarSeguro(chatId, { text: '🃏 Você não tem nenhuma partida de Blackjack ativa! Comece com *!bj <valor>*.' });
+        const mesa = mesasBlackjackGrupo.get(chatId);
+        if (!mesa || mesa.fase !== 'jogando') {
+            await enviarSeguro(chatId, { text: '🃏 Não há nenhuma partida de Blackjack em andamento agora!' });
             return true;
         }
-        if (mesa.jogador.length > 2) {
+        const jogador = mesa.jogadores.find(j => j.id === participanteId);
+        if (!jogador || jogador.status !== 'jogando') {
+            await enviarSeguro(chatId, { text: '⚠️ Você não tem uma mão ativa nesta mesa!' });
+            return true;
+        }
+        if (jogador.mao.length > 2) {
             await enviarSeguro(chatId, { text: '⚠️ Você só pode usar *!double* antes de pedir cartas extras (com 2 cartas na mão)!' });
             return true;
         }
-        if (eu.coins < mesa.aposta) {
-            await enviarSeguro(chatId, { text: `❌ Você precisa de mais *${mesa.aposta} GC* na carteira para dobrar a aposta!` });
+        if (eu.coins < jogador.aposta) {
+            await enviarSeguro(chatId, { text: `❌ Você precisa de mais *${jogador.aposta} GC* na carteira para dobrar!` });
             return true;
         }
 
-        eu.coins -= mesa.aposta;
-        mesa.aposta *= 2;
+        eu.coins -= jogador.aposta;
+        jogador.aposta *= 2;
         salvarEconomia(db);
 
-        mesa.jogador.push(mesa.baralho.pop());
-        const pts = calcularPontosMao(mesa.jogador);
+        jogador.mao.push(mesa.baralho.pop());
+        mesa.atualizadoEm = agora;
+        const pts = calcularPontosMao(jogador.mao);
+        jogador.status = pts > 21 ? 'estourou' : 'parou';
 
-        if (pts > 21) {
-            mesasBlackjack.delete(chaveMesa);
-            await enviarSeguro(chatId, {
-                text: `💥 *DOBROU E ESTOUROU! (${pts} pontos)*\n\n🧑 *Sua mão (${pts}):* ${formatarMao(mesa.jogador)}\n🤖 *Dealer (${calcularPontosMao(mesa.dealer)}):* ${formatarMao(mesa.dealer)}\n\n💸 Você perdeu *${mesa.aposta} GuriCoins*!\n💰 *Saldo atual:* *${eu.coins} GC*`
-            });
-            return true;
+        if (mesa.jogadores.every(j => j.status !== 'jogando')) {
+            return await encerrarMesaBlackjack(mesa, chatId, enviarSeguro);
         }
 
-        return await finalizarTurnoDealer(mesa, chaveMesa, chatId, eu, db, enviarSeguro);
+        await enviarSeguro(chatId, {
+            text: `⚡ *@${participanteId.split('@')[0]} DOBROU!* → ${formatarMao(jogador.mao)} *(${pts} pts${pts > 21 ? ' • ESTOUROU!' : ''})*\n⏳ Aguardando os demais jogadores...`,
+            mentions: [participanteId]
+        });
+        return true;
     }
 
     // !stand / !parar / !ficar
     if (['!stand', '!parar', '!ficar'].includes(base)) {
-        const mesa = mesasBlackjack.get(chaveMesa);
-        if (!mesa) {
-            await enviarSeguro(chatId, { text: '🃏 Você não tem nenhuma partida de Blackjack ativa! Comece com *!bj <valor>*.' });
+        const mesa = mesasBlackjackGrupo.get(chatId);
+        if (!mesa || mesa.fase !== 'jogando') {
+            await enviarSeguro(chatId, { text: '🃏 Não há nenhuma partida de Blackjack em andamento agora!' });
             return true;
         }
-        return await finalizarTurnoDealer(mesa, chaveMesa, chatId, eu, db, enviarSeguro);
+        const jogador = mesa.jogadores.find(j => j.id === participanteId);
+        if (!jogador || jogador.status !== 'jogando') {
+            await enviarSeguro(chatId, { text: '⚠️ Você já parou ou não está nesta mesa!' });
+            return true;
+        }
+
+        jogador.status = 'parou';
+        mesa.atualizadoEm = agora;
+
+        if (mesa.jogadores.every(j => j.status !== 'jogando')) {
+            return await encerrarMesaBlackjack(mesa, chatId, enviarSeguro);
+        }
+
+        await enviarSeguro(chatId, {
+            text: `🛑 *@${participanteId.split('@')[0]}* parou com *${calcularPontosMao(jogador.mao)} pts*.\n⏳ Aguardando os demais jogadores da mesa...`,
+            mentions: [participanteId]
+        });
+        return true;
     }
 
     // =========================================================================
-    // 2. APOSTAS PVP ESTILO LORITTA (!apostar @pessoa <valor>, !coinflip, !ppt)
+    // 2. APOSTAS PVP JUSTAS (!apostar @pessoa <valor>, !coinflip, !ppt + !aceitar)
     // =========================================================================
     if (['!apostar', '!bet', '!duelo', '!coinflip', '!cf', '!ppt'].includes(base)) {
         const ctx = extrairContextInfo(msg) || msg?.message?.extendedTextMessage?.contextInfo || {};
         const rawAlvo = (Array.isArray(ctx.mentionedJid) && ctx.mentionedJid[0]) || ctx.participant || '';
-        // Pega o valor numérico (ignorando o @numero da menção no texto!)
         const tokensSemMencao = partes.slice(1).filter(p => !p.startsWith('@'));
         const valorArg = tokensSemMencao.find(p => /^\d+$/.test(p) || ['all', 'tudo', 'metade', 'half'].includes(p.toLowerCase()));
         const aposta = parseValorAposta(valorArg, eu.coins);
         const ehPptAmistoso = (base === '!ppt' && !valorArg);
 
-        if (!rawAlvo || (!ehPptAmistoso && aposta < 5)) {
+        if (!rawAlvo || (!ehPptAmistoso && aposta < 1)) {
             const ajudaPvp = [
-                '🎲 *APOSTAS DOS GURI (JUSTAS)* 🪙',
+                '🎲 *APOSTAS DOS GURI (100% JUSTAS)* 🪙',
                 '',
-                '🃏 *Modo Solo (Contra o Bot):*',
-                '• *!bj <valor>* — Blackjack (21) justo (*!hit*, *!stand*, *!double*)',
+                '🃏 *Blackjack (Solo ou Multiplayer):*',
+                '• *!bj <valor>* — Abre mesa (mín. *1 GC*) • *!entrar* para entrar • *!iniciar* para começar',
                 '',
-                '⚔️ *Modo Duelo PvP (Contra outro membro):*',
+                '⚔️ *Duelo PvP (Contra outro membro):*',
                 '• *!apostar @pessoa <valor>* — Cara ou Coroa 50/50 justo',
                 '• *!ppt @pessoa [valor]* — Pedra, Papel ou Tesoura (escolha secreta na DM!)',
                 '• *!aceitar* / *!recusar* — Responde a um desafio'
@@ -265,7 +486,7 @@ export async function processarComandosApostas({
 
         const alvoId = await resolverJidReal(sock, chatId, rawAlvo).catch(() => rawAlvo);
         if (alvoId === participanteId) {
-            await enviarSeguro(chatId, { text: '🤡 Você não pode apostar contra si mesmo! Use *!bj <valor>* para jogar solo.' });
+            await enviarSeguro(chatId, { text: '🤡 Você não pode apostar contra si mesmo! Use *!bj <valor>* para jogar Blackjack.' });
             return true;
         }
         if (!ehPptAmistoso && eu.coins < aposta) {
@@ -290,7 +511,7 @@ export async function processarComandosApostas({
             criadoEm: agora
         });
 
-        const nomeMod = modalidade === 'ppt' ? '✊✋✌️ Pedra, Papel ou Tesoura' : '🪙 Cara ou Coroa (50/50)';
+        const nomeMod = modalidade === 'ppt' ? '✊✋✌️ Pedra, Papel ou Tesoura (secreto na DM)' : '🪙 Cara ou Coroa (50/50)';
         await enviarSeguro(chatId, {
             text: `⚔️ *DESAFIO DE APOSTA!* 🪙\n\n👤 *Desafiante:* @${participanteId.split('@')[0]}\n🎯 *Desafiado:* @${alvoId.split('@')[0]}\n🎮 *Modalidade:* ${nomeMod}\n💰 *Valor:* ${ehPptAmistoso ? '*Amistoso (0 GC)*' : `*${aposta} GuriCoins* cada`}\n\n👉 @${alvoId.split('@')[0]}, digite *!aceitar* ou *!recusar* (expira em 2 min).`,
             mentions: [participanteId, alvoId]
@@ -311,16 +532,12 @@ export async function processarComandosApostas({
         const p1 = garantirUsuarioEco(db, desafio.desafianteId, desafio.desafianteNome);
         const p2 = garantirUsuarioEco(db, participanteId, nomeContato);
 
-        if (p1.coins < desafio.aposta || p2.coins < desafio.aposta) {
+        if (desafio.aposta > 0 && (p1.coins < desafio.aposta || p2.coins < desafio.aposta)) {
             await enviarSeguro(chatId, { text: '❌ Um dos jogadores não tem mais saldo suficiente para cobrir a aposta!' });
             return true;
         }
 
         if (desafio.modalidade === 'ppt') {
-            if (desafio.aposta > 0 && (p1.coins < desafio.aposta || p2.coins < desafio.aposta)) {
-                await enviarSeguro(chatId, { text: '❌ Um dos jogadores não tem mais saldo suficiente!' });
-                return true;
-            }
             const duelo = {
                 id: `${Date.now()}_${Math.random()}`,
                 grupoId: chatId,
@@ -384,50 +601,12 @@ export async function processarComandosApostas({
     return false;
 }
 
-async function finalizarTurnoDealer(mesa, chaveMesa, chatId, eu, db, enviarSeguro) {
-    mesasBlackjack.delete(chaveMesa);
-
-    // Regra clássica justa de cassino: Dealer puxa até ter pelo menos 17
-    while (calcularPontosMao(mesa.dealer) < 17) {
-        mesa.dealer.push(mesa.baralho.pop());
-    }
-
-    const ptsJogador = calcularPontosMao(mesa.jogador);
-    const ptsDealer = calcularPontosMao(mesa.dealer);
-
-    let resultadoTitulo = '';
-    let detalhePremio = '';
-
-    if (ptsDealer > 21 || ptsJogador > ptsDealer) {
-        const premioTotal = mesa.aposta * 2;
-        eu.coins += premioTotal;
-        eu.totalGanho = (eu.totalGanho || 0) + mesa.aposta;
-        resultadoTitulo = ptsDealer > 21 ? '🎉 *DEALER ESTOUROU! VOCÊ VENCEU!*' : '🏆 *VOCÊ VENCEU O DEALER!*';
-        detalhePremio = `💰 *Ganhou:* *+${mesa.aposta} GuriCoins* (recebeu *${premioTotal} GC*)\n🏦 *Saldo atual:* *${eu.coins} GC*`;
-    } else if (ptsJogador === ptsDealer) {
-        eu.coins += mesa.aposta;
-        resultadoTitulo = '🤝 *EMPATE (PUSH)!*';
-        detalhePremio = `🔄 Sua aposta de *${mesa.aposta} GuriCoins* foi devolvida.\n🏦 *Saldo atual:* *${eu.coins} GC*`;
-    } else {
-        resultadoTitulo = '💀 *DEALER VENCEU!*';
-        detalhePremio = `💸 *Perdeu:* *-${mesa.aposta} GuriCoins*\n🏦 *Saldo atual:* *${eu.coins} GC*`;
-    }
-
-    salvarEconomia(db);
-
-    await enviarSeguro(chatId, {
-        text: `🃏 *BLACKJACK — RESULTADO*\n\n🧑 *Sua mão (${ptsJogador}):* ${formatarMao(mesa.jogador)}\n🤖 *Dealer (${ptsDealer}):* ${formatarMao(mesa.dealer)}\n━━━━━━━━━━━━━━━\n${resultadoTitulo}\n${detalhePremio}`
-    });
-    return true;
-}
-
-
 export async function processarJogadaPptPrivado({ senderJid, senderAltJid, textoOriginal, enviarSeguro }) {
     const limparNum = (j) => String(j || '').split('@')[0].replace(/\D/g, '');
     const numSender = limparNum(senderJid);
     const numAlt = limparNum(senderAltJid);
     let chaveEncontrada = null;
-    for (const [k, d] of duelosPptAtivos.entries()) {
+    for (const [k] of duelosPptAtivos.entries()) {
         const nk = limparNum(k);
         if (k === senderJid || k === senderAltJid || (numSender && nk === numSender) || (numAlt && nk === numAlt)) {
             chaveEncontrada = k;
@@ -435,6 +614,7 @@ export async function processarJogadaPptPrivado({ senderJid, senderAltJid, texto
         }
     }
     if (!chaveEncontrada) return false;
+
     const duelo = duelosPptAtivos.get(chaveEncontrada);
     const jogadorKey = chaveEncontrada;
 
@@ -464,7 +644,6 @@ export async function processarJogadaPptPrivado({ senderJid, senderAltJid, texto
         return true;
     }
 
-    // Ambos escolheram! Remove duelo e revela no grupo
     duelosPptAtivos.delete(duelo.p1Id);
     duelosPptAtivos.delete(duelo.p2Id);
 
@@ -491,7 +670,7 @@ export async function processarJogadaPptPrivado({ senderJid, senderAltJid, texto
         const db = lerEconomia();
         const w = garantirUsuarioEco(db, winId, '');
         const l = garantirUsuarioEco(db, loseId, '');
-        if (w.coins >= 0 && l.coins >= duelo.aposta) {
+        if (l.coins >= duelo.aposta) {
             l.coins -= duelo.aposta;
             w.coins += duelo.aposta;
             w.totalGanho = (w.totalGanho || 0) + duelo.aposta;
