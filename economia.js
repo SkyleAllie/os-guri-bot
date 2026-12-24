@@ -252,7 +252,8 @@ export async function processarComandosEconomia({
         '!comprar', '!buy',
         '!inventario', '!inv', '!mochila',
         '!settag', '!tag', '!titulo',
-        '!eco', '!economia'
+        '!eco', '!economia',
+        '!addgc', '!darcoins', '!tirargc', '!removercoins', '!setgc'
     ];
     if (!comandosEco.includes(base)) return false;
 
@@ -267,7 +268,7 @@ export async function processarComandosEconomia({
     // 0) !eco ajuda / !economia ajuda / !loja ajuda
     if (['!eco', '!economia'].includes(base) || (['!loja', '!lojinha'].includes(base) && ['ajuda', 'help', 'info'].includes((partes[1] || '').toLowerCase()))) {
         const txtAjuda = [
-            '🪙 *CENTRAL DE ECONOMIA, LOJA & EVENTOS* 🪙',
+            '🪙 *CENTRAL DE ECONOMIA, LOJA & JOGOS* 🪙',
             '',
             '💰 *GURICOINS & CARTEIRA*',
             '• *!daily* / *!diario* — Resgata moedas diárias (+ bônus de streak)',
@@ -275,25 +276,57 @@ export async function processarComandosEconomia({
             '• *!ricacos* — Top 10 mais ricos em GuriCoins',
             '• *!pix @pessoa <valor>* — Transfere GuriCoins para alguém',
             '• *!roubar @pessoa* — Tenta roubar moedas (cuidado com o Escudo!)',
-            '_Dica: você ganha +1 GuriCoin automaticamente a cada 10 msgs contabilizadas!_',
+            '_Ganhe +1 GuriCoin silencioso a cada 10 mensagens contabilizadas!_',
             '',
             '🏪 *LOJINHA & TAG VIP*',
-            '• *!loja* — Lista vantagens (Boost 2x, Escudo, Tag) e relíquias dos Guri',
+            '• *!loja* — Vantagens (Boost 2x, Escudo, Tag) e relíquias dos Guri',
             '• *!comprar <número>* — Compra um item da loja',
             '• *!inventario* — Mostra seus itens comprados e ativos',
             '• *!settag <texto>* — Define sua Tag VIP no !perfil (após comprar item 3)',
             '',
+            '🎲 *JOGOS JUSTOS (SOLO & PVP)*',
+            '• *!bj <valor>* — Blackjack (21) solo justo (*!hit*, *!stand*, *!double*)',
+            '• *!apostar @pessoa <valor>* — Duelo Cara ou Coroa 50/50 justo',
+            '• *!ppt @pessoa [valor]* — Pedra, Papel ou Tesoura (escolha secreta na DM!)',
+            '• *!aceitar* / *!recusar* — Responde a um desafio de duelo',
+            '',
             '🦆 *PEGA O PATO & MISSÕES DIÁRIAS*',
             '• *!pato* / *!pegar* — Captura o pato quando ele aparecer (15 a 250 msgs + GC)',
-            '• *!missoes* — Vê suas 4 missões diárias (feche 4/4 para ganhar conquista!)',
-            '',
-            '🃏 *APOSTAS (SOLO & DUELO PVP)*',
-            '• *!bj <valor>* — Blackjack (21) solo (*!hit*, *!stand*, *!double*)',
-            '• *!apostar @pessoa <valor>* — Duelo Cara ou Coroa 50/50',
-            '• *!ppt @pessoa <valor>* — Duelo Pedra, Papel ou Tesoura',
-            '• *!aceitar* / *!recusar* — Responde ao desafio de aposta'
+            '• *!missoes* — Vê suas 4 missões diárias (feche 4/4 para ganhar conquista!)'
         ].join('\n');
         await enviarSeguro(chatId, { text: txtAjuda });
+        return true;
+    }
+
+    // Admin: !addgc / !tirargc / !setgc @usuario <valor>
+    if (['!addgc', '!darcoins', '!tirargc', '!removercoins', '!setgc'].includes(base)) {
+        if (!autorizado) {
+            await enviarSeguro(chatId, { text: '🔒 Comando exclusivo para administradores do bot.' });
+            return true;
+        }
+        const ctx = extrairContextInfo(msg);
+        const rawAlvo = ctx?.mentionedJid?.[0] || ctx?.participant;
+        const valorStr = partes.find(p => /^\d+$/.test(p));
+        const valor = valorStr ? parseInt(valorStr, 10) : -1;
+        if (!rawAlvo || valor < 0) {
+            await enviarSeguro(chatId, { text: '⚙️ Use: *!addgc @pessoa <valor>*, *!tirargc @pessoa <valor>* ou *!setgc @pessoa <valor>*.' });
+            return true;
+        }
+        const alvoId = await resolverJidReal(sock, chatId, rawAlvo).catch(() => rawAlvo);
+        const alvo = garantirUsuarioEco(db, alvoId, 'Membro');
+        if (['!addgc', '!darcoins'].includes(base)) {
+            alvo.coins += valor;
+            alvo.totalGanho = (alvo.totalGanho || 0) + valor;
+        } else if (['!tirargc', '!removercoins'].includes(base)) {
+            alvo.coins = Math.max(0, alvo.coins - valor);
+        } else {
+            alvo.coins = valor;
+        }
+        salvarEconomia(db);
+        await enviarSeguro(chatId, {
+            text: `✅ *GURICOINS ATUALIZADAS!* 🪙\n\n👤 *Membro:* @${alvoId.split('@')[0]}\n🏦 *Novo saldo:* *${alvo.coins} GuriCoins*`,
+            mentions: [alvoId]
+        });
         return true;
     }
 

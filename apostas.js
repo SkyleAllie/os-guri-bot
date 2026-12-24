@@ -3,6 +3,7 @@ import { lerEconomia, salvarEconomia, garantirUsuarioEco } from './economia.js';
 
 const mesasBlackjack = new Map(); // chave: chatId_participanteId
 const desafiosPvp = new Map();    // chave: chatId_desafiadoId
+const duelosPptAtivos = new Map(); // chave: jidJogador -> dueloObj
 
 const NAIPES = ['♠️', '♥️', '♦️', '♣️'];
 const VALORES = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
@@ -109,7 +110,7 @@ export async function processarComandosApostas({
             await enviarSeguro(chatId, { text: '⚠️ A aposta máxima por rodada no Blackjack é de *500 GuriCoins*!' });
             return true;
         }
-        if (eu.coins < aposta) {
+        if (!ehPptAmistoso && eu.coins < aposta) {
             await enviarSeguro(chatId, { text: `❌ Saldo insuficiente! Você tem *${eu.coins} GuriCoins*.` });
             return true;
         }
@@ -243,7 +244,8 @@ export async function processarComandosApostas({
         const valorArg = partes.find(p => /^\d+$/.test(p) || ['all', 'tudo', 'metade', 'half'].includes(p.toLowerCase()));
         const aposta = parseValorAposta(valorArg, eu.coins);
 
-        if (!rawAlvo || aposta < 5) {
+        const ehPptAmistoso = (base === '!ppt' && !valorArg);
+        if (!rawAlvo || (!ehPptAmistoso && aposta < 5)) {
             const ajudaPvp = [
                 '🎲 *APOSTAS DOS GURI (ESTILO LORITTA)* 🪙',
                 '',
@@ -270,7 +272,7 @@ export async function processarComandosApostas({
         }
 
         const alvo = garantirUsuarioEco(db, alvoId, 'Membro');
-        if ((alvo.coins || 0) < aposta) {
+        if (!ehPptAmistoso && (alvo.coins || 0) < aposta) {
             await enviarSeguro(chatId, { text: `❌ @${alvoId.split('@')[0]} não tem *${aposta} GuriCoins* para cobrir essa aposta!`, mentions: [alvoId] });
             return true;
         }
@@ -288,7 +290,7 @@ export async function processarComandosApostas({
 
         const nomeMod = modalidade === 'ppt' ? '✊✋✌️ Pedra, Papel ou Tesoura' : '🪙 Cara ou Coroa (50/50)';
         await enviarSeguro(chatId, {
-            text: `⚔️ *DESAFIO DE APOSTA!* 🪙\n\n👤 *Desafiante:* @${participanteId.split('@')[0]}\n🎯 *Desafiado:* @${alvoId.split('@')[0]}\n🎮 *Modalidade:* ${nomeMod}\n💰 *Valor:* *${aposta} GuriCoins* cada\n\n👉 @${alvoId.split('@')[0]}, digite *!aceitar* ou *!recusar* (expira em 2 min).`,
+            text: `⚔️ *DESAFIO DE APOSTA!* 🪙\n\n👤 *Desafiante:* @${participanteId.split('@')[0]}\n🎯 *Desafiado:* @${alvoId.split('@')[0]}\n🎮 *Modalidade:* ${nomeMod}\n💰 *Valor:* ${ehPptAmistoso ? '*Amistoso (0 GC)*' : `*${aposta} GuriCoins* cada`}\n\n👉 @${alvoId.split('@')[0]}, digite *!aceitar* ou *!recusar* (expira em 2 min).`,
             mentions: [participanteId, alvoId]
         });
         return true;
@@ -313,35 +315,32 @@ export async function processarComandosApostas({
         }
 
         if (desafio.modalidade === 'ppt') {
-            const opcoes = [
-                { nome: 'Pedra', emoji: '✊' },
-                { nome: 'Papel', emoji: '✋' },
-                { nome: 'Tesoura', emoji: '✌️' }
-            ];
-            let i1 = crypto.randomInt(0, 3);
-            let i2 = crypto.randomInt(0, 3);
-            // Evita empate eterno re-rolando 1x se der igual
-            if (i1 === i2) i2 = crypto.randomInt(0, 3);
-
-            if (i1 === i2) {
-                await enviarSeguro(chatId, {
-                    text: `🤝 *EMPATE NO PEDRA, PAPEL E TESOURA!*\n\n@${p1.id.split('@')[0]}: ${opcoes[i1].emoji} ${opcoes[i1].nome}\n@${p2.id.split('@')[0]}: ${opcoes[i2].emoji} ${opcoes[i2].nome}\n\nNinguém perdeu GuriCoins!`,
-                    mentions: [p1.id, p2.id]
-                });
+            if (desafio.aposta > 0 && (p1.coins < desafio.aposta || p2.coins < desafio.aposta)) {
+                await enviarSeguro(chatId, { text: '❌ Um dos jogadores não tem mais saldo suficiente!' });
                 return true;
             }
+            const duelo = {
+                id: `${Date.now()}_${Math.random()}`,
+                grupoId: chatId,
+                p1Id: p1.id,
+                p1Nome: p1.nome,
+                p2Id: p2.id,
+                p2Nome: p2.nome,
+                aposta: desafio.aposta,
+                escolhas: {},
+                expiraEm: Date.now() + 90 * 1000
+            };
+            duelosPptAtivos.set(p1.id, duelo);
+            duelosPptAtivos.set(p2.id, duelo);
 
-            const p1Venceu = (i1 === 0 && i2 === 2) || (i1 === 1 && i2 === 0) || (i1 === 2 && i2 === 1);
-            const vencedor = p1Venceu ? p1 : p2;
-            const perdedor = p1Venceu ? p2 : p1;
-
-            perdedor.coins -= desafio.aposta;
-            vencedor.coins += desafio.aposta;
-            vencedor.totalGanho = (vencedor.totalGanho || 0) + desafio.aposta;
-            salvarEconomia(db);
+            const msgDm = (advNome) => `✊✋✌️ *DUELO PEDRA, PAPEL OU TESOURA!*\n\nVocê está duelando contra *${advNome}*${desafio.aposta > 0 ? ` valendo *${desafio.aposta} GuriCoins*` : ''}!\n\n👉 Responda aqui no privado com:\n• *pedra*\n• *papel*\n• *tesoura*\n\n⏳ _Você tem 90 segundos para escolher!_`;
+            try {
+                await enviarSeguro(p1.id, { text: msgDm(p2.nome) });
+                await enviarSeguro(p2.id, { text: msgDm(p1.nome) });
+            } catch (_) {}
 
             await enviarSeguro(chatId, {
-                text: `✊✋✌️ *RESULTADO DO DUELO PPT!* 🪙\n\n@${p1.id.split('@')[0]}: ${opcoes[i1].emoji} *${opcoes[i1].nome}*\n@${p2.id.split('@')[0]}: ${opcoes[i2].emoji} *${opcoes[i2].nome}*\n━━━━━━━━━━━━━━━\n🏆 *Vencedor:* @${vencedor.id.split('@')[0]} levou *+${desafio.aposta} GuriCoins*!\n💰 *Novo saldo:* *${vencedor.coins} GC*`,
+                text: `✊✋✌️ *DUELO PPT INICIADO!*\n\n@${p1.id.split('@')[0]} vs @${p2.id.split('@')[0]}\n📩 *Mandei mensagem no privado de vocês dois!*\nEscolham *pedra*, *papel* ou *tesoura* lá na DM para eu revelar o vencedor aqui!`,
                 mentions: [p1.id, p2.id]
             });
             return true;
@@ -416,6 +415,82 @@ async function finalizarTurnoDealer(mesa, chaveMesa, chatId, eu, db, enviarSegur
 
     await enviarSeguro(chatId, {
         text: `🃏 *BLACKJACK — RESULTADO*\n\n🧑 *Sua mão (${ptsJogador}):* ${formatarMao(mesa.jogador)}\n🤖 *Dealer (${ptsDealer}):* ${formatarMao(mesa.dealer)}\n━━━━━━━━━━━━━━━\n${resultadoTitulo}\n${detalhePremio}`
+    });
+    return true;
+}
+
+
+export async function processarJogadaPptPrivado({ senderJid, textoOriginal, enviarSeguro }) {
+    const duelo = duelosPptAtivos.get(senderJid);
+    if (!duelo) return false;
+
+    if (Date.now() > duelo.expiraEm) {
+        duelosPptAtivos.delete(duelo.p1Id);
+        duelosPptAtivos.delete(duelo.p2Id);
+        return false;
+    }
+
+    const limpo = textoOriginal.trim().toLowerCase().replace(/^!/, '');
+    let jogada = '';
+    if (['pedra', 'rock', '✊'].includes(limpo)) jogada = 'pedra';
+    else if (['papel', 'paper', '✋'].includes(limpo)) jogada = 'papel';
+    else if (['tesoura', 'scissors', '✌️'].includes(limpo)) jogada = 'tesoura';
+    else return false;
+
+    if (duelo.escolhas[senderJid]) {
+        await enviarSeguro(senderJid, { text: `✅ Você já escolheu *${duelo.escolhas[senderJid].toUpperCase()}*! Aguardando seu oponente escolher...` });
+        return true;
+    }
+
+    duelo.escolhas[senderJid] = jogada;
+    const outroId = senderJid === duelo.p1Id ? duelo.p2Id : duelo.p1Id;
+
+    if (!duelo.escolhas[outroId]) {
+        await enviarSeguro(senderJid, { text: `🔒 Jogada *${jogada.toUpperCase()}* registrada! Aguardando o outro jogador responder no privado...` });
+        return true;
+    }
+
+    // Ambos escolheram! Remove duelo e revela no grupo
+    duelosPptAtivos.delete(duelo.p1Id);
+    duelosPptAtivos.delete(duelo.p2Id);
+
+    const emojis = { pedra: '✊', papel: '✋', tesoura: '✌️' };
+    const j1 = duelo.escolhas[duelo.p1Id];
+    const j2 = duelo.escolhas[duelo.p2Id];
+
+    await enviarSeguro(senderJid, { text: `🔒 Jogada *${jogada.toUpperCase()}* registrada! Veja o resultado lá no grupo!` });
+
+    if (j1 === j2) {
+        await enviarSeguro(duelo.grupoId, {
+            text: `🤝 *EMPATE NO PEDRA, PAPEL E TESOURA!*\n\n@${duelo.p1Id.split('@')[0]}: ${emojis[j1]} *${j1.toUpperCase()}*\n@${duelo.p2Id.split('@')[0]}: ${emojis[j2]} *${j2.toUpperCase()}*\n\nNinguém perdeu GuriCoins!`,
+            mentions: [duelo.p1Id, duelo.p2Id]
+        });
+        return true;
+    }
+
+    const p1Ganhou = (j1 === 'pedra' && j2 === 'tesoura') || (j1 === 'papel' && j2 === 'pedra') || (j1 === 'tesoura' && j2 === 'papel');
+    const winId = p1Ganhou ? duelo.p1Id : duelo.p2Id;
+    const loseId = p1Ganhou ? duelo.p2Id : duelo.p1Id;
+
+    let linhaPremio = '🎉 Vitória no modo amistoso!';
+    if (duelo.aposta > 0) {
+        const db = lerEconomia();
+        const w = garantirUsuarioEco(db, winId, '');
+        const l = garantirUsuarioEco(db, loseId, '');
+        if (w.coins >= 0 && l.coins >= duelo.aposta) {
+            l.coins -= duelo.aposta;
+            w.coins += duelo.aposta;
+            w.totalGanho = (w.totalGanho || 0) + duelo.aposta;
+            salvarEconomia(db);
+            linhaPremio = `💰 *@${winId.split('@')[0]}* ganhou *+${duelo.aposta} GuriCoins*! (Novo saldo: *${w.coins} GC*)`;
+        } else {
+            linhaPremio = '⚠️ Um dos jogadores gastou as moedas durante o duelo — aposta anulada!';
+        }
+    }
+
+    await enviarSeguro(duelo.grupoId, {
+        text: `✊✋✌️ *RESULTADO DO DUELO PPT!* 🪙\n\n@${duelo.p1Id.split('@')[0]}: ${emojis[j1]} *${j1.toUpperCase()}*\n@${duelo.p2Id.split('@')[0]}: ${emojis[j2]} *${j2.toUpperCase()}*\n━━━━━━━━━━━━━━━\n🏆 *Vencedor:* @${winId.split('@')[0]}\n${linhaPremio}`,
+        mentions: [duelo.p1Id, duelo.p2Id, winId]
     });
     return true;
 }

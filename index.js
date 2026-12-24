@@ -13,7 +13,7 @@ import { registrarMensagem, gerarInsights, flushAnalytics, obterUltimaAtividadeP
 import { resolverJidReal } from './jid.js';
 import { executarPerfil } from './perfil.js';
 import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, processarComandosEconomia } from './economia.js';
-import { processarComandosApostas } from './apostas.js';
+import { processarComandosApostas, processarJogadaPptPrivado } from './apostas.js';
 import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, forcarSpawnPato, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
 import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp, resetarXpUsuario } from './xp.js';
@@ -2817,6 +2817,12 @@ async function iniciarBot() {
             const painelM = formatarPainelMissoes(participanteId, nomeContato);
             await enviarSeguro(chatId, { text: painelM });
             return;
+        }
+
+        if (!ehGrupo) {
+            const _txtDmPpt = typeof texto !== 'undefined' ? texto : (typeof body !== 'undefined' ? body : cmd);
+            const _pptDm = await processarJogadaPptPrivado({ senderJid: participanteId, textoOriginal: _txtDmPpt, enviarSeguro });
+            if (_pptDm) return;
         }
 
         if (ehGrupo) {
