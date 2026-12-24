@@ -2766,17 +2766,14 @@ async function iniciarBot() {
                     await enviarSeguro(chatId, { text: '📊 *RANKING DE ATIVIDADE*\nAinda não há mensagens contabilizadas neste ciclo.' });
                     return;
                 }
-                const lSem = listaRankingSemanal(lerRanking);
-                const ehTotal = cmd.includes('total');
- if (!ehTotal && lSem.length === 0) {
- await enviarSeguro(chatId, { text: ['📊 RANKING SEMANAL (XP)', '', 'Ninguem pontuou XP ainda nesta semana! Mande mensagem para inaugurar.', 'Use !ranking total para o historico.'].join(String.fromCharCode(10)) });
- return;
- }
- const buffer = gerarImagemRanking(ehTotal ? usuarios : lSem, ehTotal ? 'Historico • Top 10 msgs' : 'Semana • Top 10 XP');
+                const temSnap = rk.posicoesAnteriores && Object.keys(rk.posicoesAnteriores).length > 0;
+                const listaComDelta = prepararListaRankingComDeltas(rk, !temSnap);
+                const buffer = gerarImagemRanking(listaComDelta, 'Top 10 mais ativos do grupo');
+                const legendaComp = gerarLegendaCompetitiva(listaComDelta);
                 await enviarSeguro(chatId, {
                     image: buffer,
                     mimetype: 'image/png',
-                    caption: '📊 *RANKING DE ATIVIDADE*\n_Top 10 mais ativos do grupo_'
+                    caption: `📊 *RANKING DE ATIVIDADE*\n${legendaComp}`
                 });
             } catch (e) {
                 registrarLog('ERRO', `Falha ao gerar imagem do ranking: ${e.message}`);
