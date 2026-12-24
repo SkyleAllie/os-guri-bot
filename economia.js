@@ -203,7 +203,16 @@ export function registrarMensagemGuriCoin(jid, nome = '') {
     if (u.msgsProgresso >= 10) {
         const ganhas = Math.floor(u.msgsProgresso / 10);
         u.msgsProgresso = u.msgsProgresso % 10;
-        u.coins += ganhas;
+        const divMsg = atualizarDividaUsuario(u, agora);
+        if (divMsg && divMsg.saldo > 0) {
+            const abatido = Math.min(divMsg.saldo, ganhas);
+            divMsg.saldo -= abatido;
+            const sobra = ganhas - abatido;
+            u.coins += sobra;
+            if (divMsg.saldo <= 0) u.divida = null;
+        } else {
+            u.coins += ganhas;
+        }
         u.totalGanho = (u.totalGanho || 0) + ganhas;
     }
     salvarEconomia(db);
@@ -223,6 +232,88 @@ export function obterTagUsuarioEco(jid) {
         return String(u.tagPersonalizada).trim();
     }
     return '';
+}
+
+
+// === SISTEMA DE EMPRÉSTIMO & AGIOTA (JUROS ALTOS) ===
+export function atualizarDividaUsuario(u, agora = Date.now()) {
+    if (!u || !u.divida || u.divida.saldo <= 0) {
+        u.divida = null;
+        return null;
+    }
+    const d = u.divida;
+    const cicloMs = 12 * 60 * 60 * 1000; // +15% de juros a cada 12 horas
+    const ciclosPassados = Math.floor((agora - d.ultimoJurosTs) / cicloMs);
+    if (ciclosPassados > 0) {
+        for (let i = 0; i < ciclosPassados; i++) {
+            d.saldo = Math.ceil(d.saldo * 1.15);
+        }
+        d.ultimoJurosTs += ciclosPassados * cicloMs;
+    }
+    return d;
+}
+
+export function usuarioEstaEndividado(jid) {
+    const db = lerEconomia();
+    const u = db.usuarios?.[jid];
+    if (!u) return false;
+    const d = atualizarDividaUsuario(u);
+    salvarEconomia(db);
+    return Boolean(d && d.saldo > 0);
+}
+
+export async function tickCobrancaAgiota({ sockGlobal, grupoId, lerRanking, salvarRanking, enviarSeguro }) {
+    if (!sockGlobal || !grupoId) return;
+    const db = lerEconomia();
+    const agora = Date.now();
+    let mudou = false;
+
+    for (const u of Object.values(db.usuarios || {})) {
+        const d = atualizarDividaUsuario(u, agora);
+        if (!d) continue;
+        mudou = true;
+
+        // Prazo máximo de 48h estourado -> Calote!
+        if (agora >= d.vencimentoTs) {
+            const valorCalote = d.saldo;
+            const confiscadoCarteira = u.coins || 0;
+            u.coins = 0;
+            u.boost2xAte = 0;
+            u.escudoAte = 0;
+
+            // Confisca 1 item colecionável do inventário se tiver
+            let itemConfiscadoTxt = '';
+            const chavesInv = Object.keys(u.inventario || {}).filter(k => (u.inventario[k] || 0) > 0);
+            if (chavesInv.length > 0) {
+                const kAlvo = chavesInv[Math.floor(Math.random() * chavesInv.length)];
+                u.inventario[kAlvo] -= 1;
+                if (u.inventario[kAlvo] <= 0) delete u.inventario[kAlvo];
+                const infoIt = ITENS_LOJA.find(i => i.chave === kAlvo);
+                itemConfiscadoTxt = infoIt ? `\n🎒 *Bem penhorado:* ${infoIt.emoji} ${infoIt.nome}` : '';
+            }
+
+            // Desconta 50 mensagens do ranking semanal como multa de calote
+            let multaMsgsTxt = '';
+            try {
+                const rk = lerRanking();
+                if (rk.usuarios?.[u.id] && (rk.usuarios[u.id].mensagens || 0) > 0) {
+                    const desc = Math.min(50, rk.usuarios[u.id].mensagens);
+                    rk.usuarios[u.id].mensagens -= desc;
+                    salvarRanking(rk, true);
+                    multaMsgsTxt = `\n📉 *Multa no Ranking:* -${desc} mensagens`;
+                }
+            } catch (_) {}
+
+            u.divida = null;
+
+            await enviarSeguro(grupoId, {
+                text: `🦈🚨 *COBRANÇA DO AGIOTA — CALOTE!*\n\n👤 *Devedor:* @${u.id.split('@')[0]}\n💸 *Dívida vencida:* *${valorCalote} GuriCoins*\n🏦 *Confiscado da carteira:* *${confiscadoCarteira} GC*${itemConfiscadoTxt}${multaMsgsTxt}\n\n_Da próxima vez pague o empréstimo antes das 48h!_`,
+                mentions: [u.id]
+            }).catch(() => {});
+        }
+    }
+
+    if (mudou) salvarEconomia(db);
 }
 
 export function formatarTempoRestante(ms) {
@@ -253,7 +344,8 @@ export async function processarComandosEconomia({
         '!inventario', '!inv', '!mochila',
         '!settag', '!tag', '!titulo',
         '!eco', '!economia',
-        '!addgc', '!darcoins', '!tirargc', '!removercoins', '!setgc'
+        '!addgc', '!darcoins', '!tirargc', '!removercoins', '!setgc',
+        '!emprestimo', '!emprestar', '!agiota', '!divida', '!pagardivida', '!quitar'
     ];
     if (!comandosEco.includes(base)) return false;
 
@@ -276,6 +368,8 @@ export async function processarComandosEconomia({
             '• *!ricacos* — Top 10 mais ricos em GuriCoins',
             '• *!pix @pessoa <valor>* — Transfere GuriCoins para alguém',
             '• *!roubar @pessoa* — Tenta roubar moedas (cuidado com o Escudo!)',
+            '• *!emprestimo <valor>* — Pega empréstimo com o Agiota (juros altos!)',
+            '• *!divida* / *!quitar [valor]* — Consulta ou paga sua dívida com o Agiota',
             '_Ganhe +1 GuriCoin silencioso a cada 10 mensagens contabilizadas!_',
             '',
             '🏪 *LOJINHA & TAG VIP*',
@@ -327,6 +421,97 @@ export async function processarComandosEconomia({
             text: `✅ *GURICOINS ATUALIZADAS!* 🪙\n\n👤 *Membro:* @${alvoId.split('@')[0]}\n🏦 *Novo saldo:* *${alvo.coins} GuriCoins*`,
             mentions: [alvoId]
         });
+        return true;
+    }
+
+    // Empréstimo com Agiota (!emprestimo <valor>)
+    if (['!emprestimo', '!emprestar'].includes(base)) {
+        const divAtual = atualizarDividaUsuario(eu, agora);
+        if (divAtual && divAtual.saldo > 0) {
+            await enviarSeguro(chatId, {
+                text: `🦈 *O AGIOTA RECUSOU!*\nVocê já tem uma dívida ativa de *${divAtual.saldo} GuriCoins* (vence em *${formatarTempoRestante(divAtual.vencimentoTs - agora)}*).\nUse *!quitar* para pagar antes de pedir outro!`
+            });
+            return true;
+        }
+
+        const valor = partes[1] && /^\d+$/.test(partes[1]) ? parseInt(partes[1], 10) : 0;
+        if (valor < 10 || valor > 300) {
+            await enviarSeguro(chatId, {
+                text: [
+                    '🦈 *AGIOTA DOS GURI — EMPRÉSTIMO* 💸',
+                    '',
+                    '• *Valor permitido:* de *10* a *300 GuriCoins*',
+                    '• *Taxa inicial:* *+45%* na hora que pegar',
+                    '• *Juros compostos:* *+15%* a cada *12 horas*',
+                    '• *Prazo máximo:* *48 horas* (calote zera carteira, penhora item e tira 50 msgs do ranking!)',
+                    '',
+                    '👉 Use: *!emprestimo <valor>* (ex: *!emprestimo 100*)'
+                ].join('\n')
+            });
+            return true;
+        }
+
+        const totalComJuros = Math.ceil(valor * 1.45); // +45% de juros já na saída!
+        eu.coins += valor;
+        eu.divida = {
+            principal: valor,
+            saldo: totalComJuros,
+            criadoEm: agora,
+            ultimoJurosTs: agora,
+            vencimentoTs: agora + 48 * 60 * 60 * 1000
+        };
+        salvarEconomia(db);
+
+        await enviarSeguro(chatId, {
+            text: `🦈🤝 *EMPRÉSTIMO APROVADO PELO AGIOTA!*\n\n💵 *Você recebeu:* *+${valor} GuriCoins*\n📈 *Juros iniciais (+45%):* você já está devendo *${totalComJuros} GuriCoins*\n⚠️ *Juros compostos:* +15% a cada 12h\n⏳ *Prazo fatal:* 48 horas\n🏦 *Seu saldo agora:* *${eu.coins} GC*\n\n_Use !divida para acompanhar ou !quitar [valor] para pagar._`
+        });
+        return true;
+    }
+
+    // Consultar dívida (!divida / !agiota)
+    if (['!divida', '!agiota'].includes(base)) {
+        const divAtual = atualizarDividaUsuario(eu, agora);
+        salvarEconomia(db);
+        if (!divAtual || divAtual.saldo <= 0) {
+            await enviarSeguro(chatId, { text: '✅ *Nome limpo na praça!* Você não deve nada ao Agiota. (Use *!emprestimo <valor>* se precisar de GuriCoins)' });
+            return true;
+        }
+        const proxJurosMs = (12 * 60 * 60 * 1000) - ((agora - divAtual.ultimoJurosTs) % (12 * 60 * 60 * 1000));
+        await enviarSeguro(chatId, {
+            text: `🦈📋 *EXTRATO DO AGIOTA*\n\n💵 *Valor emprestado:* ${divAtual.principal} GC\n💣 *Dívida atual com juros:* *${divAtual.saldo} GuriCoins*\n📈 *Próximo aumento (+15%):* em *${formatarTempoRestante(proxJurosMs)}*\n⏳ *Vencimento final (calote):* em *${formatarTempoRestante(divAtual.vencimentoTs - agora)}*\n💰 *Seu saldo na carteira:* *${eu.coins} GC*\n\n👉 Pague com *!quitar* (tudo) ou *!quitar <valor>*.`
+        });
+        return true;
+    }
+
+    // Pagar / quitar dívida (!quitar / !pagardivida [valor])
+    if (['!quitar', '!pagardivida'].includes(base)) {
+        const divAtual = atualizarDividaUsuario(eu, agora);
+        if (!divAtual || divAtual.saldo <= 0) {
+            await enviarSeguro(chatId, { text: '✅ Você não tem nenhuma dívida ativa para pagar!' });
+            return true;
+        }
+        if (eu.coins <= 0) {
+            await enviarSeguro(chatId, { text: `❌ Sua carteira está zerada (*0 GC*)! Você ainda deve *${divAtual.saldo} GuriCoins*.` });
+            return true;
+        }
+
+        const argVal = partes[1] && /^\d+$/.test(partes[1]) ? parseInt(partes[1], 10) : divAtual.saldo;
+        const pagar = Math.min(eu.coins, divAtual.saldo, Math.max(1, argVal));
+        eu.coins -= pagar;
+        divAtual.saldo -= pagar;
+
+        if (divAtual.saldo <= 0) {
+            eu.divida = null;
+            salvarEconomia(db);
+            await enviarSeguro(chatId, {
+                text: `🎉🦈 *DÍVIDA 100% QUITADA!*\n\n💸 *Pago agora:* *${pagar} GuriCoins*\n✅ Seu nome está limpo novamente!\n🏦 *Saldo restante:* *${eu.coins} GC*`
+            });
+        } else {
+            salvarEconomia(db);
+            await enviarSeguro(chatId, {
+                text: `💸 *ABATIMENTO DE DÍVIDA!*\n\n✅ *Pago:* *${pagar} GuriCoins*\n💣 *Ainda falta pagar:* *${divAtual.saldo} GuriCoins*\n🏦 *Saldo na carteira:* *${eu.coins} GC*`
+            });
+        }
         return true;
     }
 
@@ -385,12 +570,26 @@ export async function processarComandosEconomia({
         const bonusStreak = Math.min(15, Math.max(0, (eu.streakDaily - 1) * 2));
         const totalGanho = baseRecompensa + bonusStreak;
 
-        eu.coins += totalGanho;
+        const divDaily = atualizarDividaUsuario(eu, agora);
+        let avisoConfisco = '';
+        if (divDaily && divDaily.saldo > 0) {
+            const penhora = Math.min(divDaily.saldo, Math.ceil(totalGanho * 0.5));
+            divDaily.saldo -= penhora;
+            eu.coins += (totalGanho - penhora);
+            if (divDaily.saldo <= 0) {
+                eu.divida = null;
+                avisoConfisco = `\n🦈 *Agiota confiscou ${penhora} GC* e sua dívida foi *100% QUITADA!*`;
+            } else {
+                avisoConfisco = `\n🦈 *Agiota confiscou ${penhora} GC* do seu daily! (Restam *${divDaily.saldo} GC* de dívida)`;
+            }
+        } else {
+            eu.coins += totalGanho;
+        }
         eu.totalGanho = (eu.totalGanho || 0) + totalGanho;
         salvarEconomia(db);
 
         await enviarSeguro(chatId, {
-            text: `🎁 *DAILY RESGATADO!* 🪙\n\n👤 *Membro:* @${participanteId.split('@')[0]}\n💵 *Base:* +${baseRecompensa} GuriCoins\n🔥 *Bônus Streak (${eu.streakDaily}d):* +${bonusStreak} GuriCoins\n━━━━━━━━━━━━━━━\n💰 *Total recebido:* *+${totalGanho} GuriCoins*\n🏦 *Saldo atual:* *${eu.coins} GuriCoins*`,
+            text: `🎁 *DAILY RESGATADO!* 🪙\n\n👤 *Membro:* @${participanteId.split('@')[0]}\n💵 *Base:* +${baseRecompensa} GuriCoins\n🔥 *Bônus Streak (${eu.streakDaily}d):* +${bonusStreak} GuriCoins\n━━━━━━━━━━━━━━━\n💰 *Total recebido:* *+${totalGanho} GuriCoins*\n🏦 *Saldo atual:* *${eu.coins} GuriCoins*${avisoConfisco}`,
             mentions: [participanteId]
         });
         return true;
@@ -421,6 +620,11 @@ export async function processarComandosEconomia({
 
     // 4) !pix @usuario <valor>
     if (['!pix', '!transferir', '!pagar'].includes(base)) {
+        const divPix = atualizarDividaUsuario(eu, agora);
+        if (divPix && divPix.saldo > 0) {
+            await enviarSeguro(chatId, { text: `🦈 *BLOQUEADO PELO AGIOTA!*\nVocê está devendo *${divPix.saldo} GuriCoins*! Quite sua dívida com *!quitar* antes de transferir moedas.` });
+            return true;
+        }
         const ctx = extrairContextInfo(msg);
         const rawAlvo = ctx?.mentionedJid?.[0] || ctx?.participant;
         const valorStr = partes.find(p => /^\d+$/.test(p));

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { lerEconomia, salvarEconomia, garantirUsuarioEco } from './economia.js';
+import { lerEconomia, salvarEconomia, garantirUsuarioEco, usuarioEstaEndividado } from './economia.js';
 
 const mesasBlackjackGrupo = new Map(); // chave: chatId -> objeto da mesa multiplayer/solo
 const desafiosPvp = new Map();         // chave: chatId_desafiadoId
@@ -113,6 +113,12 @@ async function encerrarMesaBlackjack(mesa, chatId, enviarSeguro) {
     const ptsDealer = calcularPontosMao(mesa.dealer);
     const dealerEstourou = ptsDealer > 21;
 
+    if (['!bj', '!blackjack', '!21', '!apostar', '!bet', '!duelo', '!coinflip', '!cf', '!ppt'].includes(base)) {
+        if (usuarioEstaEndividado(participanteId)) {
+            await enviarSeguro(chatId, { text: '🦈 *BLOQUEADO PELO AGIOTA!*\nVocê está com dívida ativa e não pode apostar até quitar com *!quitar*!' });
+            return true;
+        }
+    }
     const db = lerEconomia();
     const mencoes = [];
     const resumo = [];
