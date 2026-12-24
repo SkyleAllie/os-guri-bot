@@ -1,6 +1,9 @@
 import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+const __dirEco = path.dirname(fileURLToPath(import.meta.url));
 
-const ARQ_ECONOMIA = './economia.json';
+const ARQ_ECONOMIA = path.join(__dirEco, 'economia.json');
 
 export const ITENS_LOJA = [
     // --- ITENS FUNCIONAIS ---
@@ -156,7 +159,9 @@ export function lerEconomia() {
 
 export function salvarEconomia(db) {
     try {
-        fs.writeFileSync(ARQ_ECONOMIA, JSON.stringify(db, null, 2));
+        const tmp = ARQ_ECONOMIA + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+        fs.renameSync(tmp, ARQ_ECONOMIA);
     } catch (_) {}
 }
 

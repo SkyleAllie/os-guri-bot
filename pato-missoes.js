@@ -1,8 +1,11 @@
 import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import crypto from 'crypto';
+const __dirPm = path.dirname(fileURLToPath(import.meta.url));
 import { lerEconomia, salvarEconomia, garantirUsuarioEco } from './economia.js';
 
-const ARQ_PATO_MISSOES = './pato-missoes.json';
+const ARQ_PATO_MISSOES = path.join(__dirPm, 'pato-missoes.json');
 
 // Catálogo calibrado com 28 missões temáticas "Os Guri" (todas 100% possíveis no dia a dia)
 export const CATALOGO_MISSOES = [
@@ -68,7 +71,9 @@ export function lerPatoMissoes() {
 
 export function salvarPatoMissoes(db) {
     try {
-        fs.writeFileSync(ARQ_PATO_MISSOES, JSON.stringify(db, null, 2));
+        const tmp = ARQ_PATO_MISSOES + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+        fs.renameSync(tmp, ARQ_PATO_MISSOES);
     } catch (_) {}
 }
 
