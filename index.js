@@ -783,7 +783,15 @@ function extrairNumeroLimpo(jid) {
 
 function ehAdminAutorizado(msg) {
     if (msg?.key?.fromMe) return true;
-    if (ADMINS_BOT.length === 0) return false;
+
+    let extras = [];
+    try {
+        const seg = lerSeguranca();
+        if (Array.isArray(seg?.adminsExtras)) extras = seg.adminsExtras;
+    } catch (_) {}
+
+    const todosAdmins = [...ADMINS_BOT, ...extras];
+    if (todosAdmins.length === 0) return false;
 
     const chatId = msg?.key?.remoteJid || '';
     const ehGrupo = chatId.endsWith('@g.us');
@@ -795,7 +803,7 @@ function ehAdminAutorizado(msg) {
         .filter(Boolean)
         .some(id => {
             const num = extrairNumeroLimpo(id);
-            return num.length > 0 && ADMINS_BOT.includes(num);
+            return num.length > 0 && todosAdmins.includes(num);
         });
 }
 
@@ -3231,6 +3239,42 @@ async function iniciarBot() {
 
             if (cmd === '!ping') {
                 await enviarSeguro(destino, { text: 'folginho' });
+                return;
+            }
+
+            if (cmd === '!addadm' || cmd.startsWith('!addadm ')) {
+                const ctxA = extrairContextInfo(msg);
+                const rawAlvoA = ctxA?.mentionedJid?.[0] || ctxA?.participant;
+                const argNumA = cmd.replace('!addadm', '').replace(/\D/g, '');
+                const jidAlvoA = rawAlvoA ? await resolverJidReal(sock, chatId, rawAlvoA).catch(() => rawAlvoA) : '';
+                const numFinalA = extrairNumeroLimpo(jidAlvoA) || argNumA;
+                if (!numFinalA) {
+                    await enviarSeguro(destino, { text: '👑 Use *!addadm @pessoa* (ou responda a mensagem dela) para torná-la ADM total do bot!' });
+                    return;
+                }
+                const segA = lerSeguranca();
+                if (!Array.isArray(segA.adminsExtras)) segA.adminsExtras = [];
+                if (!segA.adminsExtras.includes(numFinalA)) segA.adminsExtras.push(numFinalA);
+                salvarSeguranca();
+                await enviarSeguro(destino, {
+                    text: `👑✅ *@${numFinalA}* agora é *ADM total do bot*! (Tem acesso ao !menuadm, !adv e todos os comandos)`,
+                    mentions: jidAlvoA ? [jidAlvoA] : []
+                });
+                return;
+            }
+
+            if (cmd === '!remadm' || cmd.startsWith('!remadm ')) {
+                const ctxR = extrairContextInfo(msg);
+                const rawAlvoR = ctxR?.mentionedJid?.[0] || ctxR?.participant;
+                const argNumR = cmd.replace('!remadm', '').replace(/\D/g, '');
+                const jidAlvoR = rawAlvoR ? await resolverJidReal(sock, chatId, rawAlvoR).catch(() => rawAlvoR) : '';
+                const numFinalR = extrairNumeroLimpo(jidAlvoR) || argNumR;
+                const segR = lerSeguranca();
+                if (Array.isArray(segR.adminsExtras) && numFinalR) {
+                    segR.adminsExtras = segR.adminsExtras.filter(n => n !== numFinalR);
+                    salvarSeguranca();
+                }
+                await enviarSeguro(destino, { text: `✅ Número *${numFinalR || '(não informado)'}* removido dos ADMs extras do bot.` });
                 return;
             }
 
