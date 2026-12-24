@@ -1,3 +1,4 @@
+import { prepareWAMessageMedia as _figPrepareMedia, generateWAMessageFromContent as _figGenMessage, getMediaKeys as _figGetMediaKeys, proto as _figProto } from '@whiskeysockets/baileys';
 import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, downloadMediaMessage } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import express from 'express';
@@ -47,8 +48,8 @@ function _figLengthField(field, payload) {
 
 function _buildSoundStickerWrapper(sticker, audio) {
     const stickerBytes = Buffer.concat([
-        proto.Message.StickerMessage.encode(sticker).finish(),
-        _figLengthField(_FIELD_STICKER_AUDIO, proto.Message.AudioMessage.encode(audio).finish()),
+        _figProto.Message.StickerMessage.encode(sticker).finish(),
+        _figLengthField(_FIELD_STICKER_AUDIO, _figProto.Message.AudioMessage.encode(audio).finish()),
     ]);
     const innerMessage = _figLengthField(_FIELD_STICKER, stickerBytes);
     return _figLengthField(_FIELD_FUTURE_PROOF_MESSAGE, innerMessage);
@@ -57,12 +58,12 @@ function _buildSoundStickerWrapper(sticker, audio) {
 let _soundStickerEncoderInstalled = false;
 function _installSoundStickerEncoder() {
     if (_soundStickerEncoderInstalled) return;
-    const original = proto.Message.encode;
-    proto.Message.encode = function encode(message, writer) {
+    const original = _figProto.Message.encode;
+    _figProto.Message.encode = function encode(message, writer) {
         const wrapper = message?.[_SOUND_STICKER_BYTES];
-        if (!wrapper) return original.call(proto.Message, message, writer);
+        if (!wrapper) return original.call(_figProto.Message, message, writer);
         const { stickerMessage: _visibleOnlyToBaileys, ...rest } = message;
-        const out = original.call(proto.Message, rest, writer);
+        const out = original.call(_figProto.Message, rest, writer);
         out.uint32(_FIELD_SOUND_WRAPPER * 8 + 2).bytes(wrapper);
         return out;
     };
@@ -70,7 +71,7 @@ function _installSoundStickerEncoder() {
 }
 
 async function _createAudioStreamingSidecar(audioBuf, mediaKey, fileEncSha256) {
-    const { iv, cipherKey, macKey } = await getMediaKeys(Buffer.from(mediaKey), 'audio');
+    const { iv, cipherKey, macKey } = await _figGetMediaKeys(Buffer.from(mediaKey), 'audio');
     if (!iv || !cipherKey || !macKey) throw new Error('Falha ao derivar chaves do áudio.');
     const cipher = _figCreateCipheriv('aes-256-cbc', cipherKey, iv);
     const encrypted = Buffer.concat([cipher.update(audioBuf), cipher.final()]);
@@ -93,8 +94,8 @@ async function _enviarFigurinhaComSomNativa(socket, jid, stickerBuf, audioBuf, d
     const uploadOpts = { upload: socket.waUploadToServer, mediaUploadTimeoutMs: 60000 };
 
     const [visual, sound] = await Promise.all([
-        prepareWAMessageMedia({ sticker: stickerBuf, isAnimated: true, width: 512, height: 512 }, uploadOpts),
-        prepareWAMessageMedia({ audio: audioBuf, mimetype: 'audio/ogg; codecs=opus', ptt: true, seconds: Math.max(1, Math.ceil(duracaoSegundos || 1)) }, uploadOpts)
+        _figPrepareMedia({ sticker: stickerBuf, isAnimated: true, width: 512, height: 512 }, uploadOpts),
+        _figPrepareMedia({ audio: audioBuf, mimetype: 'audio/ogg; codecs=opus', ptt: true, seconds: Math.max(1, Math.ceil(duracaoSegundos || 1)) }, uploadOpts)
     ]);
 
     if (!visual.stickerMessage) throw new Error('Falha ao preparar visual da figurinha.');
@@ -105,7 +106,7 @@ async function _enviarFigurinhaComSomNativa(socket, jid, stickerBuf, audioBuf, d
     audioMessage.seconds = Math.max(1, Math.min(30, Math.ceil(duracaoSegundos || 1)));
     audioMessage.mimetype = 'audio/ogg; codecs=opus';
 
-    const message = generateWAMessageFromContent(jid, visual, { userJid: socket.user.id, quoted: quotedMsg });
+    const message = _figGenMessage(jid, visual, { userJid: socket.user.id, quoted: quotedMsg });
     const content = message.message;
     if (!content?.stickerMessage || !message.key?.id) throw new Error('Falha ao montar envelope da figurinha com som.');
 
