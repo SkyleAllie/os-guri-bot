@@ -1597,7 +1597,7 @@ async function processarPedidoFigurinha(msg, chatId, participanteId, comSom = fa
                 await executarFfmpeg([
                     '-y', '-t', cfg.t, '-i', tempIn,
                     '-vf', filtroVideo,
-                    '-vsync', 'cfr',
+                    '-fps_mode', 'cfr',
                     '-vcodec', 'libwebp', '-lossless', '0', '-q:v', String(cfg.q), '-loop', '0', '-preset', 'default', '-an',
                     tempWebp
                 ], 45000);
