@@ -1677,10 +1677,12 @@ async function processarPedidoFigurinha(msg, chatId, participanteId, comSom = fa
         let motivoSemSom = '';
 
         if (comSom) {
-            // Tenta primeiro com libopus; se o FFmpeg do Termux não tiver libopus, tenta encoder opus nativo
+            // Extração oficial com aresample=async=1:first_pts=0 e -map_metadata -1 (corrige "Não é possível reproduzir o som")
+            const fadeOutSt = Math.max(0.1, duracaoAlvo - 0.14).toFixed(2);
+            const filtroAudioOficial = `aresample=async=1:first_pts=0,afade=t=in:d=0.02,afade=t=out:st=${fadeOutSt}:d=0.12`;
             const codecsAudio = [
-                ['-c:a', 'libopus', '-b:a', '64k', '-application', 'audio', '-af', 'afade=t=in:st=0:d=0.02'],
-                ['-c:a', 'opus', '-strict', '-2', '-b:a', '64k']
+                ['-af', filtroAudioOficial, '-c:a', 'libopus', '-b:a', '64k', '-application', 'audio', '-map_metadata', '-1'],
+                ['-af', filtroAudioOficial, '-c:a', 'opus', '-strict', '-2', '-b:a', '64k', '-map_metadata', '-1']
             ];
             for (const cArgs of codecsAudio) {
                 try {
