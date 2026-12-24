@@ -13,6 +13,7 @@ import { registrarMensagem, gerarInsights, flushAnalytics, obterUltimaAtividadeP
 import { resolverJidReal } from './jid.js';
 import { executarPerfil } from './perfil.js';
 import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, processarComandosEconomia } from './economia.js';
+import { processarComandosApostas } from './apostas.js';
 import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, forcarSpawnPato, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
 import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp, resetarXpUsuario } from './xp.js';
@@ -2821,6 +2822,13 @@ async function iniciarBot() {
         if (ehGrupo) {
             const _textoEco = typeof texto !== 'undefined' ? texto : (typeof body !== 'undefined' ? body : cmd);
             const _baseEco = _textoEco.trim().split(/\s+/)[0].toLowerCase();
+            const _apostaTratada = await processarComandosApostas({
+                textoOriginal: _textoEco,
+                chatId, participanteId, nomeContato, msg,
+                sock, enviarSeguro, extrairContextInfo, resolverJidReal
+            });
+            if (_apostaTratada) return;
+
             const _ecoTratado = await processarComandosEconomia({
                 cmd, textoOriginal: _textoEco,
                 chatId, participanteId, nomeContato, msg,
@@ -3027,7 +3035,7 @@ async function iniciarBot() {
         }
 
         if (ehGrupo && (cmd === '!menu' || cmd === '!comandos')) {
-            const menuPublico = ["🤖 OS GURI BOT — MENU PUBLICO 🤖","","📊 RANKING, LEVELS & INSIGHTS","• !ranking / !top — Top 10 da semana (imagem)","• !pos — Sua posicao e quanto falta pro Top 10/3","• !placares — Madrugada, Mais Respondidos e Ofensiva","• !level / !patente — Seu Level por mensagens","• !perfil — Sua ficha visual completa","• !top sumidos — Top 10 mais sumidos","• !insights [hoje|semana|mes|ano] — Estatisticas","","🎉 ZOEIRA & RESENHA","• !qc — Responda uma msg para virar figurinha","• !tribunal @pessoa motivo — Julgamento em enquete","• !qi / !cerebrolisinho — Medidor diario de QI","• !desaparecido [@pessoa] — Cartaz de sumido","","🎨 FIGURINHAS","• !fig / !figsom — Figurinha normal ou com áudio","","🪙 ECONOMIA, PATO & MISSÕES","• !eco — Ver todos os comandos de GuriCoins, Loja, Pato e Missões","• !daily / !saldo / !loja / !missoes / !pato","","🏆 CONQUISTAS","• !conquistas / !conquistas @pessoa","• !conquistas top / todas / dias / progresso","","🎟️ SORTEIO","• !meuticket — Sua vaga, posicao e bonus","• !participantes — Lista os inscritos","","Use !menuadm para ver comandos de admin."].join(String.fromCharCode(10));
+            const menuPublico = ["🤖 OS GURI BOT — MENU PUBLICO 🤖","","📊 RANKING, LEVELS & INSIGHTS","• !ranking / !top — Top 10 da semana (imagem)","• !pos — Sua posicao e quanto falta pro Top 10/3","• !placares — Madrugada, Mais Respondidos e Ofensiva","• !level / !patente — Seu Level por mensagens","• !perfil — Sua ficha visual completa","• !top sumidos — Top 10 mais sumidos","• !insights [hoje|semana|mes|ano] — Estatisticas","","🎉 ZOEIRA & RESENHA","• !qc — Responda uma msg para virar figurinha","• !tribunal @pessoa motivo — Julgamento em enquete","• !qi / !cerebrolisinho — Medidor diario de QI","• !desaparecido [@pessoa] — Cartaz de sumido","","🎨 FIGURINHAS","• !fig / !figsom — Figurinha normal ou com áudio","","🪙 ECONOMIA, PATO & MISSÕES","• !eco — Ver todos os comandos de GuriCoins, Loja, Pato e Missões","• !daily / !saldo / !loja / !bj / !apostar / !missoes / !pato","","🏆 CONQUISTAS","• !conquistas / !conquistas @pessoa","• !conquistas top / todas / dias / progresso","","🎟️ SORTEIO","• !meuticket — Sua vaga, posicao e bonus","• !participantes — Lista os inscritos","","Use !menuadm para ver comandos de admin."].join(String.fromCharCode(10));
  await enviarSeguro(chatId, { text: menuPublico });
             return;
         }

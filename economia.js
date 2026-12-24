@@ -285,7 +285,13 @@ export async function processarComandosEconomia({
             '',
             '🦆 *PEGA O PATO & MISSÕES DIÁRIAS*',
             '• *!pato* / *!pegar* — Captura o pato quando ele aparecer (15 a 250 msgs + GC)',
-            '• *!missoes* — Vê suas 4 missões diárias (feche 4/4 para ganhar conquista!)'
+            '• *!missoes* — Vê suas 4 missões diárias (feche 4/4 para ganhar conquista!)',
+            '',
+            '🃏 *APOSTAS (SOLO & DUELO PVP)*',
+            '• *!bj <valor>* — Blackjack (21) solo (*!hit*, *!stand*, *!double*)',
+            '• *!apostar @pessoa <valor>* — Duelo Cara ou Coroa 50/50',
+            '• *!ppt @pessoa <valor>* — Duelo Pedra, Papel ou Tesoura',
+            '• *!aceitar* / *!recusar* — Responde ao desafio de aposta'
         ].join('\n');
         await enviarSeguro(chatId, { text: txtAjuda });
         return true;
