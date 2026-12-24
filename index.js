@@ -41,7 +41,7 @@ const VERSAO_WA_FALLBACK = [2, 3000, 1015901412];
 const FLUSH_INTERVAL_MS = 10000;
 const MAX_MEDIA_FIG_BYTES = 15 * 1024 * 1024;
 const confirmacaoReset = new Map();
-const estadoResenha = { falantes: new Map(), ultimoFim: 0 };
+const estadoResenha = { falantes: new Map(), ultimoInicio: 0 };
 const cooldownReplyPar = new Map();
 const cooldownUltrapassagem = new Map();
 const relampagoGanhos = new Map();
@@ -4133,22 +4133,25 @@ async function iniciarBot() {
                         }
                     } catch (_) {}
 
-                    // Detector de Modo Resenha (4+ pessoas diferentes em 2 min -> 5 min de 2x!)
-                    if (rk.grupoId === chatId && !noModoResenha && !noUltimoAto && !naRelampago && (agoraMsC - estadoResenha.ultimoFim >= 20 * 60 * 1000)) {
+                    // Detector de Modo Resenha (4+ pessoas em 2 min -> 5 min de 2x, trava de 30 min desde o inicio!)
+                    const ultimoInicioRes = Math.max(estadoResenha.ultimoInicio || 0, Number(dados.modoResenhaUltimoInicio || 0));
+                    if (rk.grupoId === chatId && !noModoResenha && !noUltimoAto && !naRelampago && (agoraMsC - ultimoInicioRes >= 30 * 60 * 1000)) {
                         estadoResenha.falantes.set(partNormC, agoraMsC);
                         for (const [uidR, tR] of estadoResenha.falantes.entries()) {
                             if (agoraMsC - tR > 120000) estadoResenha.falantes.delete(uidR);
                         }
                         if (estadoResenha.falantes.size >= 4) {
                             estadoResenha.falantes.clear();
-                            estadoResenha.ultimoFim = agoraMsC + 5 * 60 * 1000;
+                            estadoResenha.ultimoInicio = agoraMsC;
+                            dados.modoResenhaUltimoInicio = agoraMsC;
                             dados.modoResenhaAte = agoraMsC + 5 * 60 * 1000;
                             salvarDados(dados, true);
                             await enviarSeguro(chatId, {
-                                text: '🔥💬 *MODO RESENHA ATIVADO (5 MINUTOS)!*\nA galera entrou no papo — todas as mensagens reais valem *2x no ranking* agora!'
+                                text: '🔥💬 *MODO RESENHA ATIVADO (5 MINUTOS)!*\nA galera entrou no papo — todas as mensagens reais valem *2x no ranking* agora!\n_Próximo só daqui a 30 minutos._'
                             });
                         }
                     }
+
 
                     // Checa Caca ao Lider (Bounty) + Alerta de Ultrapassagem Top 3
                     const top3Depois = Object.values(rk.usuarios)
