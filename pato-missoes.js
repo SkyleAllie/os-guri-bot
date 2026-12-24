@@ -9,39 +9,38 @@ const ARQ_PATO_MISSOES = path.join(__dirPm, 'pato-missoes.json');
 
 // Catálogo calibrado com 28 missões temáticas "Os Guri" (todas 100% possíveis no dia a dia)
 export const CATALOGO_MISSOES = [
-    // Fáceis
-    { id: 'msgs_15', dif: 'facil', emoji: '💬', nome: 'Gameplay de CLT', desc: 'Mande 15 mensagens no grupo hoje', tipo: 'msgs', meta: 15, premio: 6 },
+    // === FÁCEIS ===
+    { id: 'msgs_15', dif: 'facil', emoji: '💬', nome: 'Gameplay de CLT', desc: 'Mande 15 mensagens no grupo dos Guri hoje', tipo: 'msgs', meta: 15, premio: 6 },
     { id: 'daily_hoje', dif: 'facil', emoji: '🎁', nome: 'Presente na Chamada', desc: 'Resgate seu !daily hoje', tipo: 'daily', meta: 1, premio: 5 },
     { id: 'replies_rec_2', dif: 'facil', emoji: '🗣️', nome: 'Puxador de Assunto', desc: 'Receba 2 respostas (replies) nas suas mensagens', tipo: 'reply_recebido', meta: 2, premio: 7 },
-    { id: 'replies_env_3', dif: 'facil', emoji: '↩️', nome: 'Entrosado na Call', desc: 'Responda a 3 mensagens de outros membros', tipo: 'reply_enviado', meta: 3, premio: 6 },
-    { id: 'mencoes_2', dif: 'facil', emoji: '📢', nome: 'Marcou Geral', desc: 'Mencione (@) 2 pessoas na conversa hoje', tipo: 'mencao', meta: 2, premio: 6 },
+    { id: 'replies_env_3', dif: 'facil', emoji: '↩️', nome: 'Entrosado com Os Guri', desc: 'Responda a 3 mensagens de outros membros', tipo: 'reply_enviado', meta: 3, premio: 6 },
+    { id: 'mencoes_2', dif: 'facil', emoji: '📢', nome: 'Marcou Os Guri', desc: 'Mencione (@) 2 pessoas na conversa hoje', tipo: 'mencao', meta: 2, premio: 6 },
     { id: 'fig_1', dif: 'facil', emoji: '🎨', nome: 'Fábrica de Meme (Gabs)', desc: 'Crie 1 figurinha usando !fig ou !figsom', tipo: 'fig', meta: 1, premio: 7 },
     { id: 'audio_1', dif: 'facil', emoji: '🎙️', nome: 'Manda o Papo', desc: 'Mande 1 áudio no grupo hoje', tipo: 'audio', meta: 1, premio: 6 },
-    { id: 'checar_eco', dif: 'facil', emoji: '🪙', nome: 'Conferindo o Corre', desc: 'Consulte seu !saldo ou !perfil hoje', tipo: 'consulta', meta: 1, premio: 5 },
-    { id: 'turno_dia_5', dif: 'facil', emoji: '☀️', nome: 'Bom Dia, Escola dos Guri', desc: 'Mande 5 mensagens entre 07:00 e 18:00', tipo: 'msgs_dia', meta: 5, premio: 6 },
+    { id: 'checar_eco', dif: 'facil', emoji: '🪙', nome: 'Conferindo o Corre', desc: 'Consulte seu !saldo, !perfil ou !missoes hoje', tipo: 'consulta', meta: 1, premio: 5 },
     { id: 'midia_1', dif: 'facil', emoji: '🖼️', nome: 'Olha Isso Aqui', desc: 'Mande 1 foto ou vídeo no grupo hoje', tipo: 'midia', meta: 1, premio: 6 },
+    { id: 'zoeira_1', dif: 'facil', emoji: '🤡', nome: 'Modo Os Guri', desc: 'Use !qc, !qi, !tribunal ou !desaparecido hoje', tipo: 'zoeira', meta: 1, premio: 7 },
+    { id: 'ranking_check', dif: 'facil', emoji: '🏆', nome: 'De Olho no Topo', desc: 'Confira o !ranking ou !pos hoje', tipo: 'ranking_check', meta: 1, premio: 5 },
 
-    // Médias
-    { id: 'msgs_35', dif: 'media', emoji: '🧠', nome: 'O Homem por Trás do Massacre', desc: 'Mande 35 mensagens válidas no grupo hoje', tipo: 'msgs', meta: 35, premio: 12 },
-    { id: 'turno_noite_15', dif: 'media', emoji: '🌙', nome: 'Sobrevivente da Reaper', desc: 'Mande 15 mensagens à noite (19:00 às 23:59)', tipo: 'msgs_noite', meta: 15, premio: 12 },
-    { id: 'ressuscitar_chat', dif: 'media', emoji: '🐺', nome: 'Suspeito de Lycans', desc: 'Mande mensagem após 10 min de silêncio no grupo', tipo: 'ressuscitar', meta: 1, premio: 14 },
+    // === MÉDIAS ===
+    { id: 'msgs_30', dif: 'media', emoji: '🧠', nome: 'O Homem por Trás do Massacre', desc: 'Mande 30 mensagens válidas nos Guri hoje', tipo: 'msgs', meta: 30, premio: 12 },
+    { id: 'combo_rapido', dif: 'media', emoji: '⚡', nome: 'Sequência dos Guri', desc: 'Mande 5 mensagens seguidas em menos de 3 minutos', tipo: 'combo_rapido', meta: 1, premio: 13 },
     { id: 'midia_2', dif: 'media', emoji: '🎬', nome: 'Batalha de Memes', desc: 'Mande 2 fotos, GIFs ou vídeos hoje', tipo: 'midia', meta: 2, premio: 10 },
     { id: 'fig_2', dif: 'media', emoji: '🖼️', nome: 'Mestre das Figurinhas', desc: 'Crie 2 figurinhas (!fig ou !figsom) hoje', tipo: 'fig', meta: 2, premio: 12 },
-    { id: 'pix_1', dif: 'media', emoji: '💸', nome: 'Apoiador da Tropa', desc: 'Faça 1 transferência com !pix para alguém', tipo: 'pix', meta: 1, premio: 12 },
-    { id: 'msgs_2x_10', dif: 'media', emoji: '⚡', nome: 'Resenha em Dobro', desc: 'Mande 10 mensagens durante um evento 2x', tipo: 'msgs_2x', meta: 10, premio: 14 },
-    { id: 'replies_rec_4', dif: 'media', emoji: '🔥', nome: 'Conversa Rendendo', desc: 'Receba 4 respostas (replies) hoje', tipo: 'reply_recebido', meta: 4, premio: 13 },
+    { id: 'pix_1', dif: 'media', emoji: '💸', nome: 'Apoiador dos Guri', desc: 'Faça 1 transferência com !pix para alguém', tipo: 'pix', meta: 1, premio: 12 },
+    { id: 'replies_rec_4', dif: 'media', emoji: '🔥', nome: 'Assunto Rendendo', desc: 'Receba 4 respostas (replies) hoje', tipo: 'reply_recebido', meta: 4, premio: 13 },
     { id: 'audio_2', dif: 'media', emoji: '🔊', nome: 'Podcast dos Guri', desc: 'Mande 2 áudios no grupo hoje', tipo: 'audio', meta: 2, premio: 11 },
     { id: 'replies_env_6', dif: 'media', emoji: '💬', nome: 'Responde Todo Mundo', desc: 'Responda a 6 mensagens no grupo hoje', tipo: 'reply_enviado', meta: 6, premio: 11 },
+    { id: 'mencoes_4', dif: 'media', emoji: '📣', nome: 'Chamando Os Guri', desc: 'Mencione (@) 4 pessoas no chat hoje', tipo: 'mencao', meta: 4, premio: 11 },
+    { id: 'zoeira_2', dif: 'media', emoji: '🎭', nome: 'Combo Os Guri', desc: 'Use 2 comandos (!qc, !qi, !tribunal, !desaparecido) hoje', tipo: 'zoeira', meta: 2, premio: 12 },
 
-    // Difíceis (mas totalmente alcançáveis)
-    { id: 'msgs_60', dif: 'dificil', emoji: '👑', nome: 'Lenda dos Guri', desc: 'Mande 60 mensagens válidas no grupo hoje', tipo: 'msgs', meta: 60, premio: 20 },
-    { id: 'pato_1', dif: 'dificil', emoji: '🦆', nome: 'Caçador de Patos (Fujinuma)', desc: 'Capture 1 pato usando !pato ou !pegar hoje', tipo: 'pato', meta: 1, premio: 22 },
-    { id: 'madrugada_8', dif: 'dificil', emoji: '🦉', nome: 'Coruja de FNAF', desc: 'Mande 8 mensagens na madrugada (00:00 às 06:00)', tipo: 'msgs_madrugada', meta: 8, premio: 20 },
-    { id: 'replies_rec_6', dif: 'dificil', emoji: '🌟', nome: 'Influenciador do Grupo', desc: 'Tenha 6 mensagens suas respondidas hoje', tipo: 'reply_recebido', meta: 6, premio: 18 },
-    { id: 'fig_3', dif: 'dificil', emoji: '🎭', nome: 'Colecionador de Figurinhas', desc: 'Use !fig ou !figsom 3 vezes hoje', tipo: 'fig', meta: 3, premio: 18 },
-    { id: 'comprar_1', dif: 'dificil', emoji: '🛒', nome: 'Investidor da Lojinha', desc: 'Compre 1 item qualquer na !loja hoje', tipo: 'compra', meta: 1, premio: 20 },
+    // === DIFÍCEIS ===
+    { id: 'msgs_50', dif: 'dificil', emoji: '👑', nome: 'Lenda dos Guri', desc: 'Mande 50 mensagens válidas no grupo hoje', tipo: 'msgs', meta: 50, premio: 20 },
+    { id: 'replies_rec_6', dif: 'dificil', emoji: '🌟', nome: 'Influenciador dos Guri', desc: 'Tenha 6 mensagens suas respondidas hoje', tipo: 'reply_recebido', meta: 6, premio: 18 },
+    { id: 'replies_env_10', dif: 'dificil', emoji: '🚀', nome: 'Puxador Oficial dos Guri', desc: 'Responda a 10 mensagens de outros membros hoje', tipo: 'reply_enviado', meta: 10, premio: 18 },
+    { id: 'social_3', dif: 'dificil', emoji: '🤝', nome: 'Bate-Bola dos Guri', desc: 'Interaja (responda ou marque) com 3 pessoas diferentes hoje', tipo: 'social_unicos', meta: 3, premio: 18 },
     { id: 'turnos_2', dif: 'dificil', emoji: '⏰', nome: 'Motorista de Rondônia', desc: 'Mande mensagens em 2 turnos diferentes hoje', tipo: 'turnos', meta: 2, premio: 18 },
-    { id: 'msgs_45_noite', dif: 'dificil', emoji: '🌃', nome: 'Turno Extra na Resenha', desc: 'Mande 45 mensagens no grupo hoje', tipo: 'msgs', meta: 45, premio: 17 }
+    { id: 'midia_3', dif: 'dificil', emoji: '📸', nome: 'Galeria dos Guri', desc: 'Mande 3 fotos ou vídeos no grupo hoje', tipo: 'midia', meta: 3, premio: 17 }
 ];
 
 function obterInfoTempoSP() {

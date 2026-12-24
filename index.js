@@ -3112,6 +3112,7 @@ async function iniciarBot() {
             return;
         }
 
+        if (ehGrupo && (cmd === '!ranking' || cmd === '!top' || cmd === '!pos')) { try { registrarProgressoMissao(participanteId, nomeContato, { rankingCheck: 1 }); } catch (_) {} }
         if (ehGrupo && (cmd === '!ranking' || cmd === '!top' || cmd === '!top10' || cmd === '!ranking total' || cmd === '!top total')) {
             const agora = Date.now();
             const ultimoUso = cooldownPublico.get(`${chatId}_ranking`) || 0;
@@ -4426,7 +4427,8 @@ async function iniciarBot() {
                             audio: _temAudio ? 1 : 0,
                             midia: _temMidia ? 1 : 0,
                             mencao: _temMencao,
-                            replyEnviado: _temReply
+                            replyEnviado: _temReply,
+                            interagidos: [...(Array.isArray(_ctxM?.mentionedJid) ? _ctxM.mentionedJid : []), ...(_ctxM?.participant ? [_ctxM.participant] : [])]
                         });
                         if (_ctxM?.participant && _ctxM.participant !== participanteId) {
                             const _autorResp = await resolverJidReal(sock, chatId, _ctxM.participant).catch(() => _ctxM.participant);
