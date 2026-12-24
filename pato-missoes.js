@@ -24,7 +24,7 @@ export const CATALOGO_MISSOES = [
 
     // === MÉDIAS ===
     { id: 'msgs_30', dif: 'media', emoji: '🧠', nome: 'O Homem por Trás do Massacre', desc: 'Mande 30 mensagens válidas nos Guri hoje', tipo: 'msgs', meta: 30, premio: 12 },
-    { id: 'combo_rapido', dif: 'media', emoji: '⚡', nome: 'Sequência dos Guri', desc: 'Mande 5 mensagens seguidas em menos de 3 minutos', tipo: 'combo_rapido', meta: 1, premio: 13 },
+    { id: 'combo_rapido', dif: 'media', emoji: '⚡', nome: 'Sequência dos Guri', desc: 'Mande 5 mensagens seguidas em menos de 3 minutos', tipo: 'combo_rapido', meta: 5, premio: 13 },
     { id: 'midia_2', dif: 'media', emoji: '🎬', nome: 'Batalha de Memes', desc: 'Mande 2 fotos, GIFs ou vídeos hoje', tipo: 'midia', meta: 2, premio: 10 },
     { id: 'fig_2', dif: 'media', emoji: '🖼️', nome: 'Mestre das Figurinhas', desc: 'Crie 2 figurinhas (!fig ou !figsom) hoje', tipo: 'fig', meta: 2, premio: 12 },
     { id: 'pix_1', dif: 'media', emoji: '💸', nome: 'Apoiador dos Guri', desc: 'Faça 1 transferência com !pix para alguém', tipo: 'pix', meta: 1, premio: 12 },
@@ -168,6 +168,22 @@ export function registrarProgressoMissao(jid, nome, eventos = {}) {
         else if (m.tipo === 'pix' && eventos.pix) inc = 1;
         else if (m.tipo === 'compra' && eventos.compra) inc = 1;
         else if (m.tipo === 'pato' && eventos.pato) inc = 1;
+        else if (m.tipo === 'zoeira' && eventos.zoeira) inc = eventos.zoeira;
+        else if (m.tipo === 'ranking_check' && eventos.rankingCheck) inc = 1;
+        else if (m.tipo === 'combo_rapido' && eventos.msgs) {
+            const agoraR = Date.now();
+            if (!Array.isArray(reg.tsRapidos)) reg.tsRapidos = [];
+            reg.tsRapidos = reg.tsRapidos.filter(t => agoraR - t <= 3 * 60 * 1000);
+            reg.tsRapidos.push(agoraR);
+            m.progresso = Math.min(m.meta, reg.tsRapidos.length);
+        }
+        else if (m.tipo === 'social_unicos' && Array.isArray(eventos.interagidos) && eventos.interagidos.length > 0) {
+            if (!Array.isArray(reg.pessoasUnicas)) reg.pessoasUnicas = [];
+            for (const pId of eventos.interagidos) {
+                if (pId && pId !== jid && !reg.pessoasUnicas.includes(pId)) reg.pessoasUnicas.push(pId);
+            }
+            m.progresso = Math.min(m.meta, reg.pessoasUnicas.length);
+        }
 
         if (inc > 0) {
             m.progresso = Math.min(m.meta, (m.progresso || 0) + inc);
