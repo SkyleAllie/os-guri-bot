@@ -1,0 +1,361 @@
+import fs from 'fs';
+import crypto from 'crypto';
+import { lerEconomia, salvarEconomia, garantirUsuarioEco } from './economia.js';
+
+const ARQ_PATO_MISSOES = './pato-missoes.json';
+
+// Catálogo calibrado com 28 missões temáticas "Os Guri" (todas 100% possíveis no dia a dia)
+export const CATALOGO_MISSOES = [
+    // Fáceis
+    { id: 'msgs_15', dif: 'facil', emoji: '💬', nome: 'Gameplay de CLT', desc: 'Mande 15 mensagens no grupo hoje', tipo: 'msgs', meta: 15, premio: 6 },
+    { id: 'daily_hoje', dif: 'facil', emoji: '🎁', nome: 'Presente na Chamada', desc: 'Resgate seu !daily hoje', tipo: 'daily', meta: 1, premio: 5 },
+    { id: 'replies_rec_2', dif: 'facil', emoji: '🗣️', nome: 'Puxador de Assunto', desc: 'Receba 2 respostas (replies) nas suas mensagens', tipo: 'reply_recebido', meta: 2, premio: 7 },
+    { id: 'replies_env_3', dif: 'facil', emoji: '↩️', nome: 'Entrosado na Call', desc: 'Responda a 3 mensagens de outros membros', tipo: 'reply_enviado', meta: 3, premio: 6 },
+    { id: 'mencoes_2', dif: 'facil', emoji: '📢', nome: 'Marcou Geral', desc: 'Mencione (@) 2 pessoas na conversa hoje', tipo: 'mencao', meta: 2, premio: 6 },
+    { id: 'fig_1', dif: 'facil', emoji: '🎨', nome: 'Fábrica de Meme (Gabs)', desc: 'Crie 1 figurinha usando !fig ou !figsom', tipo: 'fig', meta: 1, premio: 7 },
+    { id: 'audio_1', dif: 'facil', emoji: '🎙️', nome: 'Manda o Papo', desc: 'Mande 1 áudio no grupo hoje', tipo: 'audio', meta: 1, premio: 6 },
+    { id: 'checar_eco', dif: 'facil', emoji: '🪙', nome: 'Conferindo o Corre', desc: 'Consulte seu !saldo ou !perfil hoje', tipo: 'consulta', meta: 1, premio: 5 },
+    { id: 'turno_dia_5', dif: 'facil', emoji: '☀️', nome: 'Bom Dia, Escola dos Guri', desc: 'Mande 5 mensagens entre 07:00 e 18:00', tipo: 'msgs_dia', meta: 5, premio: 6 },
+    { id: 'midia_1', dif: 'facil', emoji: '🖼️', nome: 'Olha Isso Aqui', desc: 'Mande 1 foto ou vídeo no grupo hoje', tipo: 'midia', meta: 1, premio: 6 },
+
+    // Médias
+    { id: 'msgs_35', dif: 'media', emoji: '🧠', nome: 'O Homem por Trás do Massacre', desc: 'Mande 35 mensagens válidas no grupo hoje', tipo: 'msgs', meta: 35, premio: 12 },
+    { id: 'turno_noite_15', dif: 'media', emoji: '🌙', nome: 'Sobrevivente da Reaper', desc: 'Mande 15 mensagens à noite (19:00 às 23:59)', tipo: 'msgs_noite', meta: 15, premio: 12 },
+    { id: 'ressuscitar_chat', dif: 'media', emoji: '🐺', nome: 'Suspeito de Lycans', desc: 'Mande mensagem após 10 min de silêncio no grupo', tipo: 'ressuscitar', meta: 1, premio: 14 },
+    { id: 'midia_2', dif: 'media', emoji: '🎬', nome: 'Batalha de Memes', desc: 'Mande 2 fotos, GIFs ou vídeos hoje', tipo: 'midia', meta: 2, premio: 10 },
+    { id: 'fig_2', dif: 'media', emoji: '🖼️', nome: 'Mestre das Figurinhas', desc: 'Crie 2 figurinhas (!fig ou !figsom) hoje', tipo: 'fig', meta: 2, premio: 12 },
+    { id: 'pix_1', dif: 'media', emoji: '💸', nome: 'Apoiador da Tropa', desc: 'Faça 1 transferência com !pix para alguém', tipo: 'pix', meta: 1, premio: 12 },
+    { id: 'msgs_2x_10', dif: 'media', emoji: '⚡', nome: 'Resenha em Dobro', desc: 'Mande 10 mensagens durante um evento 2x', tipo: 'msgs_2x', meta: 10, premio: 14 },
+    { id: 'replies_rec_4', dif: 'media', emoji: '🔥', nome: 'Conversa Rendendo', desc: 'Receba 4 respostas (replies) hoje', tipo: 'reply_recebido', meta: 4, premio: 13 },
+    { id: 'audio_2', dif: 'media', emoji: '🔊', nome: 'Podcast dos Guri', desc: 'Mande 2 áudios no grupo hoje', tipo: 'audio', meta: 2, premio: 11 },
+    { id: 'replies_env_6', dif: 'media', emoji: '💬', nome: 'Responde Todo Mundo', desc: 'Responda a 6 mensagens no grupo hoje', tipo: 'reply_enviado', meta: 6, premio: 11 },
+
+    // Difíceis (mas totalmente alcançáveis)
+    { id: 'msgs_60', dif: 'dificil', emoji: '👑', nome: 'Lenda dos Guri', desc: 'Mande 60 mensagens válidas no grupo hoje', tipo: 'msgs', meta: 60, premio: 20 },
+    { id: 'pato_1', dif: 'dificil', emoji: '🦆', nome: 'Caçador de Patos (Fujinuma)', desc: 'Capture 1 pato usando !pato ou !pegar hoje', tipo: 'pato', meta: 1, premio: 22 },
+    { id: 'madrugada_8', dif: 'dificil', emoji: '🦉', nome: 'Coruja de FNAF', desc: 'Mande 8 mensagens na madrugada (00:00 às 06:00)', tipo: 'msgs_madrugada', meta: 8, premio: 20 },
+    { id: 'replies_rec_6', dif: 'dificil', emoji: '🌟', nome: 'Influenciador do Grupo', desc: 'Tenha 6 mensagens suas respondidas hoje', tipo: 'reply_recebido', meta: 6, premio: 18 },
+    { id: 'fig_3', dif: 'dificil', emoji: '🎭', nome: 'Colecionador de Figurinhas', desc: 'Use !fig ou !figsom 3 vezes hoje', tipo: 'fig', meta: 3, premio: 18 },
+    { id: 'comprar_1', dif: 'dificil', emoji: '🛒', nome: 'Investidor da Lojinha', desc: 'Compre 1 item qualquer na !loja hoje', tipo: 'compra', meta: 1, premio: 20 },
+    { id: 'turnos_2', dif: 'dificil', emoji: '⏰', nome: 'Motorista de Rondônia', desc: 'Mande mensagens em 2 turnos diferentes hoje', tipo: 'turnos', meta: 2, premio: 18 },
+    { id: 'msgs_45_noite', dif: 'dificil', emoji: '🌃', nome: 'Turno Extra na Resenha', desc: 'Mande 45 mensagens no grupo hoje', tipo: 'msgs', meta: 45, premio: 17 }
+];
+
+function obterInfoTempoSP() {
+    const agora = new Date();
+    const dataStr = agora.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+    const hora = Number(agora.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hour12: false }));
+    let turno = 'tarde';
+    if (hora >= 0 && hora < 6) turno = 'madrugada';
+    else if (hora >= 6 && hora < 12) turno = 'manha';
+    else if (hora >= 12 && hora < 18) turno = 'tarde';
+    else turno = 'noite';
+    return { dataStr, hora, turno };
+}
+
+export function lerPatoMissoes() {
+    try {
+        if (!fs.existsSync(ARQ_PATO_MISSOES)) {
+            return { patoAtivo: null, ultimoSpawnTs: 0, ultimaMsgGrupoTs: 0, totalPatosPegos: 0, missoesUsuarios: {} };
+        }
+        const d = JSON.parse(fs.readFileSync(ARQ_PATO_MISSOES, 'utf8'));
+        if (!d.missoesUsuarios) d.missoesUsuarios = {};
+        return d;
+    } catch (_) {
+        return { patoAtivo: null, ultimoSpawnTs: 0, ultimaMsgGrupoTs: 0, totalPatosPegos: 0, missoesUsuarios: {} };
+    }
+}
+
+export function salvarPatoMissoes(db) {
+    try {
+        fs.writeFileSync(ARQ_PATO_MISSOES, JSON.stringify(db, null, 2));
+    } catch (_) {}
+}
+
+function sortear4MissoesDoDia() {
+    const faceis = CATALOGO_MISSOES.filter(m => m.dif === 'facil');
+    const medias = CATALOGO_MISSOES.filter(m => m.dif === 'media');
+    const dificeis = CATALOGO_MISSOES.filter(m => m.dif === 'dificil');
+
+    const pick = (arr, qtd) => {
+        const copia = [...arr];
+        const res = [];
+        while (res.length < qtd && copia.length > 0) {
+            const idx = crypto.randomInt(0, copia.length);
+            res.push(copia.splice(idx, 1)[0]);
+        }
+        return res;
+    };
+
+    // 2 fáceis + 1 média + 1 difícil = 4 missões bem equilibradas e possíveis
+    const escolhidas = [...pick(faceis, 2), ...pick(medias, 1), ...pick(dificeis, 1)];
+    return escolhidas.map(m => ({
+        id: m.id,
+        emoji: m.emoji,
+        nome: m.nome,
+        desc: m.desc,
+        tipo: m.tipo,
+        meta: m.meta,
+        premio: m.premio,
+        progresso: 0,
+        concluida: false
+    }));
+}
+
+export function obterMissoesUsuarioHoje(db, jid, nome = '') {
+    const { dataStr } = obterInfoTempoSP();
+    if (!db.missoesUsuarios[jid] || db.missoesUsuarios[jid].data !== dataStr) {
+        db.missoesUsuarios[jid] = {
+            id: jid,
+            nome: nome || 'Membro',
+            data: dataStr,
+            turnosVistos: [],
+            bonus4Fechado: false,
+            lista: sortear4MissoesDoDia()
+        };
+    }
+    const reg = db.missoesUsuarios[jid];
+    if (nome && nome !== 'Membro') reg.nome = nome;
+    if (!Array.isArray(reg.turnosVistos)) reg.turnosVistos = [];
+    return reg;
+}
+
+/**
+ * Atualiza progresso das 4 missões diárias de um usuário.
+ * Retorna lista de missões recém-concluídas e se fechou 4/4 agora.
+ */
+export function registrarProgressoMissao(jid, nome, eventos = {}) {
+    const db = lerPatoMissoes();
+    const reg = obterMissoesUsuarioHoje(db, jid, nome);
+    const { turno } = obterInfoTempoSP();
+
+    if (eventos.msgs && !reg.turnosVistos.includes(turno)) {
+        reg.turnosVistos.push(turno);
+    }
+
+    const concluidasAgora = [];
+    let coinsGanhos = 0;
+
+    for (const m of reg.lista) {
+        if (m.concluida) continue;
+
+        let inc = 0;
+        if (m.tipo === 'msgs' && eventos.msgs) inc = eventos.msgs;
+        else if (m.tipo === 'msgs_dia' && eventos.msgs && (turno === 'manha' || turno === 'tarde')) inc = eventos.msgs;
+        else if (m.tipo === 'msgs_noite' && eventos.msgs && turno === 'noite') inc = eventos.msgs;
+        else if (m.tipo === 'msgs_madrugada' && eventos.msgs && turno === 'madrugada') inc = eventos.msgs;
+        else if (m.tipo === 'msgs_2x' && eventos.msgs && eventos.is2x) inc = eventos.msgs;
+        else if (m.tipo === 'turnos') {
+            m.progresso = Math.min(m.meta, reg.turnosVistos.length);
+        }
+        else if (m.tipo === 'daily' && eventos.daily) inc = 1;
+        else if (m.tipo === 'reply_recebido' && eventos.replyRecebido) inc = eventos.replyRecebido;
+        else if (m.tipo === 'reply_enviado' && eventos.replyEnviado) inc = eventos.replyEnviado;
+        else if (m.tipo === 'mencao' && eventos.mencao) inc = eventos.mencao;
+        else if (m.tipo === 'fig' && eventos.fig) inc = eventos.fig;
+        else if (m.tipo === 'audio' && eventos.audio) inc = eventos.audio;
+        else if (m.tipo === 'midia' && eventos.midia) inc = eventos.midia;
+        else if (m.tipo === 'consulta' && eventos.consulta) inc = 1;
+        else if (m.tipo === 'ressuscitar' && eventos.ressuscitar) inc = 1;
+        else if (m.tipo === 'pix' && eventos.pix) inc = 1;
+        else if (m.tipo === 'compra' && eventos.compra) inc = 1;
+        else if (m.tipo === 'pato' && eventos.pato) inc = 1;
+
+        if (inc > 0) {
+            m.progresso = Math.min(m.meta, (m.progresso || 0) + inc);
+        }
+
+        if (m.progresso >= m.meta && !m.concluida) {
+            m.concluida = true;
+            coinsGanhos += m.premio;
+            concluidasAgora.push(m);
+        }
+    }
+
+    let fechouTodas4Agora = false;
+    const totalConcluidas = reg.lista.filter(x => x.concluida).length;
+    if (totalConcluidas === 4 && !reg.bonus4Fechado) {
+        reg.bonus4Fechado = true;
+        fechouTodas4Agora = true;
+        coinsGanhos += 20; // Bônus por fechar 4/4!
+    }
+
+    if (coinsGanhos > 0) {
+        const eco = lerEconomia();
+        const uEco = garantirUsuarioEco(eco, jid, nome);
+        uEco.coins += coinsGanhos;
+        uEco.totalGanho = (uEco.totalGanho || 0) + coinsGanhos;
+        salvarEconomia(eco);
+    }
+
+    salvarPatoMissoes(db);
+    return { concluidasAgora, fechouTodas4Agora, totalConcluidas, coinsGanhos };
+}
+
+function gerarPatoRNG(grupoId) {
+    // RNG criptográfico puro (0 a 99)
+    const roll = crypto.randomInt(0, 100);
+    let raridade = 'comum';
+    let titulo = '🦆 UM PATO APARECEU NO GRUPO!';
+    let msgsPremio = 15;
+    let coinsPremio = 5;
+
+    if (roll < 65) {
+        raridade = 'comum';
+        titulo = '🦆 *UM PATO SELVAGEM APARECEU!*';
+        msgsPremio = crypto.randomInt(15, 51); // 15 a 50 msgs
+        coinsPremio = crypto.randomInt(5, 11); // 5 a 10 GC
+    } else if (roll < 90) {
+        raridade = 'dourado';
+        titulo = '🦆✨ *UM PATO DOURADO BROTOU DO NADA!*';
+        msgsPremio = crypto.randomInt(51, 121); // 51 a 120 msgs
+        coinsPremio = crypto.randomInt(15, 26); // 15 a 25 GC
+    } else {
+        raridade = 'lendario';
+        titulo = '👑🦆 *PATO LENDÁRIO SUPREMO APARECEU!*';
+        msgsPremio = crypto.randomInt(121, 251); // 121 a 250 msgs
+        coinsPremio = crypto.randomInt(30, 51);  // 30 a 50 GC
+    }
+
+    const agora = Date.now();
+    return {
+        id: `pato_${agora}_${crypto.randomInt(100, 999)}`,
+        grupoId,
+        raridade,
+        titulo,
+        msgsPremio,
+        coinsPremio,
+        criadoEm: agora,
+        expiraEm: agora + 4 * 60 * 1000 // Foge em 4 minutos se ninguém pegar
+    };
+}
+
+/**
+ * Tick do scheduler (rodado a cada ~1 minuto): RNG puro independente de horário ou movimento!
+ */
+export async function tickPegaOPato({ sockGlobal, grupoId, enviarSeguro }) {
+    if (!sockGlobal || !grupoId) return;
+    const db = lerPatoMissoes();
+    const agora = Date.now();
+
+    // 1. Verifica se há pato ativo que fugiu por tempo
+    if (db.patoAtivo) {
+        if (agora >= db.patoAtivo.expiraEm) {
+            const gFuga = db.patoAtivo.grupoId || grupoId;
+            db.patoAtivo = null;
+            salvarPatoMissoes(db);
+            await enviarSeguro(gFuga, {
+                text: '💨🦆 *O pato cansou de esperar e voou embora!* Fique ligado que a qualquer momento outro aparece...'
+            }).catch(() => {});
+        }
+        return;
+    }
+
+    // 2. Cooldown mínimo de 12 min apenas para não encavalar 2 patos no mesmo segundo, mas 100% RNG puro a qualquer hora (madrugada, manhã, tarde, noite)
+    if (db.ultimoSpawnTs && agora - db.ultimoSpawnTs < 12 * 60 * 1000) return;
+
+    // Chance pura de ~0.9% por minuto (média imprevisível de ~8 a 14 patos em 24h, podendo vir 2 seguidos ou demorar horas)
+    const dadoPuro = crypto.randomInt(0, 1000);
+    if (dadoPuro < 9) {
+        const pato = gerarPatoRNG(grupoId);
+        db.patoAtivo = pato;
+        db.ultimoSpawnTs = agora;
+        salvarPatoMissoes(db);
+
+        await enviarSeguro(grupoId, {
+            text: `${pato.titulo}\n\n🎯 Seja o *primeiro* a digitar *!pato* (ou *!pegar*) para capturar ele antes que fuja!\n⏳ _Ele foge em 4 minutos!_`
+        }).catch(() => {});
+    }
+}
+
+export async function forcarSpawnPato(grupoId, enviarSeguro) {
+    const db = lerPatoMissoes();
+    const pato = gerarPatoRNG(grupoId);
+    db.patoAtivo = pato;
+    db.ultimoSpawnTs = Date.now();
+    salvarPatoMissoes(db);
+    await enviarSeguro(grupoId, {
+        text: `${pato.titulo}\n\n🎯 Seja o *primeiro* a digitar *!pato* (ou *!pegar*) para capturar ele antes que fuja!\n⏳ _Ele foge em 4 minutos!_`
+    });
+}
+
+export async function tentarCapturarPato({
+    chatId, participanteId, nomeContato,
+    lerRanking, salvarRanking, lerConquistas, salvarConquistas,
+    darConquista, notificarNovasConquistas, enviarSeguro
+}) {
+    const db = lerPatoMissoes();
+    const pato = db.patoAtivo;
+
+    if (!pato || (pato.grupoId && pato.grupoId !== chatId) || Date.now() >= pato.expiraEm) {
+        await enviarSeguro(chatId, { text: '🦆 Não tem nenhum pato solto no grupo agora! Fique atento que ele aparece do nada...' });
+        return;
+    }
+
+    // Capturado! Limpa imediatamente para ninguém pegar duplicado
+    db.patoAtivo = null;
+    db.totalPatosPegos = (db.totalPatosPegos || 0) + 1;
+    salvarPatoMissoes(db);
+
+    // 1. Soma mensagens no ranking semanal + histórico de Level
+    const rk = lerRanking();
+    if (!rk.usuarios[participanteId]) {
+        rk.usuarios[participanteId] = { id: participanteId, nome: nomeContato || 'Membro', mensagens: 0 };
+    }
+    rk.usuarios[participanteId].nome = nomeContato || rk.usuarios[participanteId].nome;
+    rk.usuarios[participanteId].mensagens = (rk.usuarios[participanteId].mensagens || 0) + pato.msgsPremio;
+    if (!rk.historico) rk.historico = {};
+    rk.historico[participanteId] = (rk.historico[participanteId] || 0) + pato.msgsPremio;
+    salvarRanking(rk, true);
+
+    // 2. Soma GuriCoins
+    const eco = lerEconomia();
+    const uEco = garantirUsuarioEco(eco, participanteId, nomeContato);
+    uEco.coins += pato.coinsPremio;
+    uEco.totalGanho = (uEco.totalGanho || 0) + pato.coinsPremio;
+    salvarEconomia(eco);
+
+    // 3. Atualiza missão diária de pato (se tiver)
+    const resMissao = registrarProgressoMissao(participanteId, nomeContato, { pato: 1 });
+
+    // 4. Conquistas do Pega o Pato + Mestre das Missões (se fechou 4/4)
+    const novasConqs = [];
+    try {
+        const c = lerConquistas();
+        if (darConquista(c, participanteId, 'cacador_patos')) novasConqs.push('cacador_patos');
+        if (pato.raridade === 'lendario' && darConquista(c, participanteId, 'pato_lendario')) novasConqs.push('pato_lendario');
+        if (resMissao.fechouTodas4Agora && darConquista(c, participanteId, 'mestre_missoes')) novasConqs.push('mestre_missoes');
+        if (novasConqs.length > 0) salvarConquistas(c, false);
+    } catch (_) {}
+
+    const badgeRaridade = pato.raridade === 'lendario' ? '👑 LENDÁRIO' : (pato.raridade === 'dourado' ? '✨ DOURADO' : '🦆 COMUM');
+
+    await enviarSeguro(chatId, {
+        text: `🎯 *PATO CAPTURADO!* (${badgeRaridade})\n\n🏆 *Caçador:* @${participanteId.split('@')[0]}\n💬 *Prêmio Ranking:* *+${pato.msgsPremio} mensagens*\n🪙 *Prêmio Carteira:* *+${pato.coinsPremio} GuriCoins*\n💰 *Novo saldo:* *${uEco.coins} GC*`,
+        mentions: [participanteId]
+    });
+
+    if (novasConqs.length > 0) {
+        await notificarNovasConquistas(chatId, participanteId, novasConqs).catch(() => {});
+    }
+}
+
+export function formatarPainelMissoes(jid, nome = '') {
+    const db = lerPatoMissoes();
+    const reg = obterMissoesUsuarioHoje(db, jid, nome);
+    salvarPatoMissoes(db);
+
+    const concluidas = reg.lista.filter(m => m.concluida).length;
+    let txt = `📋 *MISSÕES DIÁRIAS DE ${reg.nome.toUpperCase()}* (${concluidas}/4)\n`;
+    txt += `_Renova todo dia à meia-noite (Brasília)_\n\n`;
+
+    reg.lista.forEach((m, idx) => {
+        const status = m.concluida ? '✅' : '⬜';
+        const barra = `[${m.progresso}/${m.meta}]`;
+        txt += `${status} *${idx + 1}. ${m.emoji} ${m.nome}* — ${barra}\n`;
+        txt += `   ↳ _${m.desc}_ (*+${m.premio} GC*)\n`;
+    });
+
+    txt += `\n🏅 *Bônus 4/4:* ${reg.bonus4Fechado ? '✅ *Resgatado!* (+20 GC + Conquista)' : 'Complete todas as 4 hoje para ganhar *+20 GuriCoins* + conquista *CLT Exemplar*!'}`;
+    return txt;
+}

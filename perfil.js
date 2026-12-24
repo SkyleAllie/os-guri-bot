@@ -20,7 +20,10 @@ sobrevivente: { lbl: '2/3', cor: '#f43f5e' },
 na_trave: { lbl: '11o', cor: '#fb923c' },
 derrubou_rei: { lbl: 'REI', cor: '#fbbf24' },
 endoidou_prof: { lbl: 'PRO', cor: '#38bdf8' },
-gameplay_clt: { lbl: 'CLT', cor: '#10b981' }
+gameplay_clt: { lbl: 'CLT', cor: '#10b981' },
+cacador_patos: { lbl: 'PAT', cor: '#facc15' },
+pato_lendario: { lbl: 'REI', cor: '#f59e0b' },
+mestre_missoes: { lbl: '4/4', cor: '#a855f7' }
 };
 function comTimeout(p, ms) {
 return Promise.race([

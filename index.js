@@ -13,6 +13,7 @@ import { registrarMensagem, gerarInsights, flushAnalytics, obterUltimaAtividadeP
 import { resolverJidReal } from './jid.js';
 import { executarPerfil } from './perfil.js';
 import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, processarComandosEconomia } from './economia.js';
+import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, forcarSpawnPato, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
 import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp, resetarXpUsuario } from './xp.js';
 import { executarDesaparecido } from './desaparecido.js';
@@ -362,7 +363,10 @@ export const CONQUISTAS = [
     { id: 'na_trave', nome: '🥅 Na Trave!', desc: 'Ficou em 11º lugar no fechamento semanal de segunda-feira' },
     { id: 'derrubou_rei', nome: '👑 Derrubou o Rei', desc: 'Ultrapassou o 1º lugar do ranking (Caça ao Líder)' },
     { id: 'endoidou_prof', nome: '🎓 Endoidou o Professor', desc: 'Fez 10 pessoas diferentes responderem suas mensagens no mesmo dia' },
-    { id: 'gameplay_clt', nome: '👷 Gameplay de CLT', desc: 'Mandou mensagem nos 3 turnos do mesmo dia (manhã, tarde e noite)' }
+    { id: 'gameplay_clt', nome: '👷 Gameplay de CLT', desc: 'Mandou mensagem nos 3 turnos do mesmo dia (manhã, tarde e noite)' },
+    { id: 'cacador_patos', nome: '🦆 Caçador de Patos', desc: 'Capturou seu primeiro pato no evento Pega o Pato' },
+    { id: 'pato_lendario', nome: '👑🦆 Rei do Lago', desc: 'Capturou um Pato Lendário Supremo no RNG' },
+    { id: 'mestre_missoes', nome: '📋 CLT Exemplar', desc: 'Completou todas as 4 missões diárias no mesmo dia' }
 ];
 
 const RANKING_CORES_PADRAO = {
@@ -525,7 +529,8 @@ export function temSequenciaConsecutiva(diasArray, tamanho = 3) {
 }
 
 function verificarConquistasMensagem(userId, nome, totalMsgs, horaAtual, extras = {}) {
-    const c = lerConquistas();
+    registrarProgressoMissao(participanteId, '', { fig: 1 });
+            const c = lerConquistas();
     if (!c.usuarios[userId]) c.usuarios[userId] = { conquistas: [] };
     c.usuarios[userId].nome = nome || c.usuarios[userId].nome || 'Participante';
     const novas = [];
@@ -2789,6 +2794,27 @@ async function iniciarBot() {
             await enviarSeguro(chatId, {
                 text: `🏆 *SUB-RANKINGS DOS GURI* 🏆\n\n🌙 *REI DA MADRUGADA (00h–05h)*\n${fmt(topMad, 'msgs')}\n\n💬 *MAIS RESPONDIDOS (Replies)*\n${fmt(topRep, 'respostas')}\n\n🔥 *MAIOR OFENSIVA (Dias Seguidos)*\n${fmt(topOf, 'dia(s)')}`
             });
+            return;
+        }
+
+        if (ehGrupo && (cmd === '!pato' || cmd === '!pegar' || cmd === '!pegarpato')) {
+            await tentarCapturarPato({
+                chatId, participanteId, nomeContato,
+                lerRanking, salvarRanking, lerConquistas, salvarConquistas,
+                darConquista, notificarNovasConquistas, enviarSeguro
+            });
+            return;
+        }
+
+        if (ehGrupo && cmd === '!forcarpato' && autorizado) {
+            await forcarSpawnPato(chatId, enviarSeguro);
+            return;
+        }
+
+        if (ehGrupo && (cmd === '!missoes' || cmd === '!missao' || cmd === '!missões' || cmd === '!missão')) {
+            registrarProgressoMissao(participanteId, nomeContato, { consulta: 1 });
+            const painelM = formatarPainelMissoes(participanteId, nomeContato);
+            await enviarSeguro(chatId, { text: painelM });
             return;
         }
 
