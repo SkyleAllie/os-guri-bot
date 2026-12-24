@@ -20,6 +20,42 @@ import { executarTribunal, processarComandoTribunal, processarPvTribunal } from 
 import { executarQi } from './qi.js';
 import { registrarRotasPainel, processarComandoCustom } from './painel-api.js';
 
+// === ANTI-SPAM & ANTI-FLOOD MODO RESENHA ===
+const _resenhaFloodMap = new Map();
+const _resenhaGanhasSessao = new Map();
+const _resenha2xBloqueado = new Map();
+
+function _ehRabiscoResenha(texto) {
+    if (!texto || typeof texto !== 'string') return false;
+    const limpo = texto.trim().toLowerCase();
+    if (!limpo || limpo.startsWith('!') || limpo.startsWith('/')) return false;
+    // Ignora risadas comuns (kkk, hahaha, rsrs, ksks)
+    if (/^(k+|ha+|he+|rs+|huahua+|ksks+)$/.test(limpo) && limpo.length <= 15) return false;
+
+    const letras = limpo.replace(/[^a-záàâãéèêíïóôõöúçñ]/g, '');
+    if (letras.length >= 3 && !/[aeiouáàâãéèêíïóôõöú]/.test(letras)) return true;
+    if (/[bcdfghjklmnpqrstvwxyz]{5,}/.test(letras)) return true;
+    if (/(.)\1{4,}/.test(limpo)) return true;
+
+    const teclado = [
+        'asdf','sdfg','dfgh','fghj','ghjk','hjkl',
+        'qwer','wert','erty','rtyu','tyui','yuio','uiop',
+        'zxcv','xcvb','cvbn','vbnm','aoisd','osdij','asid','jklç'
+    ];
+    if (teclado.some(p => letras.includes(p))) return true;
+
+    for (const p of limpo.split(/\s+/)) {
+        const pl = p.replace(/[^a-záàâãéèêíïóôõöúçñ]/g, '');
+        if (pl.length >= 10) {
+            const vogais = (pl.match(/[aeiouáàâãéèêíïóôõöú]/g) || []).length;
+            const ratio = vogais / pl.length;
+            if (ratio < 0.25 || ratio > 0.75) return true;
+        }
+    }
+    return false;
+}
+
+
 
 const ARQUIVO_DB = './sorteio.json';
 const ARQUIVO_RANKING = './ranking.json';
@@ -4111,6 +4147,48 @@ async function iniciarBot() {
 
                 if (!bloqueadoSpammer) {
                     const multAtivo = (naHoraDourada || noUltimoAto || naRelampago || noModoResenha) ? 2 : 1;
+                    // --- Anti-Spam (Rabisco) + Anti-Flood (5s) + Reset de 2x no Modo Resenha ---
+                    const _isModoResenha = (typeof multAtivo !== 'undefined' && multAtivo > 1) || (typeof resenhaAtiva !== 'undefined' && resenhaAtiva);
+                    if (_isModoResenha) {
+                        const _chaveR = `${chatId}_${participanteId}`;
+                        const _agoraR = Date.now();
+                        const _txtR = typeof texto === 'string' ? texto : '';
+                        if (_ehRabiscoResenha(_txtR)) {
+                            const _ganhasR = _resenhaGanhasSessao.get(_chaveR) || 0;
+                            const _descontarR = _ganhasR > 0 ? _ganhasR : multAtivo;
+                            if (rk.usuarios[participanteId]) {
+                                rk.usuarios[participanteId].mensagens = Math.max(0, (rk.usuarios[participanteId].mensagens || 0) - _descontarR);
+                                if (rk.historico && rk.historico[participanteId]) {
+                                    rk.historico[participanteId] = Math.max(0, rk.historico[participanteId] - _descontarR);
+                                }
+                            }
+                            _resenhaGanhasSessao.set(_chaveR, 0);
+                            _resenha2xBloqueado.set(_chaveR, { bloqueado: true, msgsValidas: 0 });
+                            
+                            await enviarSeguro(chatId, {
+                                text: `⚠️ @${participanteId.split('@')[0]}, *rabisco / spam detectado no Modo Resenha!*\n\n❌ As *${_descontarR} mensagens* contabilizadas foram removidas do seu total.\n🔄 Seu *2x foi cancelado* — mande mensagens reais de novo para liberar outro 2x!`,
+                                mentions: [participanteId]
+                            });
+                            return;
+                        }
+                        // Anti-flood de 5 segundos entre mensagens
+                        const _ultR = _resenhaFloodMap.get(_chaveR) || 0;
+                        if (_agoraR - _ultR < 5000) {
+                            return;
+                        }
+                        _resenhaFloodMap.set(_chaveR, _agoraR);
+                        // Se perdeu o 2x por spam, exige pelo menos 3 mensagens válidas para reativar o 2x
+                        const _stBloq = _resenha2xBloqueado.get(_chaveR);
+                        if (_stBloq && _stBloq.bloqueado) {
+                            _stBloq.msgsValidas += 1;
+                            if (_stBloq.msgsValidas < 3) {
+                                multAtivo = 1;
+                            } else {
+                                _resenha2xBloqueado.delete(_chaveR);
+                            }
+                        }
+                        _resenhaGanhasSessao.set(_chaveR, (_resenhaGanhasSessao.get(_chaveR) || 0) + multAtivo);
+                    }
                     rk.usuarios[participanteId].mensagens += multAtivo;
                     if (!rk.historico) rk.historico = {};
                     rk.historico[participanteId] = Math.max(rk.historico[participanteId] || 0, rk.usuarios[participanteId].mensagens - multAtivo) + multAtivo;
