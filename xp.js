@@ -10,13 +10,16 @@ let sujoXp = false;
 let timerXp = null;
 
 export const PATENTES = [
-    { min: 0, nome: 'Cerebro Lisinho' },
-    { min: 30, nome: 'Figurante' },
-    { min: 100, nome: 'Gurizinho' },
-    { min: 250, nome: 'Guri' },
-    { min: 500, nome: 'Gurizao' },
-    { min: 1000, nome: 'Nao Tilta' },
-    { min: 2000, nome: 'Lenda de Rondonia' }
+    { min: 0, nome: 'Ovo Fragil' },
+    { min: 25, nome: 'Cerebro Lisinho' },
+    { min: 100, nome: 'Gameplay de CLT' },
+    { min: 250, nome: 'Barrado no Aeroporto' },
+    { min: 500, nome: 'Escola dos Guri' },
+    { min: 900, nome: 'Suspeito de Lycans' },
+    { min: 1500, nome: 'Sobrevivente da Reaper' },
+    { min: 2300, nome: 'Motorista de Rondonia' },
+    { min: 3500, nome: 'Nao Tilta' },
+    { min: 5000, nome: 'Lenda dos Guri' }
 ];
 
 function dataSP(offsetDias = 0) {

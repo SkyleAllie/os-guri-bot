@@ -16,7 +16,11 @@ seq_3dias: { lbl: '3D', cor: '#fb923c' },
 adv: { lbl: 'ADV', cor: '#ef4444' },
 artista_fig: { lbl: 'FIG', cor: '#e879f9' },
 velocista: { lbl: 'VLC', cor: '#facc15' },
-sobrevivente: { lbl: '2/3', cor: '#f43f5e' }
+sobrevivente: { lbl: '2/3', cor: '#f43f5e' },
+na_trave: { lbl: '11o', cor: '#fb923c' },
+derrubou_rei: { lbl: 'REI', cor: '#fbbf24' },
+endoidou_prof: { lbl: 'PRO', cor: '#38bdf8' },
+gameplay_clt: { lbl: 'CLT', cor: '#10b981' }
 };
 function comTimeout(p, ms) {
 return Promise.race([
@@ -182,7 +186,7 @@ export function gerarCardPerfil(st) {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 18px sans-serif';
-    ctx.fillText(st.xpSemana + ' XP sem.', 112, 242);
+    ctx.fillText(st.mensagens + ' msgs sem.', 112, 242);
 
     const corAdv = st.advs >= 2 ? '#fb7185' : st.advs === 1 ? '#fbbf24' : '#34d399';
     const sideStats = [
@@ -271,7 +275,7 @@ export function gerarCardPerfil(st) {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#e2e8f0';
     ctx.font = 'bold 14px sans-serif';
-    ctx.fillText('XP Historico: ' + st.xpTotal + ' XP', 252, 246);
+    ctx.fillText('Total acumulado: ' + st.msgsTotal + ' msgs', 252, 246);
     ctx.textAlign = 'right';
     ctx.fillStyle = st.ofensiva >= 3 ? '#fbbf24' : '#e2e8f0';
     ctx.fillText('Ofensiva: ' + st.ofensiva + ' dia(s)', 826, 246);
@@ -360,24 +364,29 @@ export async function executarPerfil(msg, chatId, partId, deps) {
     const regRk = rk.usuarios && rk.usuarios[alvo];
     const uXp = xpDb.usuarios && xpDb.usuarios[alvo];
 
-    const xpTotal = uXp ? (uXp.xpTotal || 0) : (regRk ? (regRk.mensagens || 0) : 0);
-    const xpSemana = uXp ? (uXp.xpSemana || 0) : 0;
-    const ofensiva = uXp ? (uXp.ofensiva || 0) : 0;
-    const pat = deps.obterPatente(xpTotal);
+    const msgsSemana = regRk ? (regRk.mensagens || 0) : 0;
+    const msgsHist = (rk.historico && rk.historico[alvo]) || 0;
+    const msgsXpLegado = uXp ? (uXp.msgsTotal || 0) : 0;
+    const msgsTotal = Math.max(msgsSemana, msgsHist, msgsXpLegado);
+    const ofensiva = (rk.ofensivas && rk.ofensivas[alvo] && rk.ofensivas[alvo].dias) || (uXp ? (uXp.ofensiva || 0) : 0);
+
+    const pat = deps.obterPatente(msgsTotal);
     const lvl = Math.max(1, deps.PATENTES.findIndex(p => p.nome === pat.atual.nome) + 1);
     let progresso = 1;
-    let barLabel = 'MAX • ' + xpTotal + ' XP';
+    let barLabel = 'MAX • ' + msgsTotal + ' msgs';
     if (pat.proxima) {
         const span = Math.max(1, pat.proxima.min - pat.atual.min);
-        const feito = Math.max(0, xpTotal - pat.atual.min);
+        const feito = Math.max(0, msgsTotal - pat.atual.min);
         progresso = feito / span;
         const pct = Math.min(100, Math.round(progresso * 100));
-        barLabel = xpTotal + ' / ' + pat.proxima.min + ' XP  (' + pct + '%)';
+        barLabel = msgsTotal + ' / ' + pat.proxima.min + ' msgs  (' + pct + '%)';
     }
 
     const conqIds = (conq.usuarios && conq.usuarios[alvo] && conq.usuarios[alvo].conquistas) || [];
     const diasAtivos = (conq.dias && conq.dias[alvo] && conq.dias[alvo].length) || 0;
-    const advs = (seg.advertencias && seg.advertencias[chatId + '_' + alvo]) || 0;
+    const rawAdv = seg.advertencias && seg.advertencias[chatId + '_' + alvo];
+    const advs = typeof rawAdv === 'number' ? rawAdv : Number((rawAdv && rawAdv.qtd) || 0);
+    const maxConqAtivas = deps.CONQUISTAS.filter(k => !k.desativada).length;
 
     const listaS = deps.calcularParticipantesComPeso(dados);
     const regS = listaS.find(p => p.id === alvo);
@@ -393,10 +402,10 @@ export async function executarPerfil(msg, chatId, partId, deps) {
             nome: info.nome, posRk, lvl,
             patenteNome: pat.atual.nome,
             proxNome: pat.proxima ? pat.proxima.nome : '',
-            xpTotal, xpSemana, ofensiva, progresso, barLabel,
-            mensagens: regRk ? (regRk.mensagens || 0) : 0,
+            msgsTotal, ofensiva, progresso, barLabel,
+            mensagens: msgsSemana,
             diasAtivos, advs, conqIds,
-            maxConq: deps.CONQUISTAS.length,
+            maxConq: Math.max(maxConqAtivas, conqIds.length),
             inscrito: Boolean(regS), sorteioTexto,
             avatarBuf, bgBuf
         });

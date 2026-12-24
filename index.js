@@ -2445,9 +2445,11 @@ async function iniciarBot() {
                 let mudouRk = false;
                 for (const k of Object.keys(rkR.usuarios || {})) {
                     const uId = normalizarJid(rkR.usuarios[k]?.id || k);
-                    if (idsSetR.has(normalizarJid(k)) || idsSetR.has(uId)) {
-                        delete rkR.usuarios[k];
-                        mudouRk = true;
+                    if (idsSetR.has(normalizarJid(k)) || idsSetR.has(uId)) { delete rkR.usuarios[k]; mudouRk = true; }
+                }
+                for (const sub of ['historico', 'ofensivas', 'madrugada', 'repliesRecebidos']) {
+                    for (const k of Object.keys(rkR[sub] || {})) {
+                        if (idsSetR.has(normalizarJid(k))) { delete rkR[sub][k]; mudouRk = true; }
                     }
                 }
                 if (mudouRk) salvarRanking(rkR, true);
@@ -2469,7 +2471,7 @@ async function iniciarBot() {
 
                 registrarLog('RESET', `${nomeContato} (${chaveConfirmR}) resetou os proprios dados`);
                 await enviarSeguro(chatId, {
-                    text: `🧹 *TUDO RESETADO COM SUCESSO!*\n\n*${nomeContato}*, seu ranking, mensagens, XP, patente, conquistas, dias ativos e sorteio foram zerados.\n_Para recomeçar do zero, é só voltar a conversar no grupo!_`
+                    text: `🧹 *TUDO RESETADO COM SUCESSO!*\n\n*${nomeContato}*, seu ranking, mensagens, level/patente, ofensiva, conquistas, dias ativos e sorteio foram zerados.\n_Para recomeçar do zero, é só voltar a conversar no grupo!_`
                 });
                 return;
             }
@@ -2479,13 +2481,14 @@ async function iniciarBot() {
             for (const [k, u] of Object.entries(rkR.usuarios || {})) {
                 if (idsSetR.has(normalizarJid(k)) || idsSetR.has(normalizarJid(u?.id))) msgsRk += Number(u?.mensagens || 0);
             }
-            let xpTot = 0, ofensivaMax = 0;
-            for (const [k, u] of Object.entries(xpR.usuarios || {})) {
-                if (idsSetR.has(normalizarJid(k)) || idsSetR.has(normalizarJid(u?.id))) {
-                    xpTot = Math.max(xpTot, Number(u?.xpTotal || 0));
-                    ofensivaMax = Math.max(ofensivaMax, Number(u?.ofensiva || 0));
-                }
+            let msgsHist = 0, ofensivaMax = 0;
+            for (const k of Object.keys(rkR.historico || {})) {
+                if (idsSetR.has(normalizarJid(k))) msgsHist = Math.max(msgsHist, Number(rkR.historico[k] || 0));
             }
+            for (const k of Object.keys(rkR.ofensivas || {})) {
+                if (idsSetR.has(normalizarJid(k))) ofensivaMax = Math.max(ofensivaMax, Number(rkR.ofensivas[k]?.dias || 0));
+            }
+            const msgsTotNivel = Math.max(msgsRk, msgsHist);
             let conqQtd = 0, diasQtd = 0;
             for (const [k, u] of Object.entries(cR.usuarios || {})) {
                 if (idsSetR.has(normalizarJid(k))) conqQtd = Math.max(conqQtd, (u?.conquistas || []).length);
@@ -2496,15 +2499,16 @@ async function iniciarBot() {
             const sortEntry = (dadosR.participantes || []).find(p => idsSetR.has(normalizarJid(p.id)));
             const msgsSort = Number(sortEntry?.mensagens || 0);
 
-            if (msgsRk === 0 && xpTot === 0 && conqQtd === 0 && diasQtd === 0 && msgsSort === 0) {
+            if (msgsTotNivel === 0 && conqQtd === 0 && diasQtd === 0 && msgsSort === 0) {
                 await enviarSeguro(chatId, { text: `ℹ️ *${nomeContato}*, você já está zerado — não há nada para resetar.` });
                 return;
             }
 
-            const pat = obterPatente(xpTot);
+            const pat = obterPatente(msgsTotNivel);
+            const lvlReset = Math.max(1, PATENTES.findIndex(p => p.nome === pat?.atual?.nome) + 1);
             confirmacaoReset.set(chaveConfirmR, { ts: agoraR });
             await enviarSeguro(chatId, {
-                text: `⚠️ *TEM CERTEZA QUE DESEJA RESETAR TUDO?* ⚠️\n\n*${nomeContato}*, você vai perder permanentemente:\n📊 *Ranking:* ${msgsRk} msg(s)\n⚡ *XP / Patente:* ${xpTot} XP (${pat?.nome || 'Iniciante'}) • Ofensiva: ${ofensivaMax} dia(s)\n🏆 *Conquistas:* ${conqQtd} conquista(s) • ${diasQtd} dia(s) ativo(s)${msgsSort > 0 ? `\n🎟️ *Sorteio atual:* ${msgsSort} msg(s)` : ''}\n\n🚨 *Isso NÃO tem volta!* _(Advertências não são apagadas.)_\n👉 Mande *!reset* novamente em até *60 segundos* para confirmar, ou *!reset cancelar*.`
+                text: `⚠️ *TEM CERTEZA QUE DESEJA RESETAR TUDO?* ⚠️\n\n*${nomeContato}*, você vai perder permanentemente:\n📊 *Ranking:* ${msgsRk} msg(s)\n🏅 *Level / Patente:* LVL ${lvlReset} (${pat?.atual?.nome || 'Ovo Fragil'}) • ${msgsTotNivel} msgs totais • Ofensiva: ${ofensivaMax} dia(s)\n🏆 *Conquistas:* ${conqQtd} conquista(s) • ${diasQtd} dia(s) ativo(s)${msgsSort > 0 ? `\n🎟️ *Sorteio atual:* ${msgsSort} msg(s)` : ''}\n\n🚨 *Isso NÃO tem volta!* _(Advertências não são apagadas.)_\n👉 Mande *!reset* novamente em até *60 segundos* para confirmar, ou *!reset cancelar*.`
             });
             return;
         }
@@ -2551,14 +2555,32 @@ async function iniciarBot() {
             return;
         }
 
-        if (ehGrupo && (cmd === '!xp' || cmd.startsWith('!xp ') || cmd === '!patente' || cmd.startsWith('!patente '))) {
-            const aX = Date.now(), kX = chatId + '_' + participanteId + '_xp';
-            if (!autorizado && aX - (cooldownPublico.get(kX) || 0) < 8000) return;
-            cooldownPublico.set(kX, aX);
-            const ctxX = extrairContextInfo(msg);
-            const rawAlvoX = (ctxX && ctxX.mentionedJid && ctxX.mentionedJid[0]) || (ctxX && ctxX.participant) || participanteId;
- const alvoX = await resolverJidReal(sock, chatId, rawAlvoX);
-            await enviarSeguro(chatId, { text: 'ℹ️ O sistema de XP foi desativado — agora tudo vale no *Ranking de Mensagens*! Use *!ranking*, *!pos* ou *!placares*.' });
+        if (ehGrupo && (cmd === '!patente' || cmd.startsWith('!patente ') || cmd === '!level' || cmd === '!nivel' || cmd === '!lvl')) {
+            const aLv = Date.now(), kLv = `${chatId}_${participanteId}_lvl`;
+            if (!autorizado && aLv - (cooldownPublico.get(kLv) || 0) < 8000) return;
+            cooldownPublico.set(kLv, aLv);
+            const ctxLv = extrairContextInfo(msg);
+            const rawAlvoLv = ctxLv?.mentionedJid?.[0] || ctxLv?.participant || participanteId;
+            const alvoLv = await resolverJidReal(sock, chatId, rawAlvoLv).catch(() => rawAlvoLv);
+            const rkLv = lerRanking();
+            const xpLeg = carregarXp(lerRanking);
+            const semLv = rkLv.usuarios?.[alvoLv]?.mensagens || 0;
+            const histLv = rkLv.historico?.[alvoLv] || 0;
+            const legLv = xpLeg.usuarios?.[alvoLv]?.msgsTotal || 0;
+            const totLv = Math.max(semLv, histLv, legLv);
+            const ofLv = rkLv.ofensivas?.[alvoLv]?.dias || 0;
+            const patLv = obterPatente(totLv);
+            const lvlNum = Math.max(1, PATENTES.findIndex(p => p.nome === patLv.atual.nome) + 1);
+            const nomeLv = rkLv.usuarios?.[alvoLv]?.nome || obterNomeUsuario(alvoLv) || (alvoLv === participanteId ? nomeContato : 'Membro');
+            const proxTxt = patLv.proxima ? `Faltam *${Math.max(1, patLv.proxima.min - totLv)} msgs* para *LVL ${lvlNum + 1} (${patLv.proxima.nome})*` : '*Level máximo alcançado!* 👑';
+            await enviarSeguro(chatId, {
+                text: `🏅 *LEVEL DE ${nomeLv}*\n\n• *Level:* LVL ${lvlNum} — *${patLv.atual.nome}*\n• *Msgs na semana:* ${semLv}\n• *Total acumulado:* ${totLv} msgs\n• *Ofensiva:* 🔥 ${ofLv} dia(s)\n• ${proxTxt}`
+            });
+            return;
+        }
+
+        if (ehGrupo && (cmd === '!xp' || cmd.startsWith('!xp '))) {
+            await enviarSeguro(chatId, { text: 'ℹ️ O XP foi substituído por *Mensagens e Levels*! Use *!level* (ou *!patente*), *!perfil*, *!pos*, *!placares* e *!ranking*.' });
             return;
         }
         if (ehGrupo && (cmd === '!campeoes' || cmd === '!hall' || cmd === '!halldafama')) {
@@ -2711,7 +2733,7 @@ async function iniciarBot() {
         }
 
         if (ehGrupo && (cmd === '!menu' || cmd === '!comandos')) {
-            const menuPublico = ["🤖 OS GURI BOT — MENU PUBLICO 🤖","","📊 RANKING, XP & INSIGHTS","• !ranking / !top — Ranking semanal em XP (imagem)","• !ranking total — Placar historico de msgs","• !xp / !patente — Seu XP, ofensiva e patente","• !campeoes / !hall — Hall da Fama semanal","• !top sumidos — Top 10 mais sumidos","• !perfil — Sua ficha visual em imagem","• !insights [hoje|semana|mes|ano] — Estatisticas","","🎉 ZOEIRA & RESENHA","• !qc — Responda uma msg para virar figurinha","• !tribunal @pessoa motivo — Julgamento em enquete","• !qi / !cerebrolisinho — Medidor diario de QI","• !desaparecido [@pessoa] — Cartaz de sumido","","🎨 FIGURINHAS","• !fig / !sticker — Foto, GIF ou video","","🏆 CONQUISTAS","• !conquistas / !conquistas @pessoa","• !conquistas top / todas / dias / progresso","","🎟️ SORTEIO","• !meuticket — Sua vaga, posicao e bonus","• !participantes — Lista os inscritos","","Use !menuadm para ver comandos de admin."].join(String.fromCharCode(10));
+            const menuPublico = ["🤖 OS GURI BOT — MENU PUBLICO 🤖","","📊 RANKING, LEVELS & INSIGHTS","• !ranking / !top — Top 10 da semana (imagem)","• !pos — Sua posicao e quanto falta pro Top 10/3","• !placares — Madrugada, Mais Respondidos e Ofensiva","• !level / !patente — Seu Level por mensagens","• !perfil — Sua ficha visual completa","• !top sumidos — Top 10 mais sumidos","• !perfil — Sua ficha visual em imagem","• !insights [hoje|semana|mes|ano] — Estatisticas","","🎉 ZOEIRA & RESENHA","• !qc — Responda uma msg para virar figurinha","• !tribunal @pessoa motivo — Julgamento em enquete","• !qi / !cerebrolisinho — Medidor diario de QI","• !desaparecido [@pessoa] — Cartaz de sumido","","🎨 FIGURINHAS","• !fig / !sticker — Foto, GIF ou video","","🏆 CONQUISTAS","• !conquistas / !conquistas @pessoa","• !conquistas top / todas / dias / progresso","","🎟️ SORTEIO","• !meuticket — Sua vaga, posicao e bonus","• !participantes — Lista os inscritos","","Use !menuadm para ver comandos de admin."].join(String.fromCharCode(10));
  await enviarSeguro(chatId, { text: menuPublico });
             return;
         }
@@ -2904,7 +2926,7 @@ async function iniciarBot() {
             }
 
             if (cmd === '!menuadm' || cmd === '!menu adm' || cmd === '!menuadmin' || cmd === '!ajuda') {
-                const menuTexto = ["🤖 OS GURI BOT — MENU ADMIN 🤖","","🎲 SORTEIOS & ROLETA","• !abrir / !abrirsilencioso / !fechar","• !horadourada 30 / !fechardourada","• !desclassificar @pessoa","• !blacklist [list|add|remove] @pessoa (ou !bl)","• !forcar2x / !forcar3x / !removerforcado / !listarforcados","• !link / !fecharlink — Painel web","","📊 RANKING SEMANAL & XP","• !iniciarsemana (ou !novasemana) — Inicia nova semana","• !fecharsemana — Fecha, salva Hall e zera semanal","• !ativarranking / !desativarranking / !rankingteste","• !horarioranking 08 23 / !diasranking 0,1,2,3,4,5,6","• !zerarranking — Zera o historico antigo","","👥 COMANDOS PUBLICOS","• !menu / !ranking / !ranking total / !xp / !campeoes","• !qc / !tribunal / !qi / !cerebrolisinho / !desaparecido","• !top sumidos / !perfil / !insights / !fig","• !meuticket / !participantes / !conquistas","• !resetconquistas [@pessoa|all]","","🛡️ SEGURANCA & MODERACAO","• !antilink on/off / !antinsfw on/off","• !adv motivo / !adv2 motivo / !tiraradv / !advs","• !adms <chatId> / !grupos / !desvincular","","⚙️ SERVIDOR INFINIX","• !statusbot / !status / !logs / !atualizar","• !backup [ultimo|<timestamp>|salvar|limpar]"].join(String.fromCharCode(10));
+                const menuTexto = ["🤖 OS GURI BOT — MENU ADMIN 🤖","","🎲 SORTEIOS & ROLETA","• !abrir / !abrirsilencioso / !fechar","• !horadourada 30 / !fechardourada","• !desclassificar @pessoa","• !blacklist [list|add|remove] @pessoa (ou !bl)","• !forcar2x / !forcar3x / !removerforcado / !listarforcados","• !link / !fecharlink — Painel web","","📊 RANKING DE MENSAGENS (SEMANAL)","• !fecharrankings / !abrirrankings — Fecha/reabre contagem","• !resetrankings — Zera placares manualmente","• !horarelampago 10 / !fecharrelampago — 2x msgs + anti-spammer","• !ultimoato / !fecharultimoato — 3 min caos em outro grupo","• !rankingalerta on/off — Envio auto ao subir no Top 10","• !ativarranking / !desativarranking / !rankingteste","• !horarioranking 08 23 / !diasranking 0,1,2,3,4,5,6","• !zerarranking — Zera o historico antigo","","👥 COMANDOS PUBLICOS","• !menu / !ranking / !ranking total / !xp / !campeoes","• !qc / !tribunal / !qi / !cerebrolisinho / !desaparecido","• !top sumidos / !perfil / !insights / !fig","• !meuticket / !participantes / !conquistas / !reset","• !resetconquistas [@pessoa|all]","","🛡️ SEGURANCA & MODERACAO","• !antilink on/off / !antinsfw on/off","• !adv motivo / !adv2 motivo / !tiraradv / !advs","• !adms <chatId> / !grupos / !desvincular","","⚙️ SERVIDOR INFINIX","• !statusbot / !status / !logs / !atualizar","• !backup [ultimo|<timestamp>|salvar|limpar]"].join(String.fromCharCode(10));
  await enviarSeguro(destino, { text: menuTexto });
                 return;
             }
@@ -3645,7 +3667,7 @@ async function iniciarBot() {
                 if (timerUltimoAto.unref) timerUltimoAto.unref();
 
                 await enviarSeguro(chatId, {
-                    text: '🔥⚡ *ÚLTIMO ATO INICIADO — 3 MINUTOS DE CAOS!* ⚡🔥\n\nDurante os próximos *3 minutos*:\n• 💬 *Spam liberado* (sem anti-flood!)\n• 🎨 *Figurinhas estão contando!*\n• ✨ *2x Mensagens* e *2x XP* em tudo!\n• 📊 *Não polui o !insights*\n\n_Valendo AGORA! (Admin fecha antes com !fecharultimoato)_'
+                    text: '🔥⚡ *ÚLTIMO ATO INICIADO — 3 MINUTOS DE CAOS!* ⚡🔥\n\nDurante os próximos *3 minutos*:\n• 💬 *Spam liberado* (sem anti-flood!)\n• 🎨 *Figurinhas estão contando!*\n• ✨ *2x Mensagens* em tudo!\n• 📊 *Não polui o !insights*\n\n_Valendo AGORA! (Admin fecha antes com !fecharultimoato)_'
                 });
                 registrarLog('EVENTO', `Ultimo Ato (3 min) iniciado em ${chatId}`);
                 return;
@@ -3672,9 +3694,9 @@ async function iniciarBot() {
                 }
                 try { flushCachesPendentes(); } catch (_) {}
                 await enviarSeguro(destino, {
-                    text: '🔒 *OS DOIS RANKINGS FORAM FECHADOS!* 🔒\n\nA contagem de mensagens e de XP está *100% encerrada*.\n_Mensagens enviadas a partir de agora não contam mais nada! (Use !abrirrankings para reabrir)_'
+                    text: '🔒 *O RANKING DE MENSAGENS FOI FECHADOS!* 🔒\n\nA contagem do ranking está *100% encerrada*.\n_Mensagens enviadas a partir de agora não contam mais nada! (Use !abrirrankings para reabrir)_'
                 });
-                registrarLog('RANKING', 'Rankings (Mensagens e XP) fechados pelo admin');
+                registrarLog('RANKING', 'Rankings fechados pelo admin');
                 return;
             }
 
@@ -3684,9 +3706,9 @@ async function iniciarBot() {
                 if (ehGrupo && !rkAr.grupoId) rkAr.grupoId = chatId;
                 salvarRanking(rkAr, true);
                 await enviarSeguro(destino, {
-                    text: '🟢 *OS DOIS RANKINGS FORAM REABERTOS!* 🟢\n\nA contagem de mensagens e de XP voltou a valer normalmente!'
+                    text: '🟢 *O RANKING DE MENSAGENS FOI REABERTOS!* 🟢\n\nA contagem do ranking voltou a valer normalmente!'
                 });
-                registrarLog('RANKING', 'Rankings (Mensagens e XP) reabertos pelo admin');
+                registrarLog('RANKING', 'Rankings reabertos pelo admin');
                 return;
             }
 
@@ -3697,7 +3719,7 @@ async function iniciarBot() {
                 salvarRanking(rkRr, true);
                 iniciarSemana(lerRanking);
                 await enviarSeguro(destino, {
-                    text: '🧹 *OS DOIS RANKINGS FORAM RESETADOS!*\n\nPlacar de mensagens e placar semanal de XP zerados (e abertos!).'
+                    text: '🧹 *O RANKING DE MENSAGENS FOI RESETADOS!*\n\nPlacar semanal e sub-rankings zerados (e abertos!).'
                 });
                 registrarLog('RANKING', 'Reset manual dos dois rankings executado');
                 return;
@@ -3783,7 +3805,7 @@ async function iniciarBot() {
                 if (timerUltimoAto.unref) timerUltimoAto.unref();
 
                 await enviarSeguro(chatAlvoUa, {
-                    text: '🔥⚡ *ÚLTIMO ATO INICIADO — 3 MINUTOS DE CAOS!* ⚡🔥\n\nDurante os próximos *3 minutos* aqui neste grupo:\n• 💬 *Spam liberado* (sem anti-flood!)\n• 🎨 *Figurinhas estão contando!*\n• ✨ *2x Mensagens* e *2x XP* direto pro ranking oficial!\n• 📊 *Não polui o !insights*\n\n_Valendo AGORA! (Admin fecha antes com !fecharultimoato)_'
+                    text: '🔥⚡ *ÚLTIMO ATO INICIADO — 3 MINUTOS DE CAOS!* ⚡🔥\n\nDurante os próximos *3 minutos* aqui neste grupo:\n• 💬 *Spam liberado* (sem anti-flood!)\n• 🎨 *Figurinhas estão contando!*\n• ✨ *2x Mensagens* direto pro ranking oficial!\n• 📊 *Não polui o !insights*\n\n_Valendo AGORA! (Admin fecha antes com !fecharultimoato)_'
                 });
                 if (chatAlvoUa !== destino) {
                     await enviarSeguro(destino, { text: `🔥 *Último Ato iniciado por 3 minutos* no grupo \`${chatAlvoUa}\`!` });
@@ -3813,9 +3835,9 @@ async function iniciarBot() {
                 }
                 try { flushCachesPendentes(); } catch (_) {}
                 await enviarSeguro(destino, {
-                    text: '🔒 *OS DOIS RANKINGS FORAM FECHADOS!* 🔒\n\nA contagem de mensagens e de XP está *100% encerrada*.\n_Mensagens enviadas a partir de agora não contam mais nada! (Use !abrirrankings para reabrir)_'
+                    text: '🔒 *O RANKING DE MENSAGENS FOI FECHADOS!* 🔒\n\nA contagem do ranking está *100% encerrada*.\n_Mensagens enviadas a partir de agora não contam mais nada! (Use !abrirrankings para reabrir)_'
                 });
-                registrarLog('RANKING', 'Rankings (Mensagens e XP) fechados pelo admin');
+                registrarLog('RANKING', 'Rankings fechados pelo admin');
                 return;
             }
 
@@ -3825,9 +3847,9 @@ async function iniciarBot() {
                 if (ehGrupo && !rkAr.grupoId) rkAr.grupoId = chatId;
                 salvarRanking(rkAr, true);
                 await enviarSeguro(destino, {
-                    text: '🟢 *OS DOIS RANKINGS FORAM REABERTOS!* 🟢\n\nA contagem de mensagens e de XP voltou a valer normalmente!'
+                    text: '🟢 *O RANKING DE MENSAGENS FOI REABERTOS!* 🟢\n\nA contagem do ranking voltou a valer normalmente!'
                 });
-                registrarLog('RANKING', 'Rankings (Mensagens e XP) reabertos pelo admin');
+                registrarLog('RANKING', 'Rankings reabertos pelo admin');
                 return;
             }
 
@@ -3838,7 +3860,7 @@ async function iniciarBot() {
                 salvarRanking(rkRr, true);
                 iniciarSemana(lerRanking);
                 await enviarSeguro(destino, {
-                    text: '🧹 *OS DOIS RANKINGS FORAM RESETADOS!*\n\nPlacar de mensagens e placar semanal de XP zerados (e abertos!).'
+                    text: '🧹 *O RANKING DE MENSAGENS FOI RESETADOS!*\n\nPlacar semanal e sub-rankings zerados (e abertos!).'
                 });
                 registrarLog('RANKING', 'Reset manual dos dois rankings executado');
                 return;
@@ -4090,6 +4112,8 @@ async function iniciarBot() {
                 if (!bloqueadoSpammer) {
                     const multAtivo = (naHoraDourada || noUltimoAto || naRelampago || noModoResenha) ? 2 : 1;
                     rk.usuarios[participanteId].mensagens += multAtivo;
+                    if (!rk.historico) rk.historico = {};
+                    rk.historico[participanteId] = Math.max(rk.historico[participanteId] || 0, rk.usuarios[participanteId].mensagens - multAtivo) + multAtivo;
                     if (naRelampago) {
                         relampagoGanhos.set(partNormC, (relampagoGanhos.get(partNormC) || 0) + multAtivo);
                     }
