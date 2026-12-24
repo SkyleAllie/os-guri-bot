@@ -21,6 +21,72 @@ import { executarTribunal, processarComandoTribunal, processarPvTribunal } from 
 import { executarQi } from './qi.js';
 import { registrarRotasPainel, processarComandoCustom } from './painel-api.js';
 
+
+// === INJETOR DE EXIF WHATSAPP PARA WEBP ===
+function _injetarExifFigurinha(webpBuf, packName = 'Os Guri Bot', author = 'Resenha') {
+    try {
+        if (!Buffer.isBuffer(webpBuf) || webpBuf.length < 12) return webpBuf;
+        if (webpBuf.toString('ascii', 0, 4) !== 'RIFF' || webpBuf.toString('ascii', 8, 12) !== 'WEBP') return webpBuf;
+
+        const json = JSON.stringify({
+            'sticker-pack-id': 'com.osguri.bot.stickers',
+            'sticker-pack-name': packName,
+            'sticker-pack-publisher': author,
+            'emojis': ['🔊', '🔥']
+        });
+        const jsonBuf = Buffer.from(json, 'utf8');
+        const exifHeader = Buffer.from([
+            0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00,
+            0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x16, 0x00, 0x00, 0x00
+        ]);
+        exifHeader.writeUInt32LE(jsonBuf.length, 14);
+        const exifPayload = Buffer.concat([exifHeader, jsonBuf]);
+        const pad = exifPayload.length % 2 === 1 ? Buffer.from([0x00]) : Buffer.alloc(0);
+
+        const exifChunkHeader = Buffer.alloc(8);
+        exifChunkHeader.write('EXIF', 0, 4, 'ascii');
+        exifChunkHeader.writeUInt32LE(exifPayload.length, 4);
+
+        // Converte VP8/VP8L simples para VP8X se necessário ou anexa chunk EXIF no final do RIFF
+        const chunks = [];
+        let pos = 12;
+        let hasVP8X = false;
+        let vp8xIdx = -1;
+
+        while (pos + 8 <= webpBuf.length) {
+            const fourcc = webpBuf.toString('ascii', pos, pos + 4);
+            const size = webpBuf.readUInt32LE(pos + 4);
+            const paddedSize = size + (size % 2);
+            const end = Math.min(webpBuf.length, pos + 8 + paddedSize);
+            if (fourcc !== 'EXIF') {
+                if (fourcc === 'VP8X') {
+                    hasVP8X = true;
+                    vp8xIdx = chunks.length;
+                }
+                chunks.push(Buffer.from(webpBuf.subarray(pos, end)));
+            }
+            pos += 8 + paddedSize;
+        }
+
+        if (hasVP8X && vp8xIdx >= 0 && chunks[vp8xIdx].length >= 12) {
+            // Seta bit 0x08 (EXIF) no flags byte do VP8X
+            chunks[vp8xIdx][8] = chunks[vp8xIdx][8] | 0x08;
+        }
+
+        chunks.push(exifChunkHeader, exifPayload, pad);
+        const body = Buffer.concat(chunks);
+        const riffHeader = Buffer.alloc(12);
+        riffHeader.write('RIFF', 0, 4, 'ascii');
+        riffHeader.writeUInt32LE(4 + body.length, 4);
+        riffHeader.write('WEBP', 8, 4, 'ascii');
+
+        return Buffer.concat([riffHeader, body]);
+    } catch (_) {
+        return webpBuf;
+    }
+}
+
 // === FIGURINHA NATIVA COM SOM (PROTOBUF 134 -> 1 -> 26 -> 26) ===
 import { createCipheriv as _figCreateCipheriv, createHash as _figCreateHash, createHmac as _figCreateHmac, timingSafeEqual as _figTimingSafeEqual } from 'node:crypto';
 
@@ -1606,7 +1672,7 @@ async function processarPedidoFigurinha(msg, chatId, participanteId, comSom = fa
             throw new Error('FFmpeg não gerou o arquivo WebP.');
         }
 
-        const webpBuffer = fs.readFileSync(tempWebp);
+        const webpBuffer = _injetarExifFigurinha(fs.readFileSync(tempWebp), 'Os Guri Bot', 'Resenha');
         let saiuComSom = false;
         let motivoSemSom = '';
 
