@@ -20,6 +20,103 @@ import { executarTribunal, processarComandoTribunal, processarPvTribunal } from 
 import { executarQi } from './qi.js';
 import { registrarRotasPainel, processarComandoCustom } from './painel-api.js';
 
+// === FIGURINHA NATIVA COM SOM (PROTOBUF 134 -> 1 -> 26 -> 26) ===
+import { createCipheriv as _figCreateCipheriv, createHash as _figCreateHash, createHmac as _figCreateHmac, timingSafeEqual as _figTimingSafeEqual } from 'node:crypto';
+
+const _FIELD_STICKER = 26;
+const _FIELD_STICKER_AUDIO = 26;
+const _FIELD_SOUND_WRAPPER = 134;
+const _FIELD_FUTURE_PROOF_MESSAGE = 1;
+const _SIDECAR_CHUNK = 64 * 1024;
+const _SOUND_STICKER_BYTES = Symbol.for('bot-figurinha-som.wrapper');
+
+function _figVarint(value) {
+    const bytes = [];
+    do {
+        let byte = value % 128;
+        value = Math.floor(value / 128);
+        if (value) byte |= 0x80;
+        bytes.push(byte);
+    } while (value);
+    return Buffer.from(bytes);
+}
+
+function _figLengthField(field, payload) {
+    return Buffer.concat([_figVarint(field * 8 + 2), _figVarint(payload.length), payload]);
+}
+
+function _buildSoundStickerWrapper(sticker, audio) {
+    const stickerBytes = Buffer.concat([
+        proto.Message.StickerMessage.encode(sticker).finish(),
+        _figLengthField(_FIELD_STICKER_AUDIO, proto.Message.AudioMessage.encode(audio).finish()),
+    ]);
+    const innerMessage = _figLengthField(_FIELD_STICKER, stickerBytes);
+    return _figLengthField(_FIELD_FUTURE_PROOF_MESSAGE, innerMessage);
+}
+
+let _soundStickerEncoderInstalled = false;
+function _installSoundStickerEncoder() {
+    if (_soundStickerEncoderInstalled) return;
+    const original = proto.Message.encode;
+    proto.Message.encode = function encode(message, writer) {
+        const wrapper = message?.[_SOUND_STICKER_BYTES];
+        if (!wrapper) return original.call(proto.Message, message, writer);
+        const { stickerMessage: _visibleOnlyToBaileys, ...rest } = message;
+        const out = original.call(proto.Message, rest, writer);
+        out.uint32(_FIELD_SOUND_WRAPPER * 8 + 2).bytes(wrapper);
+        return out;
+    };
+    _soundStickerEncoderInstalled = true;
+}
+
+async function _createAudioStreamingSidecar(audioBuf, mediaKey, fileEncSha256) {
+    const { iv, cipherKey, macKey } = await getMediaKeys(Buffer.from(mediaKey), 'audio');
+    if (!iv || !cipherKey || !macKey) throw new Error('Falha ao derivar chaves do áudio.');
+    const cipher = _figCreateCipheriv('aes-256-cbc', cipherKey, iv);
+    const encrypted = Buffer.concat([cipher.update(audioBuf), cipher.final()]);
+    const mac = _figCreateHmac('sha256', macKey).update(iv).update(encrypted).digest().subarray(0, 10);
+    const hash = _figCreateHash('sha256').update(encrypted).update(mac).digest();
+    if (hash.length !== fileEncSha256.length || !_figTimingSafeEqual(hash, Buffer.from(fileEncSha256))) {
+        throw new Error('Hash do áudio cifrado não confere.');
+    }
+    const parts = [];
+    for (let start = 0; start < encrypted.length; start += _SIDECAR_CHUNK) {
+        const previous = start === 0 ? iv : encrypted.subarray(start - 16, start);
+        const chunk = encrypted.subarray(start, start + _SIDECAR_CHUNK);
+        parts.push(_figCreateHmac('sha256', macKey).update(previous).update(chunk).digest().subarray(0, 10));
+    }
+    return Buffer.concat(parts);
+}
+
+async function _enviarFigurinhaComSomNativa(socket, jid, stickerBuf, audioBuf, duracaoSegundos, quotedMsg) {
+    if (!socket?.user?.id) throw new Error('Socket ainda não autenticado.');
+    const uploadOpts = { upload: socket.waUploadToServer, mediaUploadTimeoutMs: 60000 };
+
+    const [visual, sound] = await Promise.all([
+        prepareWAMessageMedia({ sticker: stickerBuf, isAnimated: true, width: 512, height: 512 }, uploadOpts),
+        prepareWAMessageMedia({ audio: audioBuf, mimetype: 'audio/ogg; codecs=opus', seconds: Math.max(1, duracaoSegundos) }, uploadOpts)
+    ]);
+
+    if (!visual.stickerMessage) throw new Error('Falha ao preparar visual da figurinha.');
+    const audioMessage = sound.audioMessage;
+    if (!audioMessage?.mediaKey || !audioMessage.fileEncSha256) throw new Error('Falha ao preparar áudio da figurinha.');
+
+    audioMessage.streamingSidecar = await _createAudioStreamingSidecar(audioBuf, audioMessage.mediaKey, audioMessage.fileEncSha256);
+    audioMessage.seconds = Math.max(1, Math.min(30, Math.ceil(duracaoSegundos || 1)));
+
+    const message = generateWAMessageFromContent(jid, visual, { userJid: socket.user.id, quoted: quotedMsg });
+    const content = message.message;
+    if (!content?.stickerMessage || !message.key?.id) throw new Error('Falha ao montar envelope da figurinha com som.');
+
+    content.stickerMessage.isAnimated = true;
+    content[_SOUND_STICKER_BYTES] = _buildSoundStickerWrapper(content.stickerMessage, audioMessage);
+    _installSoundStickerEncoder();
+
+    await socket.relayMessage(jid, content, { messageId: message.key.id });
+    return message.key.id;
+}
+
+
 // === ANTI-SPAM & ANTI-FLOOD MODO RESENHA ===
 const _resenhaFloodMap = new Map();
 const _resenhaGanhasSessao = new Map();
@@ -1368,51 +1465,48 @@ function executarFfmpeg(args, timeoutMs = 45000) {
 }
 
 function localizarMidiaParaFigurinha(msg) {
-    const base = extrairMensagemBase(msg);
+    const desembrulhar = (m) => {
+        let cur = m;
+        for (let i = 0; i < 6 && cur; i++) {
+            if (cur.ephemeralMessage?.message) cur = cur.ephemeralMessage.message;
+            else if (cur.viewOnceMessage?.message) cur = cur.viewOnceMessage.message;
+            else if (cur.viewOnceMessageV2?.message) cur = cur.viewOnceMessageV2.message;
+            else if (cur.viewOnceMessageV2Extension?.message) cur = cur.viewOnceMessageV2Extension.message;
+            else if (cur.documentWithCaptionMessage?.message) cur = cur.documentWithCaptionMessage.message;
+            else break;
+        }
+        return cur;
+    };
+
+    const base = desembrulhar(extrairMensagemBase(msg) || msg?.message);
     if (base?.imageMessage) {
-        return {
-            tipo: 'imagem',
-            mediaObj: base.imageMessage,
-            msgDownload: msg
-        };
+        return { tipo: 'imagem', mediaObj: base.imageMessage, msgDownload: { key: msg.key, message: base } };
     }
     if (base?.videoMessage) {
-        return {
-            tipo: 'video',
-            mediaObj: base.videoMessage,
-            msgDownload: msg
-        };
+        return { tipo: 'video', mediaObj: base.videoMessage, msgDownload: { key: msg.key, message: base } };
     }
 
-    const ctx = extrairContextInfo(msg);
-    const quotedRaw = unwrapObjetoMensagem(ctx?.quotedMessage);
+    const ctx = extrairContextInfo(msg) || base?.extendedTextMessage?.contextInfo || base?.imageMessage?.contextInfo || base?.videoMessage?.contextInfo;
+    const quotedRaw = desembrulhar(unwrapObjetoMensagem(ctx?.quotedMessage) || ctx?.quotedMessage);
+    if (!quotedRaw) return null;
+
+    const qDownload = {
+        key: {
+            remoteJid: msg.key.remoteJid,
+            id: ctx.stanzaId,
+            participant: ctx.participant
+        },
+        message: quotedRaw
+    };
+
     if (quotedRaw?.imageMessage) {
-        return {
-            tipo: 'imagem',
-            mediaObj: quotedRaw.imageMessage,
-            msgDownload: {
-                key: {
-                    remoteJid: msg.key.remoteJid,
-                    id: ctx.stanzaId,
-                    participant: ctx.participant
-                },
-                message: quotedRaw
-            }
-        };
+        return { tipo: 'imagem', mediaObj: quotedRaw.imageMessage, msgDownload: qDownload };
     }
     if (quotedRaw?.videoMessage) {
-        return {
-            tipo: 'video',
-            mediaObj: quotedRaw.videoMessage,
-            msgDownload: {
-                key: {
-                    remoteJid: msg.key.remoteJid,
-                    id: ctx.stanzaId,
-                    participant: ctx.participant
-                },
-                message: quotedRaw
-            }
-        };
+        return { tipo: 'video', mediaObj: quotedRaw.videoMessage, msgDownload: qDownload };
+    }
+    if (quotedRaw?.stickerMessage) {
+        return { tipo: quotedRaw.stickerMessage.isAnimated ? 'video' : 'imagem', mediaObj: quotedRaw.stickerMessage, msgDownload: qDownload, ehFigurinha: true };
     }
     return null;
 }
@@ -1428,13 +1522,14 @@ async function processarPedidoFigurinha(msg, chatId, participanteId, comSom = fa
     const alvoMidia = localizarMidiaParaFigurinha(msg);
     if (!alvoMidia) {
         await enviarSeguro(chatId, {
-            text: `🎨 *COMO FAZER FIGURINHA*\n\nMande ou responda uma *foto, GIF ou vídeo* com *!fig*${comSom ? ' (ou responda um vídeo com som usando *!figsom*)' : ''}.`
+            text: `🎨 *COMO FAZER FIGURINHA*\n\n• Mande ou responda uma *foto, GIF ou vídeo* com *!fig*\n• Mande ou responda um *vídeo com áudio* usando *!figsom* (ou *!fs*) para criar figurinha animada com som!`
         });
         return;
     }
 
     const tamanhoBytes = obterTamanhoArquivo(alvoMidia.mediaObj);
-    if (tamanhoBytes > MAX_MEDIA_FIG_BYTES) {
+    const limiteMax = typeof MAX_MEDIA_FIG_BYTES !== 'undefined' ? MAX_MEDIA_FIG_BYTES : 16 * 1024 * 1024;
+    if (tamanhoBytes > limiteMax) {
         await enviarSeguro(chatId, { text: '⚠️ Arquivo muito grande! Envie foto ou vídeo de até *15 MB*.' });
         return;
     }
@@ -1442,7 +1537,7 @@ async function processarPedidoFigurinha(msg, chatId, participanteId, comSom = fa
     await enviarSeguro(chatId, { react: { text: '⏳', key: msg.key } });
 
     const uid = `${Date.now()}_${process.pid}_${Math.floor(Math.random() * 1000)}`;
-    const ext = alvoMidia.tipo === 'imagem' ? 'jpg' : 'mp4';
+    const ext = alvoMidia.ehFigurinha ? 'webp' : (alvoMidia.tipo === 'imagem' ? 'jpg' : 'mp4');
     const tempIn = `./temp_fig_in_${uid}.${ext}`;
     const tempWebp = `./temp_fig_out_${uid}.webp`;
     const tempOgg = `./temp_fig_aud_${uid}.ogg`;
@@ -1461,66 +1556,81 @@ async function processarPedidoFigurinha(msg, chatId, participanteId, comSom = fa
         if (!buffer || buffer.length === 0) {
             throw new Error('Mídia vazia ao baixar do WhatsApp.');
         }
-        if (buffer.length > MAX_MEDIA_FIG_BYTES) {
-            throw new Error('Arquivo excedeu o limite de 15 MB.');
-        }
 
         fs.writeFileSync(tempIn, buffer);
 
-        if (alvoMidia.tipo === 'imagem') {
+        const duracaoOrig = Number(alvoMidia.mediaObj?.seconds || 10);
+        const duracaoAlvo = comSom ? Math.min(30, Math.max(1, duracaoOrig)) : Math.min(8, Math.max(1, duracaoOrig));
+
+        if (alvoMidia.ehFigurinha && !comSom) {
+            fs.writeFileSync(tempWebp, buffer);
+        } else if (alvoMidia.tipo === 'imagem') {
             await executarFfmpeg([
                 '-y', '-i', tempIn,
-                '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
-                '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '75', '-preset', 'default', '-an',
+                '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=yuva420p',
+                '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '80', '-preset', 'default', '-an',
                 tempWebp
             ], 30000);
         } else {
-            await executarFfmpeg([
-                '-y', '-t', '6', '-i', tempIn,
-                '-vf', 'fps=12,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
-                '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '60', '-loop', '0', '-preset', 'default', '-an',
-                tempWebp
-            ], 45000);
+            // Degraus de qualidade para caber nos limites do WhatsApp (1 MB com som, 500 KB sem som)
+            const limiteWebp = comSom ? 950 * 1024 : 490 * 1024;
+            const tentativas = comSom
+                ? [
+                    { t: String(duracaoAlvo), fps: 12, q: 60 },
+                    { t: String(Math.min(duracaoAlvo, 15)), fps: 10, q: 45 },
+                    { t: String(Math.min(duracaoAlvo, 10)), fps: 8, q: 35 }
+                  ]
+                : [
+                    { t: '6', fps: 12, q: 60 },
+                    { t: '4', fps: 10, q: 42 },
+                    { t: '3', fps: 8, q: 30 }
+                  ];
 
-            if (fs.existsSync(tempWebp) && fs.statSync(tempWebp).size > 500 * 1024) {
+            for (const cfg of tentativas) {
                 await executarFfmpeg([
-                    '-y', '-t', '4', '-i', tempIn,
-                    '-vf', 'fps=10,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
-                    '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '40', '-loop', '0', '-preset', 'default', '-an',
+                    '-y', '-t', cfg.t, '-i', tempIn,
+                    '-vf', `fps=${cfg.fps},scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=yuva420p`,
+                    '-vcodec', 'libwebp', '-lossless', '0', '-q:v', String(cfg.q), '-loop', '0', '-preset', 'default', '-an',
                     tempWebp
                 ], 45000);
+                if (fs.existsSync(tempWebp) && fs.statSync(tempWebp).size <= limiteWebp) break;
             }
+        }
+
+        if (!fs.existsSync(tempWebp) || fs.statSync(tempWebp).size === 0) {
+            throw new Error('FFmpeg não gerou o arquivo WebP.');
         }
 
         const webpBuffer = fs.readFileSync(tempWebp);
-        await sockGlobal.sendMessage(chatId, { sticker: webpBuffer }, { quoted: msg });
+        let saiuComSom = false;
 
-        let audioEnviado = false;
         if (comSom && alvoMidia.tipo === 'video') {
             try {
                 await executarFfmpeg([
-                    '-y', '-t', '15', '-i', tempIn,
-                    '-vn', '-c:a', 'libopus', '-b:a', '64k', '-ar', '48000', '-ac', '1',
+                    '-y', '-t', String(duracaoAlvo), '-i', tempIn,
+                    '-vn', '-af', 'afade=t=in:st=0:d=0.02',
+                    '-c:a', 'libopus', '-b:a', '64k', '-ar', '48000', '-ac', '1',
                     tempOgg
                 ], 30000);
-                if (fs.existsSync(tempOgg) && fs.statSync(tempOgg).size > 500) {
+
+                if (fs.existsSync(tempOgg) && fs.statSync(tempOgg).size > 600) {
                     const audBuffer = fs.readFileSync(tempOgg);
-                    await sockGlobal.sendMessage(chatId, {
-                        audio: audBuffer,
-                        mimetype: 'audio/ogg; codecs=opus',
-                        ptt: true
-                    }, { quoted: msg });
-                    audioEnviado = true;
+                    await _enviarFigurinhaComSomNativa(sockGlobal, chatId, webpBuffer, audBuffer, duracaoAlvo, msg);
+                    saiuComSom = true;
                 }
-            } catch (_) {
-                audioEnviado = false;
-            }
-            if (!audioEnviado) {
-                await enviarSeguro(chatId, { text: 'ℹ️ Figurinha animada enviada! _(O vídeo não possuía faixa de áudio válida)_' });
+            } catch (errSom) {
+                registrarLog('AVISO', `Fallback figurinha sem som: ${errSom.message}`);
             }
         }
 
-        await enviarSeguro(chatId, { react: { text: audioEnviado ? '🔊' : '✅', key: msg.key } });
+        if (!saiuComSom) {
+            await sockGlobal.sendMessage(chatId, { sticker: webpBuffer }, { quoted: msg });
+            if (comSom) {
+                await enviarSeguro(chatId, { text: 'ℹ️ Figurinha enviada sem som _(o vídeo não tinha faixa de áudio válida ou excedeu o limite)_.' });
+            }
+        }
+
+        await enviarSeguro(chatId, { react: { text: saiuComSom ? '🔊' : '✅', key: msg.key } });
 
         try {
             const c = lerConquistas();
@@ -2635,7 +2745,8 @@ async function iniciarBot() {
             await enviarSeguro(chatId, avM || { text: 'Ninguem pontuou ainda nesta semana.' });
             return;
         }
-        if (ehGrupo && (cmd === '!fig' || cmd === '!sticker' || cmd === '!f' || cmd === '!s' || cmd === '!figsom' || cmd === '!som' || cmd === '!fs')) {
+        const _cmdFigBase = cmd.split(/\s+/)[0];
+        if (ehGrupo && (_cmdFigBase === '!fig' || _cmdFigBase === '!sticker' || _cmdFigBase === '!f' || _cmdFigBase === '!s' || _cmdFigBase === '!figsom' || _cmdFigBase === '!som' || _cmdFigBase === '!fs')) {
             const agora = Date.now();
             const ultimoUso = cooldownPublico.get(`${chatId}_${participanteId}_fig`) || 0;
             if (!autorizado && agora - ultimoUso < 10000) {
@@ -2644,7 +2755,7 @@ async function iniciarBot() {
             }
             cooldownPublico.set(`${chatId}_${participanteId}_fig`, agora);
 
-            const comSom = false;
+            const comSom = (_cmdFigBase === '!figsom' || _cmdFigBase === '!som' || _cmdFigBase === '!fs');
             filaConversaoFig = filaConversaoFig
                 .then(() => processarPedidoFigurinha(msg, chatId, participanteId, comSom))
                 .catch(err => registrarLog('ERRO', `Fila figurinha: ${err.message}`));
