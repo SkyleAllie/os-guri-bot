@@ -95,7 +95,7 @@ async function _enviarFigurinhaComSomNativa(socket, jid, stickerBuf, audioBuf, d
 
     const [visual, sound] = await Promise.all([
         _figPrepareMedia({ sticker: stickerBuf, isAnimated: true, width: 512, height: 512 }, uploadOpts),
-        _figPrepareMedia({ audio: audioBuf, mimetype: 'audio/ogg; codecs=opus', ptt: true, seconds: Math.max(1, Math.ceil(duracaoSegundos || 1)) }, uploadOpts)
+        _figPrepareMedia({ audio: audioBuf, mimetype: 'audio/ogg; codecs=opus', seconds: 1 }, uploadOpts)
     ]);
 
     if (!visual.stickerMessage) throw new Error('Falha ao preparar visual da figurinha.');
@@ -104,16 +104,12 @@ async function _enviarFigurinhaComSomNativa(socket, jid, stickerBuf, audioBuf, d
 
     audioMessage.streamingSidecar = await _createAudioStreamingSidecar(audioBuf, audioMessage.mediaKey, audioMessage.fileEncSha256);
     audioMessage.seconds = Math.max(1, Math.min(30, Math.ceil(duracaoSegundos || 1)));
-    audioMessage.mimetype = 'audio/ogg; codecs=opus';
 
     const message = _figGenMessage(jid, visual, { userJid: socket.user.id, quoted: quotedMsg });
     const content = message.message;
     if (!content?.stickerMessage || !message.key?.id) throw new Error('Falha ao montar envelope da figurinha com som.');
 
     content.stickerMessage.isAnimated = true;
-    content.stickerMessage.width = 512;
-    content.stickerMessage.height = 512;
-    content.stickerMessage.mimetype = 'image/webp';
     content[_SOUND_STICKER_BYTES] = _buildSoundStickerWrapper(content.stickerMessage, audioMessage);
     _installSoundStickerEncoder();
 
@@ -1614,10 +1610,10 @@ async function processarPedidoFigurinha(msg, chatId, participanteId, comSom = fa
         let saiuComSom = false;
         let motivoSemSom = '';
 
-        if (comSom && alvoMidia.tipo === 'video') {
+        if (comSom) {
             // Tenta primeiro com libopus; se o FFmpeg do Termux não tiver libopus, tenta encoder opus nativo
             const codecsAudio = [
-                ['-c:a', 'libopus', '-b:a', '64k', '-vbr', 'on', '-application', 'voip'],
+                ['-c:a', 'libopus', '-b:a', '64k', '-application', 'audio', '-af', 'afade=t=in:st=0:d=0.02'],
                 ['-c:a', 'opus', '-strict', '-2', '-b:a', '64k']
             ];
             for (const cArgs of codecsAudio) {
