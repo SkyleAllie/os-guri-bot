@@ -94,7 +94,7 @@ async function _enviarFigurinhaComSomNativa(socket, jid, stickerBuf, audioBuf, d
 
     const [visual, sound] = await Promise.all([
         prepareWAMessageMedia({ sticker: stickerBuf, isAnimated: true, width: 512, height: 512 }, uploadOpts),
-        prepareWAMessageMedia({ audio: audioBuf, mimetype: 'audio/ogg; codecs=opus', seconds: Math.max(1, duracaoSegundos) }, uploadOpts)
+        prepareWAMessageMedia({ audio: audioBuf, mimetype: 'audio/ogg; codecs=opus', ptt: true, seconds: Math.max(1, Math.ceil(duracaoSegundos || 1)) }, uploadOpts)
     ]);
 
     if (!visual.stickerMessage) throw new Error('Falha ao preparar visual da figurinha.');
@@ -103,12 +103,16 @@ async function _enviarFigurinhaComSomNativa(socket, jid, stickerBuf, audioBuf, d
 
     audioMessage.streamingSidecar = await _createAudioStreamingSidecar(audioBuf, audioMessage.mediaKey, audioMessage.fileEncSha256);
     audioMessage.seconds = Math.max(1, Math.min(30, Math.ceil(duracaoSegundos || 1)));
+    audioMessage.mimetype = 'audio/ogg; codecs=opus';
 
     const message = generateWAMessageFromContent(jid, visual, { userJid: socket.user.id, quoted: quotedMsg });
     const content = message.message;
     if (!content?.stickerMessage || !message.key?.id) throw new Error('Falha ao montar envelope da figurinha com som.');
 
     content.stickerMessage.isAnimated = true;
+    content.stickerMessage.width = 512;
+    content.stickerMessage.height = 512;
+    content.stickerMessage.mimetype = 'image/webp';
     content[_SOUND_STICKER_BYTES] = _buildSoundStickerWrapper(content.stickerMessage, audioMessage);
     _installSoundStickerEncoder();
 
@@ -1559,26 +1563,28 @@ async function processarPedidoFigurinha(msg, chatId, participanteId, comSom = fa
 
         fs.writeFileSync(tempIn, buffer);
 
-        const duracaoOrig = Number(alvoMidia.mediaObj?.seconds || 10);
+        const duracaoOrig = Number(alvoMidia.mediaObj?.seconds || 8);
         const duracaoAlvo = comSom ? Math.min(30, Math.max(1, duracaoOrig)) : Math.min(8, Math.max(1, duracaoOrig));
+
+        // Filtro limpo que corrige Aspect Ratio (setsar=1) e evita figurinha esticada/bugada
+        const filtroImagem = 'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=yuva420p';
 
         if (alvoMidia.ehFigurinha && !comSom) {
             fs.writeFileSync(tempWebp, buffer);
         } else if (alvoMidia.tipo === 'imagem') {
             await executarFfmpeg([
                 '-y', '-i', tempIn,
-                '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=yuva420p',
-                '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '80', '-preset', 'default', '-an',
+                '-vf', filtroImagem,
+                '-vcodec', 'libwebp', '-lossless', '0', '-q:v', '82', '-preset', 'picture', '-an',
                 tempWebp
             ], 30000);
         } else {
-            // Degraus de qualidade para caber nos limites do WhatsApp (1 MB com som, 500 KB sem som)
             const limiteWebp = comSom ? 950 * 1024 : 490 * 1024;
             const tentativas = comSom
                 ? [
-                    { t: String(duracaoAlvo), fps: 12, q: 60 },
-                    { t: String(Math.min(duracaoAlvo, 15)), fps: 10, q: 45 },
-                    { t: String(Math.min(duracaoAlvo, 10)), fps: 8, q: 35 }
+                    { t: String(duracaoAlvo), fps: 12, q: 58 },
+                    { t: String(Math.min(duracaoAlvo, 15)), fps: 10, q: 42 },
+                    { t: String(Math.min(duracaoAlvo, 10)), fps: 8, q: 32 }
                   ]
                 : [
                     { t: '6', fps: 12, q: 60 },
@@ -1587,9 +1593,11 @@ async function processarPedidoFigurinha(msg, chatId, participanteId, comSom = fa
                   ];
 
             for (const cfg of tentativas) {
+                const filtroVideo = `fps=${cfg.fps},scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=yuva420p`;
                 await executarFfmpeg([
                     '-y', '-t', cfg.t, '-i', tempIn,
-                    '-vf', `fps=${cfg.fps},scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=yuva420p`,
+                    '-vf', filtroVideo,
+                    '-vsync', 'cfr',
                     '-vcodec', 'libwebp', '-lossless', '0', '-q:v', String(cfg.q), '-loop', '0', '-preset', 'default', '-an',
                     tempWebp
                 ], 45000);
@@ -1603,30 +1611,50 @@ async function processarPedidoFigurinha(msg, chatId, participanteId, comSom = fa
 
         const webpBuffer = fs.readFileSync(tempWebp);
         let saiuComSom = false;
+        let motivoSemSom = '';
 
         if (comSom && alvoMidia.tipo === 'video') {
-            try {
-                await executarFfmpeg([
-                    '-y', '-t', String(duracaoAlvo), '-i', tempIn,
-                    '-vn', '-af', 'afade=t=in:st=0:d=0.02',
-                    '-c:a', 'libopus', '-b:a', '64k', '-ar', '48000', '-ac', '1',
-                    tempOgg
-                ], 30000);
+            // Tenta primeiro com libopus; se o FFmpeg do Termux não tiver libopus, tenta encoder opus nativo
+            const codecsAudio = [
+                ['-c:a', 'libopus', '-b:a', '64k', '-vbr', 'on', '-application', 'voip'],
+                ['-c:a', 'opus', '-strict', '-2', '-b:a', '64k']
+            ];
+            for (const cArgs of codecsAudio) {
+                try {
+                    if (fs.existsSync(tempOgg)) fs.unlinkSync(tempOgg);
+                    await executarFfmpeg([
+                        '-y', '-t', String(duracaoAlvo), '-i', tempIn,
+                        '-map', '0:a:0', '-vn',
+                        ...cArgs,
+                        '-ar', '48000', '-ac', '1',
+                        '-f', 'ogg',
+                        tempOgg
+                    ], 30000);
+                    if (fs.existsSync(tempOgg) && fs.statSync(tempOgg).size > 500) break;
+                } catch (errCod) {
+                    motivoSemSom = errCod.message;
+                }
+            }
 
-                if (fs.existsSync(tempOgg) && fs.statSync(tempOgg).size > 600) {
+            if (fs.existsSync(tempOgg) && fs.statSync(tempOgg).size > 500) {
+                try {
                     const audBuffer = fs.readFileSync(tempOgg);
                     await _enviarFigurinhaComSomNativa(sockGlobal, chatId, webpBuffer, audBuffer, duracaoAlvo, msg);
                     saiuComSom = true;
+                } catch (errEnv) {
+                    motivoSemSom = errEnv.message;
+                    registrarLog('AVISO', `Falha envio figurinha nativa com som: ${errEnv.message}`);
                 }
-            } catch (errSom) {
-                registrarLog('AVISO', `Fallback figurinha sem som: ${errSom.message}`);
+            } else if (!motivoSemSom) {
+                motivoSemSom = 'O vídeo não possui faixa de áudio.';
             }
         }
 
         if (!saiuComSom) {
             await sockGlobal.sendMessage(chatId, { sticker: webpBuffer }, { quoted: msg });
             if (comSom) {
-                await enviarSeguro(chatId, { text: 'ℹ️ Figurinha enviada sem som _(o vídeo não tinha faixa de áudio válida ou excedeu o limite)_.' });
+                const detalhe = motivoSemSom ? ` _(${motivoSemSom.split('\n').pop().slice(0, 90)})_` : '';
+                await enviarSeguro(chatId, { text: `ℹ️ Figurinha enviada sem som.${detalhe}` });
             }
         }
 
