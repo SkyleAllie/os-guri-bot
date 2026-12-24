@@ -41,6 +41,76 @@ const VERSAO_WA_FALLBACK = [2, 3000, 1015901412];
 const FLUSH_INTERVAL_MS = 10000;
 const MAX_MEDIA_FIG_BYTES = 15 * 1024 * 1024;
 const confirmacaoReset = new Map();
+const estadoResenha = { falantes: new Map(), ultimoFim: 0 };
+const cooldownReplyPar = new Map();
+const cooldownUltrapassagem = new Map();
+const relampagoGanhos = new Map();
+const relampagoSpammers = new Set();
+const spamTracker = new Map();
+let timerRelampago = null;
+
+function prepararListaRankingComDeltas(rk, atualizarSnapshot = false) {
+    const prev = rk.posicoesAnteriores || {};
+    const ordenados = Object.values(rk.usuarios || {})
+        .filter(u => (u.mensagens || 0) > 0)
+        .sort((a, b) => (b.mensagens || 0) - (a.mensagens || 0));
+    const temAnterior = Object.keys(prev).length > 0;
+    const novoSnapshot = {};
+    const comDelta = ordenados.map((u, idx) => {
+        const posAtual = idx + 1;
+        novoSnapshot[u.id] = posAtual;
+        let deltaPos = 0;
+        let ehNovo = false;
+        if (temAnterior) {
+            if (prev[u.id] === undefined || prev[u.id] > 10) ehNovo = posAtual <= 10;
+            else deltaPos = prev[u.id] - posAtual;
+        }
+        const ehRei = posAtual === 1 && rk.bountyLiderId === u.id;
+        return { ...u, deltaPos, ehNovo, ehRei };
+    });
+    if (atualizarSnapshot) {
+        rk.posicoesAnteriores = novoSnapshot;
+        salvarRanking(rk, true);
+    }
+    return comDelta;
+}
+
+function gerarLegendaCompetitiva(lista) {
+    if (!lista || lista.length < 2) return '_Top 10 mais ativos do grupo_';
+    const linhas = ['_Top 10 mais ativos do grupo_'];
+    const p1 = lista[0], p2 = lista[1];
+    if (p1 && p2 && p1.mensagens > p2.mensagens) {
+        const dif1 = p1.mensagens - p2.mensagens;
+        if (dif1 <= 80) linhas.push(`🎯 *${p2.nome}* está a apenas *${dif1} msgs* do 1º lugar (*${p1.nome}*)!`);
+    }
+    if (lista.length >= 4) {
+        const p3 = lista[2], p4 = lista[3];
+        const dif3 = p3.mensagens - p4.mensagens;
+        if (dif3 >= 0 && dif3 <= 60) linhas.push(`🔥 *${p4.nome}* está a *${dif3} msgs* de entrar no Top 3 (3x no sorteio)!`);
+    }
+    return linhas.join('\n');
+}
+
+async function finalizarHoraRelampago(manual = false) {
+    if (timerRelampago) { clearTimeout(timerRelampago); timerRelampago = null; }
+    const dados = lerDados();
+    const chatAlvo = dados.relampagoGrupoId || lerRanking().grupoId || dados.grupoId;
+    if (!dados.relampagoAte) return false;
+    dados.relampagoAte = 0;
+    dados.relampagoGrupoId = '';
+    salvarDados(dados, true);
+    relampagoGanhos.clear();
+    relampagoSpammers.clear();
+    spamTracker.clear();
+    if (chatAlvo && sockGlobal) {
+        await enviarSeguro(chatAlvo, {
+            text: manual
+                ? '🔒 *HORA RELÂMPAGO ENCERRADA!* Os pontos voltaram ao normal.'
+                : '⚡ *HORA RELÂMPAGO ENCERRADA!* O tempo acabou — pontos voltaram a 1x.'
+        });
+    }
+    return true;
+}
 let timerUltimoAto = null;
 
 function limparTimerUltimoAto() {
@@ -100,12 +170,16 @@ export const CONQUISTAS = [
     { id: 'participante', nome: '🎟️ Raridade k k k k', desc: 'Entra em um sorteio' },
     { id: 'madrugador', nome: '🌙 Vagabundo.', desc: 'Manda mensagem entre 00h e 05h' },
     { id: 'ativo_7dias', nome: '📅 Guri do Grêmio Vambora', desc: 'Manda mensagem em 7 dias diferentes' },
-    { id: 'adv', nome: '⚠️ Irresponsável', desc: 'Toma uma advertência' },
+    { id: 'adv', nome: '⚠️ Irresponsável', desc: 'Toma uma advertência', desativada: true },
     { id: 'seq_3dias', nome: '🔥 Sequência Insana', desc: 'Manda mensagem em 3 dias seguidos', secreta: true },
     { id: 'artista_fig', nome: '🎨 Artista', desc: 'Cria a primeira figurinha usando !fig ou !figsom', secreta: true },
     { id: 'velocista', nome: '⚡ Velocista', desc: 'Primeiro a garantir vaga após abrir o sorteio', secreta: true },
-    { id: 'sobrevivente', nome: '💀 Sobrevivente', desc: 'Fica por um triz com 2/3 advertências', secreta: true },
-    { id: 'tagarela_2000', nome: '🎙️ Tagarela Supremo', desc: 'Atinge 2.000 mensagens no grupo', secreta: true }
+    { id: 'sobrevivente', nome: '💀 Sobrevivente', desc: 'Fica por um triz com 2/3 advertências', secreta: true, desativada: true },
+    { id: 'tagarela_2000', nome: '🎙️ Tagarela Supremo', desc: 'Atinge 2.000 mensagens no grupo', secreta: true },
+    { id: 'na_trave', nome: '🥅 Na Trave!', desc: 'Ficou em 11º lugar no fechamento semanal de segunda-feira' },
+    { id: 'derrubou_rei', nome: '👑 Derrubou o Rei', desc: 'Ultrapassou o 1º lugar do ranking (Caça ao Líder)' },
+    { id: 'endoidou_prof', nome: '🎓 Endoidou o Professor', desc: 'Fez 10 pessoas diferentes responderem suas mensagens no mesmo dia' },
+    { id: 'gameplay_clt', nome: '👷 Gameplay de CLT', desc: 'Mandou mensagem nos 3 turnos do mesmo dia (manhã, tarde e noite)' }
 ];
 
 const RANKING_CORES_PADRAO = {
@@ -267,16 +341,13 @@ export function temSequenciaConsecutiva(diasArray, tamanho = 3) {
     return false;
 }
 
-function verificarConquistasMensagem(userId, nome, totalMsgs, horaAtual) {
+function verificarConquistasMensagem(userId, nome, totalMsgs, horaAtual, extras = {}) {
     const c = lerConquistas();
     if (!c.usuarios[userId]) c.usuarios[userId] = { conquistas: [] };
-    const nomeAnterior = c.usuarios[userId].nome;
-    const novoNome = nome || nomeAnterior || 'Participante';
-    let mudou = nomeAnterior !== novoNome;
-    c.usuarios[userId].nome = novoNome;
-
+    c.usuarios[userId].nome = nome || c.usuarios[userId].nome || 'Participante';
     const novas = [];
-    if (totalMsgs === 1 && darConquista(c, userId, 'primeira_msg')) novas.push('primeira_msg');
+
+    if (totalMsgs >= 1 && darConquista(c, userId, 'primeira_msg')) novas.push('primeira_msg');
     if (totalMsgs >= 100 && darConquista(c, userId, '100_msgs')) novas.push('100_msgs');
     if (totalMsgs >= 500 && darConquista(c, userId, '500_msgs')) novas.push('500_msgs');
     if (totalMsgs >= 1000 && darConquista(c, userId, '1000_msgs')) novas.push('1000_msgs');
@@ -284,20 +355,39 @@ function verificarConquistasMensagem(userId, nome, totalMsgs, horaAtual) {
     if (horaAtual >= 0 && horaAtual < 5 && darConquista(c, userId, 'madrugador')) novas.push('madrugador');
 
     const hoje = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
-    if (!Array.isArray(c.dias[userId])) c.dias[userId] = [];
+    if (!c.dias[userId]) c.dias[userId] = [];
     if (!c.dias[userId].includes(hoje)) {
         c.dias[userId].push(hoje);
-        mudou = true;
         if (c.dias[userId].length >= 7 && darConquista(c, userId, 'ativo_7dias')) novas.push('ativo_7dias');
-        if (temSequenciaConsecutiva(c.dias[userId], 3) && darConquista(c, userId, 'seq_3dias')) novas.push('seq_3dias');
+        const d1 = new Date(Date.now() - 86400000).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+        const d2 = new Date(Date.now() - 2 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+        if (c.dias[userId].includes(d1) && c.dias[userId].includes(d2) && darConquista(c, userId, 'seq_3dias')) novas.push('seq_3dias');
     }
 
-    if (mudou || novas.length > 0) {
-        salvarConquistas(c, false);
+    // Turnos do dia (Gameplay de CLT: manha 6-11, tarde 12-17, noite 18-23)
+    if (!c.turnosDia) c.turnosDia = {};
+    if (!c.turnosDia[userId] || c.turnosDia[userId].dia !== hoje) c.turnosDia[userId] = { dia: hoje, turnos: [] };
+    const turno = horaAtual >= 6 && horaAtual < 12 ? 'm' : (horaAtual >= 12 && horaAtual < 18 ? 't' : (horaAtual >= 18 ? 'n' : ''));
+    if (turno && !c.turnosDia[userId].turnos.includes(turno)) {
+        c.turnosDia[userId].turnos.push(turno);
+        if (c.turnosDia[userId].turnos.length >= 3 && darConquista(c, userId, 'gameplay_clt')) novas.push('gameplay_clt');
     }
+
+    if (extras.autorRespondido && extras.remetenteId && extras.autorRespondido !== extras.remetenteId) {
+        if (!c.repliesDia) c.repliesDia = {};
+        const aut = extras.autorRespondido;
+        if (!c.repliesDia[aut] || c.repliesDia[aut].dia !== hoje) c.repliesDia[aut] = { dia: hoje, quem: [] };
+        if (!c.repliesDia[aut].quem.includes(extras.remetenteId)) {
+            c.repliesDia[aut].quem.push(extras.remetenteId);
+            if (c.repliesDia[aut].quem.length >= 10 && darConquista(c, aut, 'endoidou_prof')) {
+                extras.novasAutor = ['endoidou_prof'];
+            }
+        }
+    }
+
+    salvarConquistas(c, false);
     return novas;
 }
-
 function verificarConquistasRanking() {
     const rk = lerRanking();
     const lista = Object.values(rk.usuarios || {}).sort((a, b) => b.mensagens - a.mensagens);
@@ -722,15 +812,7 @@ async function aplicarAdvertencia(chatId, alvoId, motivo, chatResposta = null, q
         motivos: motivosAcumulados
     };
 
-    try {
-        const c = lerConquistas();
-        let mudouC = darConquista(c, alvoId, 'adv');
-        if (totalAdv === 2 && darConquista(c, alvoId, 'sobrevivente')) {
-            mudouC = true;
-            await notificarNovasConquistas(responderEm, alvoId, ['sobrevivente']);
-        }
-        if (mudouC) salvarConquistas(c, false);
-    } catch (e) {}
+    // Conquistas adv e sobrevivente desativadas (legado mantido para quem ja pegou)
 
     const rotulo = formatarRotuloSemMarcacao(alvoNorm, nomeSalvo, todosIds);
 
@@ -1413,28 +1495,23 @@ const schedulerInterval = setInterval(async () => {
                     if (u.mensagens > 0 && darConquista(cSeg, u.id, 'top3')) entregues.push({ id: u.id, conq: 'top3' });
                 });
 
-                const listaXpSeg = listaRankingSemanal(lerRanking);
-                if (listaXpSeg[0] && listaXpSeg[0].mensagens > 0) {
-                    if (darConquista(cSeg, listaXpSeg[0].id, 'top1')) entregues.push({ id: listaXpSeg[0].id, conq: 'top1' });
+                if (listaMsgsSeg[10] && listaMsgsSeg[10].mensagens > 0) {
+                    if (darConquista(cSeg, listaMsgsSeg[10].id, 'na_trave')) entregues.push({ id: listaMsgsSeg[10].id, conq: 'na_trave' });
                 }
-                listaXpSeg.slice(0, 3).forEach(u => {
-                    if (u.mensagens > 0 && darConquista(cSeg, u.id, 'top3')) entregues.push({ id: u.id, conq: 'top3' });
-                });
-                if (entregues.length > 0) salvarConquistas(cSeg, true);
-
-                const avSem = fecharSemana(lerRanking, true);
                 rkSeg.usuarios = {};
+                rkSeg.madrugada = {};
+                rkSeg.repliesRecebidos = {};
+                rkSeg.posicoesAnteriores = {};
+                rkSeg.bountyLiderId = '';
                 rkSeg.rankingsFechados = false;
                 rkSeg.ultimaSegundaResetada = dataSeg;
                 salvarRanking(rkSeg, true);
-
                 if (chatSeg && sockGlobal) {
-                    if (avSem) await enviarSeguro(chatSeg, avSem);
                     for (const item of entregues) {
                         await notificarNovasConquistas(chatSeg, item.id, [item.conq]);
                     }
                     await enviarSeguro(chatSeg, {
-                        text: '🔄 *SEGUNDA-FEIRA: RANKINGS RESETADOS!*\n\nO ranking de mensagens e o ranking semanal de XP foram zerados para a nova semana (e estão abertos!).'
+                        text: '🔄 *SEGUNDA-FEIRA: RANKING SEMANAL RESETADO!*\n\nAs conquistas da semana (Top 1, Top 3 e 🥅 Na Trave!) foram entregues e o ranking de mensagens recomeçou do zero!'
                     });
                 }
                 registrarLog('RANKING', `Reset automatico de segunda-feira executado (${dataSeg})`);
@@ -1487,13 +1564,13 @@ const schedulerInterval = setInterval(async () => {
         try {
             const usuarios = Object.values(rk.usuarios || {});
             if (usuarios.length > 0) {
-                const lSemA = listaRankingSemanal(lerRanking);
-                const uSemA = lSemA.length > 0;
-                const buffer = gerarImagemRanking(uSemA ? lSemA : usuarios, (uSemA ? 'Semana XP • ' : 'Atualizado ') + horaFormatada);
+                const listaComDelta = prepararListaRankingComDeltas(rk, true);
+                const buffer = gerarImagemRanking(listaComDelta, `Atualizado ${horaFormatada}`);
+                const legendaComp = gerarLegendaCompetitiva(listaComDelta);
                 await enviarSeguro(rk.grupoId, {
                     image: buffer,
                     mimetype: 'image/png',
-                    caption: `📊 *RANKING DE ATIVIDADE (${horaFormatada})*\n_Top 10 mais ativos do grupo_`
+                    caption: `📊 *RANKING DE ATIVIDADE (${horaFormatada})*\n${legendaComp}`
                 });
             } else {
                 const payload = gerarMensagemRanking(rk, `(${horaFormatada})`);
@@ -2388,6 +2465,49 @@ async function iniciarBot() {
             });
             return;
         }
+        if (ehGrupo && (cmd === '!pos' || cmd === '!meurank' || cmd === '!minhaposicao')) {
+            const aP = Date.now(), kP = `${chatId}_${participanteId}_pos`;
+            if (!autorizado && aP - (cooldownPublico.get(kP) || 0) < 10000) return;
+            cooldownPublico.set(kP, aP);
+            const rkP = lerRanking();
+            const listaP = Object.values(rkP.usuarios || {}).filter(u => (u.mensagens || 0) > 0).sort((a, b) => b.mensagens - a.mensagens);
+            const idxP = listaP.findIndex(u => normalizarJid(u.id) === normalizarJid(participanteId));
+            if (idxP === -1) {
+                await enviarSeguro(chatId, { text: `📊 *${nomeContato}*, você ainda não pontuou no ranking desta semana.` });
+                return;
+            }
+            const euP = listaP[idxP];
+            const faltamAcima = idxP > 0 ? Math.max(1, listaP[idxP - 1].mensagens - euP.mensagens + 1) : 0;
+            const faltamTop10 = idxP >= 10 && listaP[9] ? Math.max(1, listaP[9].mensagens - euP.mensagens + 1) : 0;
+            const faltamTop3 = idxP >= 3 && listaP[2] ? Math.max(1, listaP[2].mensagens - euP.mensagens + 1) : 0;
+            const ofP = rkP.ofensivas?.[normalizarJid(participanteId)]?.dias || 0;
+            let msgPos = `📊 *${euP.nome}* está em *${idxP + 1}º lugar* de ${listaP.length} (*${euP.mensagens} msgs*${ofP ? ` • 🔥 ${ofP}d seguidos` : ''})`;
+            if (idxP === 0) msgPos += `\n👑 Você é o *Líder atual*!${rkP.bountyLiderId === euP.id ? ' (Recompensa na cabeça: +25 msgs)' : ''}`;
+            else {
+                msgPos += `\n• Faltam *${faltamAcima} msgs* para passar o ${idxP}º (*${listaP[idxP - 1].nome}*)`;
+                if (faltamTop10 > 0) msgPos += `\n• Faltam *${faltamTop10} msgs* pro Top 10`;
+                if (faltamTop3 > 0) msgPos += `\n• Faltam *${faltamTop3} msgs* pro Top 3 (3x no sorteio)`;
+            }
+            await enviarSeguro(chatId, { text: msgPos });
+            return;
+        }
+
+        if (ehGrupo && (cmd === '!placares' || cmd === '!subrankings')) {
+            const aPl = Date.now(), kPl = `${chatId}_placares`;
+            if (!autorizado && aPl - (cooldownPublico.get(kPl) || 0) < 15000) return;
+            cooldownPublico.set(kPl, aPl);
+            const rkPl = lerRanking();
+            const nomeDe = (id) => rkPl.usuarios?.[id]?.nome || obterNomeUsuario(id) || mascararNumero(id);
+            const topMad = Object.entries(rkPl.madrugada || {}).filter(([, q]) => q > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
+            const topRep = Object.entries(rkPl.repliesRecebidos || {}).filter(([, q]) => q > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
+            const topOf = Object.entries(rkPl.ofensivas || {}).filter(([, o]) => (o?.dias || 0) > 0).sort((a, b) => b[1].dias - a[1].dias).slice(0, 5);
+            const fmt = (arr, suf) => arr.length ? arr.map(([id, v], i) => `${i + 1}. ${nomeDe(id)} — *${typeof v === 'object' ? v.dias : v}* ${suf}`).join('\n') : '_Ninguém ainda_';
+            await enviarSeguro(chatId, {
+                text: `🏆 *SUB-RANKINGS DOS GURI* 🏆\n\n🌙 *REI DA MADRUGADA (00h–05h)*\n${fmt(topMad, 'msgs')}\n\n💬 *MAIS RESPONDIDOS (Replies)*\n${fmt(topRep, 'respostas')}\n\n🔥 *MAIOR OFENSIVA (Dias Seguidos)*\n${fmt(topOf, 'dia(s)')}`
+            });
+            return;
+        }
+
         if (ehGrupo && (cmd === '!xp' || cmd.startsWith('!xp ') || cmd === '!patente' || cmd.startsWith('!patente '))) {
             const aX = Date.now(), kX = chatId + '_' + participanteId + '_xp';
             if (!autorizado && aX - (cooldownPublico.get(kX) || 0) < 8000) return;
@@ -2395,14 +2515,14 @@ async function iniciarBot() {
             const ctxX = extrairContextInfo(msg);
             const rawAlvoX = (ctxX && ctxX.mentionedJid && ctxX.mentionedJid[0]) || (ctxX && ctxX.participant) || participanteId;
  const alvoX = await resolverJidReal(sock, chatId, rawAlvoX);
-            await enviarSeguro(chatId, { text: formatarXpUsuario(alvoX, alvoX === participanteId ? nomeContato : '', lerRanking), mentions: [alvoX] });
+            await enviarSeguro(chatId, { text: 'ℹ️ O sistema de XP foi desativado — agora tudo vale no *Ranking de Mensagens*! Use *!ranking*, *!pos* ou *!placares*.' });
             return;
         }
         if (ehGrupo && (cmd === '!campeoes' || cmd === '!hall' || cmd === '!halldafama')) {
             const aH = Date.now(), kH = chatId + '_hall';
             if (!autorizado && aH - (cooldownPublico.get(kH) || 0) < 12000) return;
             cooldownPublico.set(kH, aH);
-            await enviarSeguro(chatId, { text: formatarHall() });
+            await enviarSeguro(chatId, { text: 'ℹ️ O sistema de XP/Hall foi desativado — acompanhe o *Ranking de Mensagens* com *!ranking*, *!pos* e *!placares*!' });
             return;
         }
         if (ehGrupo && autorizado && (cmd === '!iniciarsemana' || cmd === '!novasemana')) {
@@ -2461,7 +2581,7 @@ async function iniciarBot() {
                     }
                     return `${i + 1}. ${k.nome} — ${k.desc}${k.secreta ? ' _(secreta)_' : ''}`;
                 }).join('\n');
-                await enviarSeguro(chatId, { text: `🏆 *CONQUISTAS DISPONÍVEIS* (${CONQUISTAS.length})\n\n${linhas}\n\n_Use !conquistas para ver as suas._` });
+                await enviarSeguro(chatId, { text: `🏆 *CONQUISTAS DISPONÍVEIS* (${CONQUISTAS.filter(k => !k.desativada).length})\n\n${linhas}\n\n_Use !conquistas para ver as suas._` });
                 return;
             }
 
@@ -2515,7 +2635,7 @@ async function iniciarBot() {
                 const linhas = [];
                 linhas.push(`💬 Mensagens: *${msgs}* (Gurizinho: 100, Guri: 500, Gurizão: 1000, Tagarela: 2000)`);
                 linhas.push(`📅 Dias ativos: *${dias}* (Sequência: 3 dias seguidos, Fiel: 7 dias)`);
-                linhas.push(`🏆 Conquistas: *${jaTem.length}/${CONQUISTAS.length}*`);
+                linhas.push(`🏆 Conquistas: *${jaTem.length}/${CONQUISTAS.filter(k => !k.desativada).length}*`);
                 await enviarSeguro(chatId, { text: `📈 *PROGRESSO DE ${nome}*\n\n${linhas.join('\n')}`, mentions: alvoId === participanteId ? [] : [alvoId] });
                 return;
             }
@@ -2541,7 +2661,7 @@ async function iniciarBot() {
                 return def ? `• ${def.nome}${def.secreta ? ' 🤫' : ''}` : `• ${id}`;
             }).join('\n');
             await enviarSeguro(chatId, {
-                text: `🏆 *CONQUISTAS DE ${nomeAlvo}* (${reg.conquistas.length}/${CONQUISTAS.length})\n\n${linhas}`,
+                text: `🏆 *CONQUISTAS DE ${nomeAlvo}* (${reg.conquistas.length}/${CONQUISTAS.filter(k => !k.desativada).length})\n\n${linhas}`,
                 mentions: alvoId === participanteId ? [] : [alvoId]
             });
             return;
@@ -3425,7 +3545,8 @@ async function iniciarBot() {
                 const buscaDc = (partesDc.join(' ') || '').toLowerCase().trim();
 
                 if (!rawAlvoDc || !buscaDc) {
-                    const listaIds = CONQUISTAS.map((k, i) => `${i + 1}. *${k.id}* — ${k.nome}`).join('\n');
+                    const listaConqAtivas = CONQUISTAS.filter(k => !k.desativada);
+                    const listaIds = listaConqAtivas.map((k, i) => `${i + 1}. *${k.id}* — ${k.nome}`).join('\n');
                     await enviarSeguro(destino, {
                         text: `🏆 *DAR CONQUISTA MANUAL*\nUse: *!darconquista @pessoa <id_ou_numero>* _(ou responda a msg)_\n\n${listaIds}`
                     });
@@ -3434,10 +3555,11 @@ async function iniciarBot() {
 
                 let conqAchada = null;
                 const numIdx = parseInt(buscaDc, 10);
-                if (!isNaN(numIdx) && String(numIdx) === buscaDc && CONQUISTAS[numIdx - 1]) {
-                    conqAchada = CONQUISTAS[numIdx - 1];
+                const ativasDc = CONQUISTAS.filter(k => !k.desativada);
+                if (!isNaN(numIdx) && String(numIdx) === buscaDc && ativasDc[numIdx - 1]) {
+                    conqAchada = ativasDc[numIdx - 1];
                 } else {
-                    conqAchada = CONQUISTAS.find(k => k.id.toLowerCase() === buscaDc || k.nome.toLowerCase().includes(buscaDc));
+                    conqAchada = ativasDc.find(k => k.id.toLowerCase() === buscaDc || k.nome.toLowerCase().includes(buscaDc));
                 }
 
                 if (!conqAchada) {
@@ -3739,6 +3861,35 @@ async function iniciarBot() {
                     return;
                 }
 
+                if (cmd === '!horarelampago' || cmd.startsWith('!horarelampago ')) {
+                    const rkHr = lerRanking();
+                    if (rkHr.rankingsFechados) {
+                        await enviarSeguro(chatId, { text: '⚠️ Os rankings estão fechados! Use *!abrirrankings* primeiro.' });
+                        return;
+                    }
+                    const minsHr = Math.max(1, Math.min(60, parseInt(cmd.trim().split(/\s+/)[1], 10) || 10));
+                    const dHr = lerDados();
+                    if (timerRelampago) { clearTimeout(timerRelampago); timerRelampago = null; }
+                    relampagoGanhos.clear();
+                    relampagoSpammers.clear();
+                    spamTracker.clear();
+                    dHr.relampagoAte = Date.now() + minsHr * 60 * 1000;
+                    dHr.relampagoGrupoId = chatId;
+                    salvarDados(dHr, true);
+                    timerRelampago = setTimeout(() => { finalizarHoraRelampago(false).catch(() => {}); }, minsHr * 60 * 1000);
+                    if (timerRelampago.unref) timerRelampago.unref();
+                    await enviarSeguro(chatId, {
+                        text: `⚡ *HORA RELÂMPAGO ATIVADA POR ${minsHr} MINUTOS!* ⚡\n\n• Qualquer mensagem normal (texto, legenda ou reply) vale *2x mensagens* no ranking!\n• 🚨 *Anti-Spammer ligado:* quem spammar perde tudo o que ganhou na rodada!`
+                    });
+                    return;
+                }
+
+                if (cmd === '!fecharrelampago' || cmd === '!pararrelampago') {
+                    const fechouHr = await finalizarHoraRelampago(true);
+                    if (!fechouHr) await enviarSeguro(chatId, { text: 'ℹ️ A Hora Relâmpago não está ativa.' });
+                    return;
+                }
+
                 if (cmd.startsWith('!horadourada')) {
                     const dados = lerDados();
                     const mins = Math.max(1, Math.min(360, parseInt(cmd.split(/\s+/)[1], 10) || 30));
@@ -3830,23 +3981,171 @@ async function iniciarBot() {
                     (noUltimoAto && (ehFigurinha || conteudoMsg?.imageMessage || conteudoMsg?.videoMessage || conteudoMsg?.audioMessage || conteudoMsg?.documentMessage))
                 )
             );
+            const naRelampago = Boolean(dados.relampagoAte && Date.now() < dados.relampagoAte && (!dados.relampagoGrupoId || dados.relampagoGrupoId === chatId));
+            const noModoResenha = Boolean(dados.modoResenhaAte && Date.now() < dados.modoResenhaAte);
             const rk = lerRanking();
             const chatContaNoRanking = (rk.grupoId === chatId) || noUltimoAto;
+
             if (!rk.rankingsFechados && chatContaNoRanking && ehMensagemRanking) {
+                const agoraMsC = Date.now();
+                const partNormC = normalizarJid(participanteId);
                 if (!rk.usuarios[participanteId]) {
                     rk.usuarios[participanteId] = { id: participanteId, nome: nomeContato, mensagens: 0 };
                 }
-                rk.usuarios[participanteId].mensagens += pontosRk;
-                try { registrarXpMsg(chatId, participanteId, nomeContato, extrairMensagemBase(msg), (naHoraDourada || noUltimoAto), lerRanking, noUltimoAto); } catch (e) { registrarLog('ERRO', 'XP: ' + e.message); }
                 rk.usuarios[participanteId].nome = nomeContato || rk.usuarios[participanteId].nome;
-                salvarRanking(rk, false);
 
-                try {
-                    const { hora } = obterHoraSPPartes();
-                    const novas = verificarConquistasMensagem(participanteId, nomeContato, rk.usuarios[participanteId].mensagens, hora);
-                    await notificarNovasConquistas(chatId, participanteId, novas);
-                } catch (e) {
-                    registrarLog('ERRO', `Conquistas: ${e.message}`);
+                // Snapshot Top 3 antes desta mensagem (para alerta de ultrapassagem & Bounty)
+                const top3Antes = Object.values(rk.usuarios)
+                    .filter(u => (u.mensagens || 0) > 0)
+                    .sort((a, b) => b.mensagens - a.mensagens)
+                    .slice(0, 3);
+                const liderAntes = top3Antes[0];
+                if (liderAntes && liderAntes.mensagens >= 30 && !rk.bountyLiderId) {
+                    rk.bountyLiderId = liderAntes.id;
+                }
+
+                // Detector de Spammer durante Hora Relampago
+                let bloqueadoSpammer = false;
+                if (naRelampago && !noUltimoAto) {
+                    if (relampagoSpammers.has(partNormC)) {
+                        bloqueadoSpammer = true;
+                    } else {
+                        const tr = spamTracker.get(partNormC) || { ts: [], ultTexto: '', rep: 0 };
+                        tr.ts = tr.ts.filter(t => agoraMsC - t <= 6000);
+                        tr.ts.push(agoraMsC);
+                        const txtLow = texto.toLowerCase().trim();
+                        if (txtLow && txtLow === tr.ultTexto) tr.rep++;
+                        else { tr.ultTexto = txtLow; tr.rep = 1; }
+                        spamTracker.set(partNormC, tr);
+
+                        const lixoTeclado = /(.)\1{7,}/.test(txtLow);
+                        if (tr.ts.length >= 5 || tr.rep >= 3 || lixoTeclado) {
+                            bloqueadoSpammer = true;
+                            relampagoSpammers.add(partNormC);
+                            const ganhoRodada = relampagoGanhos.get(partNormC) || 0;
+                            if (ganhoRodada > 0) {
+                                rk.usuarios[participanteId].mensagens = Math.max(0, (rk.usuarios[participanteId].mensagens || 0) - ganhoRodada);
+                                relampagoGanhos.set(partNormC, 0);
+                            }
+                            await enviarSeguro(chatId, {
+                                text: `🚨 *SPAMMER DETECTADO NA HORA RELÂMPAGO!*\n*${nomeContato}* tentou farmar no spam e perdeu *${ganhoRodada} msg(s)* contabilizadas nesta rodada!`
+                            });
+                        }
+                    }
+                }
+
+                if (!bloqueadoSpammer) {
+                    const multAtivo = (naHoraDourada || noUltimoAto || naRelampago || noModoResenha) ? 2 : 1;
+                    rk.usuarios[participanteId].mensagens += multAtivo;
+                    if (naRelampago) {
+                        relampagoGanhos.set(partNormC, (relampagoGanhos.get(partNormC) || 0) + multAtivo);
+                    }
+
+                    // Madrugada (00h-05h) e Ofensiva em dias seguidos (sem XP!)
+                    const { hora, dataStr: hojeStr } = obterHoraSPPartes();
+                    if (hora >= 0 && hora < 5) {
+                        if (!rk.madrugada) rk.madrugada = {};
+                        rk.madrugada[partNormC] = (rk.madrugada[partNormC] || 0) + 1;
+                    }
+                    if (!rk.ofensivas) rk.ofensivas = {};
+                    const ofU = rk.ofensivas[partNormC] || { dias: 0, ultimoDia: '' };
+                    if (ofU.ultimoDia !== hojeStr) {
+                        const ontemStr = new Date(Date.now() - 86400000).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+                        ofU.dias = (ofU.ultimoDia === ontemStr) ? (ofU.dias || 0) + 1 : 1;
+                        ofU.ultimoDia = hojeStr;
+                        rk.ofensivas[partNormC] = ofU;
+                    }
+
+                    // Bonus de Reply (+1 msg para quem recebeu resposta real, anti-farm 30s)
+                    let autorRespReal = '';
+                    try {
+                        const ctxRep = extrairContextInfo(msg);
+                        const rawAutor = ctxRep?.participant;
+                        if (rawAutor) {
+                            const resAutor = await resolverJidReal(sock, chatId, rawAutor).catch(() => rawAutor);
+                            const normAutor = normalizarJid(resAutor);
+                            if (normAutor && normAutor !== partNormC) {
+                                autorRespReal = normAutor;
+                                const kPar = `${partNormC}_${normAutor}`;
+                                if (agoraMsC - (cooldownReplyPar.get(kPar) || 0) >= 30000) {
+                                    cooldownReplyPar.set(kPar, agoraMsC);
+                                    const chaveAut = Object.keys(rk.usuarios).find(k => normalizarJid(k) === normAutor) || normAutor;
+                                    if (rk.usuarios[chaveAut]) {
+                                        rk.usuarios[chaveAut].mensagens += 1;
+                                        if (!rk.repliesRecebidos) rk.repliesRecebidos = {};
+                                        rk.repliesRecebidos[normAutor] = (rk.repliesRecebidos[normAutor] || 0) + 1;
+                                    }
+                                }
+                            }
+                        }
+                    } catch (_) {}
+
+                    // Detector de Modo Resenha (4+ pessoas diferentes em 2 min -> 5 min de 2x!)
+                    if (rk.grupoId === chatId && !noModoResenha && !noUltimoAto && !naRelampago && (agoraMsC - estadoResenha.ultimoFim >= 20 * 60 * 1000)) {
+                        estadoResenha.falantes.set(partNormC, agoraMsC);
+                        for (const [uidR, tR] of estadoResenha.falantes.entries()) {
+                            if (agoraMsC - tR > 120000) estadoResenha.falantes.delete(uidR);
+                        }
+                        if (estadoResenha.falantes.size >= 4) {
+                            estadoResenha.falantes.clear();
+                            estadoResenha.ultimoFim = agoraMsC + 5 * 60 * 1000;
+                            dados.modoResenhaAte = agoraMsC + 5 * 60 * 1000;
+                            salvarDados(dados, true);
+                            await enviarSeguro(chatId, {
+                                text: '🔥💬 *MODO RESENHA ATIVADO (5 MINUTOS)!*\nA galera entrou no papo — todas as mensagens reais valem *2x no ranking* agora!'
+                            });
+                        }
+                    }
+
+                    // Checa Caca ao Lider (Bounty) + Alerta de Ultrapassagem Top 3
+                    const top3Depois = Object.values(rk.usuarios)
+                        .filter(u => (u.mensagens || 0) > 0)
+                        .sort((a, b) => b.mensagens - a.mensagens)
+                        .slice(0, 3);
+
+                    if (top3Depois[0] && liderAntes && top3Depois[0].id !== liderAntes.id && liderAntes.mensagens >= 15) {
+                        if (rk.bountyLiderId && rk.bountyLiderId !== top3Depois[0].id) {
+                            top3Depois[0].mensagens += 25;
+                            rk.bountyLiderId = top3Depois[0].id;
+                            try {
+                                const cB = lerConquistas();
+                                if (darConquista(cB, top3Depois[0].id, 'derrubou_rei')) {
+                                    salvarConquistas(cB, false);
+                                    await notificarNovasConquistas(chatId, top3Depois[0].id, ['derrubou_rei']);
+                                }
+                            } catch (_) {}
+                            await enviarSeguro(chatId, {
+                                text: `👑 *DERRUBOU O REI!* *${top3Depois[0].nome}* ultrapassou *${liderAntes.nome}*, assumiu o 1º lugar e faturou *+25 msgs de Bounty*!`
+                            });
+                        } else if (agoraMsC - (cooldownUltrapassagem.get('pos1') || 0) >= 180000) {
+                            cooldownUltrapassagem.set('pos1', agoraMsC);
+                            await enviarSeguro(chatId, { text: `👑 *ULTRAPASSAGEM!* *${top3Depois[0].nome}* tomou o *1º lugar* de *${liderAntes.nome}*!` });
+                        }
+                    } else {
+                        for (let pIdx = 1; pIdx <= 2; pIdx++) {
+                            const ant = top3Antes[pIdx], dep = top3Depois[pIdx];
+                            if (ant && dep && dep.id !== ant.id && ant.mensagens >= 15 && dep.id === participanteId) {
+                                const kUl = `pos${pIdx + 1}`;
+                                if (agoraMsC - (cooldownUltrapassagem.get(kUl) || 0) >= 180000) {
+                                    cooldownUltrapassagem.set(kUl, agoraMsC);
+                                    await enviarSeguro(chatId, { text: `⚡ *${dep.nome}* tomou o *${pIdx + 1}º lugar* de *${ant.nome}*!` });
+                                }
+                            }
+                        }
+                    }
+
+                    salvarRanking(rk, false);
+
+                    try {
+                        const extrasConq = { autorRespondido: autorRespReal, remetenteId: partNormC, novasAutor: [] };
+                        const novas = verificarConquistasMensagem(participanteId, nomeContato, rk.usuarios[participanteId].mensagens, hora, extrasConq);
+                        await notificarNovasConquistas(chatId, participanteId, novas);
+                        if (extrasConq.novasAutor.length > 0 && autorRespReal) {
+                            await notificarNovasConquistas(chatId, autorRespReal, extrasConq.novasAutor);
+                        }
+                    } catch (e) {
+                        registrarLog('ERRO', `Conquistas: ${e.message}`);
+                    }
                 }
             }
 
