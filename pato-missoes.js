@@ -73,22 +73,26 @@ export function salvarPatoMissoes(db) {
 }
 
 function sortear4MissoesDoDia() {
-    const faceis = CATALOGO_MISSOES.filter(m => m.dif === 'facil');
-    const medias = CATALOGO_MISSOES.filter(m => m.dif === 'media');
-    const dificeis = CATALOGO_MISSOES.filter(m => m.dif === 'dificil');
-
-    const pick = (arr, qtd) => {
+    const tiposUsados = new Set();
+    const pickUnico = (arr, qtd) => {
         const copia = [...arr];
         const res = [];
         while (res.length < qtd && copia.length > 0) {
             const idx = crypto.randomInt(0, copia.length);
-            res.push(copia.splice(idx, 1)[0]);
+            const cand = copia.splice(idx, 1)[0];
+            if (!tiposUsados.has(cand.tipo)) {
+                tiposUsados.add(cand.tipo);
+                res.push(cand);
+            }
         }
         return res;
     };
 
-    // 2 fáceis + 1 média + 1 difícil = 4 missões bem equilibradas e possíveis
-    const escolhidas = [...pick(faceis, 2), ...pick(medias, 1), ...pick(dificeis, 1)];
+    const faceis = CATALOGO_MISSOES.filter(m => m.dif === 'facil');
+    const medias = CATALOGO_MISSOES.filter(m => m.dif === 'media');
+    const dificeis = CATALOGO_MISSOES.filter(m => m.dif === 'dificil');
+
+    const escolhidas = [...pickUnico(faceis, 2), ...pickUnico(medias, 1), ...pickUnico(dificeis, 1)];
     return escolhidas.map(m => ({
         id: m.id,
         emoji: m.emoji,

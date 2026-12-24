@@ -529,7 +529,6 @@ export function temSequenciaConsecutiva(diasArray, tamanho = 3) {
 }
 
 function verificarConquistasMensagem(userId, nome, totalMsgs, horaAtual, extras = {}) {
-    registrarProgressoMissao(participanteId, '', { fig: 1 });
             const c = lerConquistas();
     if (!c.usuarios[userId]) c.usuarios[userId] = { conquistas: [] };
     c.usuarios[userId].nome = nome || c.usuarios[userId].nome || 'Participante';
@@ -1719,6 +1718,7 @@ async function processarPedidoFigurinha(msg, chatId, participanteId, comSom = fa
 
         try {
             const c = lerConquistas();
+            registrarProgressoMissao(participanteId, '', { fig: 1 });
             if (darConquista(c, participanteId, 'artista_fig')) {
                 salvarConquistas(c, false);
                 await notificarNovasConquistas(chatId, participanteId, ['artista_fig']);
