@@ -12,6 +12,7 @@ import 'dotenv/config';
 import { registrarMensagem, gerarInsights, flushAnalytics, obterUltimaAtividadePorChat } from './analytics.js';
 import { resolverJidReal } from './jid.js';
 import { executarPerfil } from './perfil.js';
+import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, processarComandosEconomia } from './economia.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
 import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp, resetarXpUsuario } from './xp.js';
 import { executarDesaparecido } from './desaparecido.js';
@@ -4347,8 +4348,10 @@ async function iniciarBot() {
                 }
 
                 if (!bloqueadoSpammer) {
-                    const multAtivo = (naHoraDourada || noUltimoAto || naRelampago || noModoResenha) ? 2 : 1;
+                    const temBoostPessoal = usuarioTemBoost2xAtivo(participanteId);
+                    const multAtivo = (naHoraDourada || noUltimoAto || naRelampago || noModoResenha || temBoostPessoal) ? 2 : 1;
                     rk.usuarios[participanteId].mensagens += multAtivo;
+                    registrarMensagemGuriCoin(participanteId, nomeContato);
                     if (!rk.historico) rk.historico = {};
                     rk.historico[participanteId] = Math.max(rk.historico[participanteId] || 0, rk.usuarios[participanteId].mensagens - multAtivo) + multAtivo;
                     if (naRelampago) {

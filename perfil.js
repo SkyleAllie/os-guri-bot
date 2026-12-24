@@ -276,6 +276,11 @@ export function gerarCardPerfil(st) {
     ctx.fillStyle = '#e2e8f0';
     ctx.font = 'bold 14px sans-serif';
     ctx.fillText('Total acumulado: ' + st.msgsTotal + ' msgs', 252, 246);
+    if (st.tagVip) {
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = 'bold 14px sans-serif';
+        ctx.fillText('🏷️ ' + st.tagVip, 252, 266);
+    }
     ctx.textAlign = 'right';
     ctx.fillStyle = st.ofensiva >= 3 ? '#fbbf24' : '#e2e8f0';
     ctx.fillText('Ofensiva: ' + st.ofensiva + ' dia(s)', 826, 246);
@@ -390,6 +395,7 @@ export async function executarPerfil(msg, chatId, partId, deps) {
 
     const listaS = deps.calcularParticipantesComPeso(dados);
     const regS = listaS.find(p => p.id === alvo);
+    const tagVip = typeof deps.obterTagUsuarioEco === 'function' ? deps.obterTagUsuarioEco(alvo) : '';
     const sorteioTexto = regS
         ? 'Sorteio: Inscrito (' + regS.peso + 'x tickets • ' + regS.mensagens + ' msgs na rodada)'
         : 'Sorteio: Nao inscrito no ciclo atual';
@@ -402,7 +408,7 @@ export async function executarPerfil(msg, chatId, partId, deps) {
             nome: info.nome, posRk, lvl,
             patenteNome: pat.atual.nome,
             proxNome: pat.proxima ? pat.proxima.nome : '',
-            msgsTotal, ofensiva, progresso, barLabel,
+            msgsTotal, ofensiva, progresso, barLabel, tagVip,
             mensagens: msgsSemana,
             diasAtivos, advs, conqIds,
             maxConq: Math.max(maxConqAtivas, conqIds.length),

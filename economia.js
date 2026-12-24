@@ -1,0 +1,586 @@
+import fs from 'fs';
+
+const ARQ_ECONOMIA = './economia.json';
+
+export const ITENS_LOJA = [
+    // --- ITENS FUNCIONAIS ---
+    {
+        id: 1,
+        chave: 'boost_2x',
+        categoria: 'funcional',
+        emoji: '⚡',
+        nome: 'Boost 2x Mensagens (30 min)',
+        preco: 60,
+        desc: 'Dobra suas mensagens no ranking semanal por 30 minutos'
+    },
+    {
+        id: 2,
+        chave: 'escudo_roubo',
+        categoria: 'funcional',
+        emoji: '🛡️',
+        nome: 'Escudo Anti-Roubo (24h)',
+        preco: 45,
+        desc: 'Protege suas GuriCoins contra tentativas de roubo por 24 horas'
+    },
+    {
+        id: 3,
+        chave: 'tag_perfil',
+        categoria: 'funcional',
+        emoji: '🏷️',
+        nome: 'Título / Tag Personalizada no !perfil',
+        preco: 120,
+        desc: 'Libera !settag <texto> para exibir seu selo VIP no card do !perfil'
+    },
+
+    // --- ITENS COLECIONÁVEIS & RELÍQUIAS DOS GURI ---
+    {
+        id: 4,
+        chave: 'existe',
+        categoria: 'colecionavel',
+        emoji: '🌫️',
+        nome: 'existe.',
+        preco: 15,
+        desc: '(existe.)'
+    },
+    {
+        id: 5,
+        chave: 'fone_buscar',
+        categoria: 'colecionavel',
+        emoji: '🎧',
+        nome: 'Um fone de ouvido pra buscar',
+        preco: 35,
+        desc: '(beleza meu rei, só vou buscar o fone aqui na outra casa)'
+    },
+    {
+        id: 6,
+        chave: 'touca_fujinuma',
+        categoria: 'colecionavel',
+        emoji: '🧣',
+        nome: 'A touca do Fujinuma',
+        preco: 75,
+        desc: '(ta fedida pra caralho mas pelo menos da pra comprar)'
+    },
+    {
+        id: 7,
+        chave: 'lobo_estimacao',
+        categoria: 'colecionavel',
+        emoji: '🐺',
+        nome: 'Um lobo de estimação',
+        preco: 110,
+        desc: '(Não faz nada, mas fica te encarando suspeito na rodada)'
+    },
+    {
+        id: 8,
+        chave: 'tunel_mamar',
+        categoria: 'colecionavel',
+        emoji: '🕳️',
+        nome: 'Um túnel pra mamar',
+        preco: 150,
+        desc: '(Engenharia subterrânea de altíssimo nível)'
+    },
+    {
+        id: 9,
+        chave: 'cerebro_gabs',
+        categoria: 'colecionavel',
+        emoji: '🧠',
+        nome: 'O cérebro do Gabs',
+        preco: 200,
+        desc: '(MUITA INTELIGÊNCIA)'
+    },
+    {
+        id: 10,
+        chave: 'passagem_rondonia',
+        categoria: 'colecionavel',
+        emoji: '🚌',
+        nome: 'Uma passagem pra Rondônia',
+        preco: 260,
+        desc: '(Só de ida. Boa viagem, motorista)'
+    },
+    {
+        id: 11,
+        chave: '29_folguinhos',
+        categoria: 'colecionavel',
+        emoji: '🔥',
+        nome: '29 folguinhos',
+        preco: 320,
+        desc: '(29.)'
+    },
+    {
+        id: 12,
+        chave: 'mamada_core',
+        categoria: 'colecionavel',
+        emoji: '💋',
+        nome: 'Mamada do Core',
+        preco: 450,
+        desc: '(Item proibido em 14 países, disponível apenas para a elite)'
+    },
+    {
+        id: 13,
+        chave: 'o_jerry',
+        categoria: 'colecionavel',
+        emoji: '🐭',
+        nome: 'O Jerry',
+        preco: 600,
+        desc: '(Ele simplesmente é o Jerry. Respeite)'
+    },
+    {
+        id: 14,
+        chave: 'mae_razor',
+        categoria: 'colecionavel',
+        emoji: '👑',
+        nome: 'A mãe do Razor',
+        preco: 1000,
+        desc: '(era pra ser de graça mas nao pode)'
+    }
+];
+
+function hojeBrasilia() {
+    return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+}
+
+function ontemBrasilia() {
+    return new Date(Date.now() - 86400000).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+}
+
+export function lerEconomia() {
+    try {
+        if (!fs.existsSync(ARQ_ECONOMIA)) return { usuarios: {} };
+        const data = JSON.parse(fs.readFileSync(ARQ_ECONOMIA, 'utf8'));
+        if (!data || typeof data !== 'object') return { usuarios: {} };
+        if (!data.usuarios) data.usuarios = {};
+        return data;
+    } catch (_) {
+        return { usuarios: {} };
+    }
+}
+
+export function salvarEconomia(db) {
+    try {
+        fs.writeFileSync(ARQ_ECONOMIA, JSON.stringify(db, null, 2));
+    } catch (_) {}
+}
+
+export function garantirUsuarioEco(db, jid, nome = '') {
+    if (!db.usuarios[jid]) {
+        db.usuarios[jid] = {
+            id: jid,
+            nome: nome || 'Membro',
+            coins: 0,
+            totalGanho: 0,
+            msgsProgresso: 0,
+            ultimoMsgTs: 0,
+            ultimoDaily: '',
+            streakDaily: 0,
+            boost2xAte: 0,
+            escudoAte: 0,
+            tagDesbloqueada: false,
+            tagPersonalizada: '',
+            ultimoRouboTs: 0,
+            inventario: {}
+        };
+    }
+    const u = db.usuarios[jid];
+    if (nome && nome !== 'Membro') u.nome = nome;
+    if (!u.inventario) u.inventario = {};
+    if (typeof u.coins !== 'number') u.coins = 0;
+    if (typeof u.msgsProgresso !== 'number') u.msgsProgresso = 0;
+    return u;
+}
+
+/**
+ * Registra mensagem contabilizada (respeitando anti-flood de 5s) e dá 1 GuriCoin a cada 10 msgs silenciosamente.
+ */
+export function registrarMensagemGuriCoin(jid, nome = '') {
+    const db = lerEconomia();
+    const u = garantirUsuarioEco(db, jid, nome);
+    const agora = Date.now();
+    if (agora - (u.ultimoMsgTs || 0) < 5000) return false;
+    u.ultimoMsgTs = agora;
+    u.msgsProgresso = (u.msgsProgresso || 0) + 1;
+    if (u.msgsProgresso >= 10) {
+        const ganhas = Math.floor(u.msgsProgresso / 10);
+        u.msgsProgresso = u.msgsProgresso % 10;
+        u.coins += ganhas;
+        u.totalGanho = (u.totalGanho || 0) + ganhas;
+    }
+    salvarEconomia(db);
+    return true;
+}
+
+export function usuarioTemBoost2xAtivo(jid) {
+    const db = lerEconomia();
+    const u = db.usuarios?.[jid];
+    return Boolean(u && u.boost2xAte && Date.now() < u.boost2xAte);
+}
+
+export function obterTagUsuarioEco(jid) {
+    const db = lerEconomia();
+    const u = db.usuarios?.[jid];
+    if (u && u.tagDesbloqueada && u.tagPersonalizada) {
+        return String(u.tagPersonalizada).trim();
+    }
+    return '';
+}
+
+export function formatarTempoRestante(ms) {
+    const segs = Math.max(1, Math.ceil(ms / 1000));
+    const h = Math.floor(segs / 3600);
+    const m = Math.floor((segs % 3600) / 60);
+    const s = segs % 60;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
+}
+
+export async function processarComandosEconomia({
+    cmd, textoOriginal, chatId, participanteId, nomeContato, msg,
+    sock, enviarSeguro, extrairContextInfo, resolverJidReal, cooldownPublico, autorizado
+}) {
+    const partes = textoOriginal.trim().split(/\s+/);
+    const base = partes[0].toLowerCase();
+
+    const comandosEco = [
+        '!saldo', '!carteira', '!gc', '!coins', '!guricoins',
+        '!daily', '!diario',
+        '!ricacos', '!topcoins', '!topgc',
+        '!pix', '!transferir', '!pagar',
+        '!roubar', '!assaltar',
+        '!loja', '!shop', '!lojinha',
+        '!comprar', '!buy',
+        '!inventario', '!inv', '!mochila',
+        '!settag', '!tag', '!titulo'
+    ];
+    if (!comandosEco.includes(base)) return false;
+
+    const agora = Date.now();
+    const cdKey = `${chatId}_${participanteId}_eco`;
+    if (!autorizado && agora - (cooldownPublico.get(cdKey) || 0) < 3000) return true;
+    cooldownPublico.set(cdKey, agora);
+
+    const db = lerEconomia();
+    const eu = garantirUsuarioEco(db, participanteId, nomeContato);
+
+    // 1) !saldo / !carteira / !gc
+    if (['!saldo', '!carteira', '!gc', '!coins', '!guricoins'].includes(base)) {
+        const ctx = extrairContextInfo(msg);
+        const rawAlvo = ctx?.mentionedJid?.[0] || ctx?.participant || participanteId;
+        const alvoId = await resolverJidReal(sock, chatId, rawAlvo).catch(() => rawAlvo);
+        const alvo = garantirUsuarioEco(db, alvoId, alvoId === participanteId ? nomeContato : 'Membro');
+        salvarEconomia(db);
+
+        const ativos = [];
+        if (alvo.boost2xAte && agora < alvo.boost2xAte) {
+            ativos.push(`⚡ *Boost 2x:* ativo (${formatarTempoRestante(alvo.boost2xAte - agora)})`);
+        }
+        if (alvo.escudoAte && agora < alvo.escudoAte) {
+            ativos.push(`🛡️ *Escudo Anti-Roubo:* ativo (${formatarTempoRestante(alvo.escudoAte - agora)})`);
+        }
+        if (alvo.tagDesbloqueada) {
+            ativos.push(`🏷️ *Tag VIP:* ${alvo.tagPersonalizada ? `"${alvo.tagPersonalizada}"` : '_Liberada (use !settag <texto>)_'}`);
+        }
+
+        const totalItens = Object.values(alvo.inventario || {}).reduce((acc, q) => acc + Number(q || 0), 0);
+        const faltaMsgs = 10 - (alvo.msgsProgresso || 0);
+
+        let txt = `🪙 *CARTEIRA DE ${alvo.nome.toUpperCase()}*\n\n`;
+        txt += `💰 *Saldo:* *${alvo.coins} GuriCoins*\n`;
+        txt += `💬 *Próxima moeda:* faltam *${faltaMsgs} msg(s)* contabilizadas\n`;
+        txt += `🔥 *Streak Daily:* ${alvo.streakDaily || 0} dia(s)\n`;
+        txt += `🎒 *Coleção:* ${totalItens} item(ns) no !inventario\n`;
+        if (ativos.length > 0) {
+            txt += `\n✨ *Efeitos & Vantagens Ativas:*\n${ativos.join('\n')}\n`;
+        }
+        txt += `\n_Use !daily, !loja, !pix ou !ricacos._`;
+
+        await enviarSeguro(chatId, { text: txt });
+        return true;
+    }
+
+    // 2) !daily / !diario
+    if (['!daily', '!diario'].includes(base)) {
+        const hoje = hojeBrasilia();
+        if (eu.ultimoDaily === hoje) {
+            await enviarSeguro(chatId, {
+                text: `⏳ *@${participanteId.split('@')[0]}*, você já resgatou suas *GuriCoins* de hoje!\nVolte amanhã para continuar seu streak de *🔥 ${eu.streakDaily || 1} dia(s)*.`,
+                mentions: [participanteId]
+            });
+            return true;
+        }
+
+        const ontem = ontemBrasilia();
+        eu.streakDaily = (eu.ultimoDaily === ontem) ? (eu.streakDaily || 0) + 1 : 1;
+        eu.ultimoDaily = hoje;
+
+        const baseRecompensa = 15;
+        const bonusStreak = Math.min(15, Math.max(0, (eu.streakDaily - 1) * 2));
+        const totalGanho = baseRecompensa + bonusStreak;
+
+        eu.coins += totalGanho;
+        eu.totalGanho = (eu.totalGanho || 0) + totalGanho;
+        salvarEconomia(db);
+
+        await enviarSeguro(chatId, {
+            text: `🎁 *DAILY RESGATADO!* 🪙\n\n👤 *Membro:* @${participanteId.split('@')[0]}\n💵 *Base:* +${baseRecompensa} GuriCoins\n🔥 *Bônus Streak (${eu.streakDaily}d):* +${bonusStreak} GuriCoins\n━━━━━━━━━━━━━━━\n💰 *Total recebido:* *+${totalGanho} GuriCoins*\n🏦 *Saldo atual:* *${eu.coins} GuriCoins*`,
+            mentions: [participanteId]
+        });
+        return true;
+    }
+
+    // 3) !ricacos / !topcoins
+    if (['!ricacos', '!topcoins', '!topgc'].includes(base)) {
+        const lista = Object.values(db.usuarios || {})
+            .filter(u => (u.coins || 0) > 0)
+            .sort((a, b) => (b.coins || 0) - (a.coins || 0))
+            .slice(0, 10);
+
+        if (lista.length === 0) {
+            await enviarSeguro(chatId, { text: '🏦 *TOP RICAÇOS (GURICOINS)*\n\nNinguém tem GuriCoins ainda! Use *!daily* ou mande mensagens no grupo.' });
+            return true;
+        }
+
+        const medalhas = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
+        let txt = '🏦 *TOP 10 RICAÇOS — GURICOINS* 🪙\n\n';
+        lista.forEach((u, i) => {
+            const tag = (u.tagDesbloqueada && u.tagPersonalizada) ? ` [${u.tagPersonalizada}]` : '';
+            txt += `${medalhas[i]} *${u.nome}*${tag} — *${u.coins} GC*\n`;
+        });
+        txt += '\n_Ganhe 1 GC a cada 10 msgs contabilizadas ou no !daily._';
+        await enviarSeguro(chatId, { text: txt });
+        return true;
+    }
+
+    // 4) !pix @usuario <valor>
+    if (['!pix', '!transferir', '!pagar'].includes(base)) {
+        const ctx = extrairContextInfo(msg);
+        const rawAlvo = ctx?.mentionedJid?.[0] || ctx?.participant;
+        const valorStr = partes.find(p => /^\d+$/.test(p));
+        const valor = valorStr ? parseInt(valorStr, 10) : 0;
+
+        if (!rawAlvo || valor <= 0) {
+            await enviarSeguro(chatId, { text: '💸 *COMO FAZER PIX:*\nUse *!pix @usuario <valor>* (ou responda a mensagem da pessoa com *!pix <valor>*).' });
+            return true;
+        }
+
+        const alvoId = await resolverJidReal(sock, chatId, rawAlvo).catch(() => rawAlvo);
+        if (alvoId === participanteId) {
+            await enviarSeguro(chatId, { text: '🤔 Você não pode fazer Pix para si mesmo!' });
+            return true;
+        }
+        if (eu.coins < valor) {
+            await enviarSeguro(chatId, { text: `❌ Saldo insuficiente! Você tem *${eu.coins} GuriCoins*.` });
+            return true;
+        }
+
+        const alvo = garantirUsuarioEco(db, alvoId, 'Membro');
+        eu.coins -= valor;
+        alvo.coins += valor;
+        salvarEconomia(db);
+
+        await enviarSeguro(chatId, {
+            text: `💸 *PIX REALIZADO COM SUCESSO!* 🪙\n\n📤 *De:* @${participanteId.split('@')[0]}\n📥 *Para:* @${alvoId.split('@')[0]}\n💰 *Valor:* *${valor} GuriCoins*\n🏦 *Seu novo saldo:* *${eu.coins} GC*`,
+            mentions: [participanteId, alvoId]
+        });
+        return true;
+    }
+
+    // 5) !roubar @usuario (testa o Escudo Anti-Roubo!)
+    if (['!roubar', '!assaltar'].includes(base)) {
+        const ctx = extrairContextInfo(msg);
+        const rawAlvo = ctx?.mentionedJid?.[0] || ctx?.participant;
+        if (!rawAlvo) {
+            await enviarSeguro(chatId, { text: '🥷 Marque ou responda alguém para tentar roubar: *!roubar @usuario*' });
+            return true;
+        }
+        const alvoId = await resolverJidReal(sock, chatId, rawAlvo).catch(() => rawAlvo);
+        if (alvoId === participanteId) {
+            await enviarSeguro(chatId, { text: '🤡 Vai roubar a própria carteira?' });
+            return true;
+        }
+
+        const cdRoubo = 2 * 60 * 60 * 1000; // 2 horas
+        if (eu.ultimoRouboTs && agora - eu.ultimoRouboTs < cdRoubo) {
+            await enviarSeguro(chatId, {
+                text: `⏳ A polícia tá na cola! Aguarde *${formatarTempoRestante(cdRoubo - (agora - eu.ultimoRouboTs))}* para tentar roubar de novo.`
+            });
+            return true;
+        }
+
+        const alvo = garantirUsuarioEco(db, alvoId, 'Membro');
+        if ((alvo.coins || 0) < 10) {
+            await enviarSeguro(chatId, { text: '🥲 Essa pessoa tá lisa (menos de 10 GuriCoins), nem vale o risco!' });
+            return true;
+        }
+
+        eu.ultimoRouboTs = agora;
+
+        // Verifica Escudo Anti-Roubo
+        if (alvo.escudoAte && agora < alvo.escudoAte) {
+            const multa = Math.min(eu.coins, 10);
+            eu.coins -= multa;
+            alvo.coins += multa;
+            salvarEconomia(db);
+            await enviarSeguro(chatId, {
+                text: `🛡️ *ROUBO BLOQUEADO PELO ESCUDO!*\n\n@${alvoId.split('@')[0]} estava com o *Escudo Anti-Roubo* ativado!\n🚔 @${participanteId.split('@')[0]} se deu mal e pagou *${multa} GuriCoins* de indenização!`,
+                mentions: [participanteId, alvoId]
+            });
+            return true;
+        }
+
+        // 45% de chance de sucesso
+        if (Math.random() < 0.45) {
+            const maxRoubo = Math.min(25, Math.max(3, Math.floor(alvo.coins * 0.2)));
+            const roubado = Math.floor(Math.random() * (maxRoubo - 2)) + 3;
+            alvo.coins -= roubado;
+            eu.coins += roubado;
+            salvarEconomia(db);
+            await enviarSeguro(chatId, {
+                text: `🥷 *ASSALTO CONCLUÍDO!* 💰\n\n@${participanteId.split('@')[0]} passou a mão em *${roubado} GuriCoins* de @${alvoId.split('@')[0]}!\n_Dica: compre o 🛡️ Escudo Anti-Roubo na !loja._`,
+                mentions: [participanteId, alvoId]
+            });
+        } else {
+            const multa = Math.min(eu.coins, 8);
+            eu.coins -= multa;
+            salvarEconomia(db);
+            await enviarSeguro(chatId, {
+                text: `🚨 *DEU RUIM NO ASSALTO!*\n\n@${participanteId.split('@')[0]} tropeçou na fuga e perdeu *${multa} GuriCoins*!`,
+                mentions: [participanteId]
+            });
+        }
+        return true;
+    }
+
+    // 6) !loja / !lojinha
+    if (['!loja', '!shop', '!lojinha'].includes(base)) {
+        const funcionais = ITENS_LOJA.filter(i => i.categoria === 'funcional');
+        const colecionaveis = ITENS_LOJA.filter(i => i.categoria === 'colecionavel');
+
+        let txt = `🏪 *LOJINHA DOS GURI* 🪙\n`;
+        txt += `💰 *Seu saldo:* *${eu.coins} GuriCoins*\n\n`;
+        txt += `⚡ *VANTAGENS & PODERES:*\n`;
+        for (const it of funcionais) {
+            txt += `*${it.id}.* ${it.emoji} *${it.nome}* — *${it.preco} GC*\n   ↳ _${it.desc}_\n`;
+        }
+        txt += `\n🎭 *RELÍQUIAS & ITENS DOS GURI:*\n`;
+        for (const it of colecionaveis) {
+            txt += `*${it.id}.* ${it.emoji} *${it.nome}* — *${it.preco} GC*\n   ↳ _${it.desc}_\n`;
+        }
+        txt += `\n🛒 *Para comprar:* digite *!comprar <número>* (ex: *!comprar 4*)\n🎒 *Ver seus itens:* *!inventario*`;
+
+        await enviarSeguro(chatId, { text: txt });
+        return true;
+    }
+
+    // 7) !comprar <id ou nome>
+    if (['!comprar', '!buy'].includes(base)) {
+        const arg = partes.slice(1).join(' ').trim().toLowerCase();
+        if (!arg) {
+            await enviarSeguro(chatId, { text: '🛒 Informe o número ou nome do item! Ex: *!comprar 1* (veja os números na *!loja*).' });
+            return true;
+        }
+
+        const numId = parseInt(arg, 10);
+        const item = !isNaN(numId)
+            ? ITENS_LOJA.find(i => i.id === numId)
+            : ITENS_LOJA.find(i => i.nome.toLowerCase().includes(arg) || i.chave.includes(arg));
+
+        if (!item) {
+            await enviarSeguro(chatId, { text: '❌ Item não encontrado na *!loja*. Digite *!loja* para ver os números disponíveis.' });
+            return true;
+        }
+
+        if (eu.coins < item.preco) {
+            await enviarSeguro(chatId, {
+                text: `❌ *GuriCoins insuficientes!*\n${item.emoji} *${item.nome}* custa *${item.preco} GC*, e você tem *${eu.coins} GC*.`
+            });
+            return true;
+        }
+
+        if (item.chave === 'tag_perfil' && eu.tagDesbloqueada) {
+            await enviarSeguro(chatId, { text: '🏷️ Você já comprou a *Tag Personalizada*! Use *!settag <seu título>* para alterar quando quiser.' });
+            return true;
+        }
+
+        eu.coins -= item.preco;
+
+        let msgExtra = '';
+        if (item.chave === 'boost_2x') {
+            const baseTempo = (eu.boost2xAte && eu.boost2xAte > agora) ? eu.boost2xAte : agora;
+            eu.boost2xAte = baseTempo + 30 * 60 * 1000;
+            msgExtra = `\n⚡ *Boost 2x ativado!* Suas mensagens valem o dobro por *${formatarTempoRestante(eu.boost2xAte - agora)}*.`;
+        } else if (item.chave === 'escudo_roubo') {
+            const baseTempo = (eu.escudoAte && eu.escudoAte > agora) ? eu.escudoAte : agora;
+            eu.escudoAte = baseTempo + 24 * 60 * 60 * 1000;
+            msgExtra = `\n🛡️ *Escudo ativado!* Você está protegido contra roubos por *${formatarTempoRestante(eu.escudoAte - agora)}*.`;
+        } else if (item.chave === 'tag_perfil') {
+            eu.tagDesbloqueada = true;
+            msgExtra = `\n🏷️ *Tag liberada!* Agora digite *!settag <seu título>* (ex: *!settag Rei da Resenha*) para colocar no seu *!perfil*.`;
+        } else {
+            eu.inventario[item.chave] = (eu.inventario[item.chave] || 0) + 1;
+            msgExtra = `\n🎒 Item guardado no seu *!inventario*!`;
+        }
+
+        salvarEconomia(db);
+
+        await enviarSeguro(chatId, {
+            text: `✅ *COMPRA REALIZADA!* 🎉\n\n🛍️ *Item:* ${item.emoji} *${item.nome}*\n↳ _${item.desc}_\n💸 *Pago:* *${item.preco} GuriCoins*\n💰 *Saldo restante:* *${eu.coins} GC*${msgExtra}`
+        });
+        return true;
+    }
+
+    // 8) !inventario / !mochila
+    if (['!inventario', '!inv', '!mochila'].includes(base)) {
+        const ctx = extrairContextInfo(msg);
+        const rawAlvo = ctx?.mentionedJid?.[0] || ctx?.participant || participanteId;
+        const alvoId = await resolverJidReal(sock, chatId, rawAlvo).catch(() => rawAlvo);
+        const alvo = garantirUsuarioEco(db, alvoId, alvoId === participanteId ? nomeContato : 'Membro');
+
+        const linhas = [];
+        for (const it of ITENS_LOJA.filter(i => i.categoria === 'colecionavel')) {
+            const qtd = alvo.inventario?.[it.chave] || 0;
+            if (qtd > 0) {
+                linhas.push(`${it.emoji} *${it.nome}* (x${qtd})\n   ↳ _${it.desc}_`);
+            }
+        }
+
+        const vantagens = [];
+        if (alvo.boost2xAte && agora < alvo.boost2xAte) vantagens.push(`⚡ Boost 2x (${formatarTempoRestante(alvo.boost2xAte - agora)})`);
+        if (alvo.escudoAte && agora < alvo.escudoAte) vantagens.push(`🛡️ Escudo Anti-Roubo (${formatarTempoRestante(alvo.escudoAte - agora)})`);
+        if (alvo.tagDesbloqueada) vantagens.push(`🏷️ Tag VIP: ${alvo.tagPersonalizada || 'Sem texto (!settag)'}`);
+
+        let txt = `🎒 *INVENTÁRIO DE ${alvo.nome.toUpperCase()}*\n\n`;
+        if (vantagens.length > 0) {
+            txt += `✨ *Vantagens:* ${vantagens.join(' • ')}\n\n`;
+        }
+        if (linhas.length === 0) {
+            txt += `_A mochila está vazia! Compre relíquias na *!loja* com suas GuriCoins._`;
+        } else {
+            txt += `🏆 *Relíquias & Itens Colecionáveis:*\n${linhas.join('\n')}`;
+        }
+
+        await enviarSeguro(chatId, { text: txt });
+        return true;
+    }
+
+    // 9) !settag <texto>
+    if (['!settag', '!tag', '!titulo'].includes(base)) {
+        if (!eu.tagDesbloqueada) {
+            await enviarSeguro(chatId, { text: '🔒 Você ainda não possui a *Tag Personalizada*! Compre o item *3* na *!loja* (120 GuriCoins).' });
+            return true;
+        }
+        const novaTag = partes.slice(1).join(' ').trim();
+        if (!novaTag) {
+            await enviarSeguro(chatId, { text: '🏷️ Digite o texto da sua tag! Ex: *!settag Lenda da Call* (máx. 22 caracteres).' });
+            return true;
+        }
+        if (novaTag.length > 22) {
+            await enviarSeguro(chatId, { text: '⚠️ A tag pode ter no máximo *22 caracteres*!' });
+            return true;
+        }
+        eu.tagPersonalizada = novaTag;
+        salvarEconomia(db);
+        await enviarSeguro(chatId, { text: `✅ Tag personalizada atualizada para: *[${novaTag}]*!\nVeja como ficou no seu *!perfil*.` });
+        return true;
+    }
+
+    return false;
+}
