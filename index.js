@@ -1745,6 +1745,17 @@ const schedulerInterval = setInterval(async () => {
         if (dados.ultimoAtoAte && agoraMs >= dados.ultimoAtoAte) {
             await finalizarUltimoAto(false);
         }
+        if (dados.modoResenhaAte && agoraMs >= dados.modoResenhaAte) {
+            const chatResenhaFim = dados.modoResenhaGrupoId || dados.grupoId || lerRanking().grupoId;
+            dados.modoResenhaAte = 0;
+            if ('modoResenhaGrupoId' in dados) delete dados.modoResenhaGrupoId;
+            salvarDados(dados);
+            if (chatResenhaFim && sockGlobal) {
+                await enviarSeguro(chatResenhaFim, {
+                    text: '🍻 *MODO RESENHA ENCERRADO!*\n\nO tempo do *2x mensagens* acabou! A contagem do ranking voltou ao normal (*1x* por mensagem).',
+                }).catch(() => {});
+            }
+        }
 
         // Programacao automatica de toda segunda-feira: entrega conquistas e reseta os dois rankings
         try {
