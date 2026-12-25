@@ -347,6 +347,31 @@ export async function forcarSpawnPato(grupoId, enviarSeguro) {
     });
 }
 
+
+export async function forcarSpawnPatoLendario(grupoId, enviarSeguro) {
+    const db = lerPatoMissoes();
+    const agora = Date.now();
+    const pato = {
+        id: `pato_lend_${agora}_${crypto.randomInt(100, 999)}`,
+        grupoId,
+        raridade: 'lendario',
+        titulo: '👑🦆 *PATO LENDÁRIO SUPREMO APARECEU!*',
+        msgsPremio: crypto.randomInt(121, 251), // 121 a 250 msgs
+        coinsPremio: crypto.randomInt(30, 51),  // 30 a 50 GC
+        criadoEm: agora,
+        expiraEm: agora + 4 * 60 * 1000
+    };
+    db.patoAtivo = pato;
+    db.ultimoSpawnTs = agora;
+    db.contagemMsgsPato = 0;
+    db.metaMsgsPato = crypto.randomInt(150, 251);
+    salvarPatoMissoes(db);
+
+    await enviarSeguro(grupoId, {
+        text: `${pato.titulo}\n\n🎯 Seja o *primeiro* a digitar *!pato* (ou *!pegar*) para capturar ele antes que fuja!\n⏳ _Ele foge em 4 minutos!_`
+    });
+}
+
 export async function tentarCapturarPato({
     chatId, participanteId, nomeContato,
     lerRanking, salvarRanking, lerConquistas, salvarConquistas,

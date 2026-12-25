@@ -31,3 +31,20 @@ temp_*.mp4
 dev_saida/
 patch_*.mjs
 limpar_*.mjs
+
+# Bancos de dados locais, sessoes e backups
+*.bak*
+*.tmp
+.env
+auth_info*
+session*
+dados.json
+ranking.json
+economia.json
+pato-missoes.json
+conquistas.json
+seguranca.json
+analytics.json
+xp.json
+tribunal.json
+logs.json

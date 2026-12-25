@@ -58,7 +58,8 @@ function carregarAnalytics() {
             if (parsed && Array.isArray(parsed.mensagens)) {
                 cacheAnalytics = {
                     mensagens: parsed.mensagens,
-                    iniciadoEm: parsed.iniciadoEm || new Date().toISOString()
+                    iniciadoEm: parsed.iniciadoEm || new Date().toISOString(),
+                    marcosNotificados: parsed.marcosNotificados || {}
                 };
                 return cacheAnalytics;
             }
@@ -103,6 +104,62 @@ function agendarFlush() {
     if (typeof flushTimer.unref === 'function') {
         flushTimer.unref();
     }
+}
+
+
+export function verificarMarcoInsights10k(chatId) {
+    const dados = carregarAnalytics();
+    const agora = Date.now();
+    const hojeBR = obterPartesBR(agora).data;
+    const inicioHojeMs = new Date(`${hojeBR}T00:00:00-03:00`).getTime();
+    const inicioSemanaMs = agora - (7 * 24 * 60 * 60 * 1000);
+
+    const msgsChat = (dados.mensagens || []).filter(m => m.chatId === chatId);
+    const msgsHoje = msgsChat.filter(m => m.timestamp >= inicioHojeMs);
+    const msgsSemana = msgsChat.filter(m => m.timestamp >= inicioSemanaMs);
+
+    if (!dados.marcosNotificados || typeof dados.marcosNotificados !== 'object') {
+        dados.marcosNotificados = {};
+    }
+
+    const eventosMarco = [];
+    const calcTop3 = (lista) => {
+        const map = {};
+        for (const m of lista) {
+            if (!m.usuarioId) continue;
+            map[m.usuarioId] = (map[m.usuarioId] || 0) + 1;
+        }
+        return Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, qtd]) => ({ id, qtd }));
+    };
+
+    // 1. Verifica marco de 10k no período HOJE (reseta a chave por data)
+    if (msgsHoje.length >= 10000) {
+        const chaveHoje = `${chatId}_hoje_${hojeBR}`;
+        const marcoH = Math.floor(msgsHoje.length / 10000) * 10000;
+        const ultH = Number(dados.marcosNotificados[chaveHoje] || 0);
+        if (marcoH > ultH) {
+            dados.marcosNotificados[chaveHoje] = marcoH;
+            eventosMarco.push({ periodo: 'HOJE', marco: marcoH, total: msgsHoje.length, top3: calcTop3(msgsHoje) });
+        }
+    }
+
+    // 2. Verifica marco de 10k no período SEMANAL (últimos 7 dias)
+    if (msgsSemana.length >= 10000) {
+        const chaveSem = `${chatId}_semana`;
+        const marcoS = Math.floor(msgsSemana.length / 10000) * 10000;
+        const ultS = Number(dados.marcosNotificados[chaveSem] || 0);
+        if (marcoS > ultS) {
+            dados.marcosNotificados[chaveSem] = marcoS;
+            eventosMarco.push({ periodo: 'SEMANAL (7 DIAS)', marco: marcoS, total: msgsSemana.length, top3: calcTop3(msgsSemana) });
+        }
+    }
+
+    if (eventosMarco.length > 0) {
+        analyticsDirty = true;
+        agendarFlush();
+        return eventosMarco;
+    }
+    return null;
 }
 
 export function registrarMensagem(chatId, usuarioId, timestamp) {

@@ -9,12 +9,12 @@ import crypto from 'crypto';
 import qrcode from 'qrcode-terminal';
 import { createCanvas, Image } from '@napi-rs/canvas';
 import 'dotenv/config';
-import { registrarMensagem, gerarInsights, flushAnalytics, obterUltimaAtividadePorChat } from './analytics.js';
+import { registrarMensagem, gerarInsights, flushAnalytics, obterUltimaAtividadePorChat, verificarMarcoInsights10k } from './analytics.js';
 import { resolverJidReal } from './jid.js';
 import { executarPerfil } from './perfil.js';
 import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, processarComandosEconomia, tickCobrancaAgiota } from './economia.js';
 import { processarComandosApostas, processarJogadaPptPrivado } from './apostas.js';
-import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, registrarMensagemPatoMetaSecreta, forcarSpawnPato, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
+import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, registrarMensagemPatoMetaSecreta, forcarSpawnPato, forcarSpawnPatoLendario, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
 import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp, resetarXpUsuario } from './xp.js';
 import { executarDesaparecido } from './desaparecido.js';
@@ -730,13 +730,18 @@ function temLinkProibido(texto) {
 }
 
 function extrairMensagemBase(msg) {
-    return msg?.message?.ephemeralMessage?.message
-        || msg?.message?.viewOnceMessage?.message
-        || msg?.message?.viewOnceMessageV2?.message
-        || msg?.message?.documentWithCaptionMessage?.message
-        || msg?.message?.deviceSentMessage?.message
-        || msg?.message
-        || null;
+    let cur = msg?.message || null;
+    for (let i = 0; i < 6 && cur; i++) {
+        if (cur.ephemeralMessage?.message) cur = cur.ephemeralMessage.message;
+        else if (cur.viewOnceMessage?.message) cur = cur.viewOnceMessage.message;
+        else if (cur.viewOnceMessageV2?.message) cur = cur.viewOnceMessageV2.message;
+        else if (cur.viewOnceMessageV2Extension?.message) cur = cur.viewOnceMessageV2Extension.message;
+        else if (cur.documentWithCaptionMessage?.message) cur = cur.documentWithCaptionMessage.message;
+        else if (cur.deviceSentMessage?.message) cur = cur.deviceSentMessage.message;
+        else if (cur.editedMessage?.message) cur = cur.editedMessage.message;
+        else break;
+    }
+    return cur;
 }
 
 function unwrapObjetoMensagem(m) {
@@ -2574,6 +2579,23 @@ async function iniciarBot() {
         const noUltimoAtoPre = Boolean(dadosUA.ultimoAtoAte && Date.now() < dadosUA.ultimoAtoAte && (!dadosUA.ultimoAtoGrupoId || dadosUA.ultimoAtoGrupoId === chatId));
         if (ehGrupo && !msg.key.fromMe && participanteId && ehMensagemReal(msg) && !noUltimoAtoPre) {
             registrarMensagem(chatId, participanteId, Number(msg.messageTimestamp || 0) * 1000);
+            try {
+                const _marcos10k = verificarMarcoInsights10k(chatId);
+                if (Array.isArray(_marcos10k) && _marcos10k.length > 0) {
+                    const _rk10 = lerRanking();
+                    const _med = ['🥇', '🥈', '🥉'];
+                    for (const _mItem of _marcos10k) {
+                        const _linhasTop = _mItem.top3.map((item, i) => {
+                            const _nomeU = _rk10.usuarios?.[item.id]?.nome || `@${item.id.split('@')[0]}`;
+                            return `${_med[i]} *${_nomeU}* — *${item.qtd.toLocaleString('pt-BR')} msgs*`;
+                        });
+                        await enviarSeguro(chatId, {
+                            text: `📊🔥 *INSIGHTS ${_mItem.periodo} BATEU ${_mItem.marco.toLocaleString('pt-BR')} MENSAGENS!* 🔥📊\n\nO grupo atingiu *${_mItem.total.toLocaleString('pt-BR')} msgs* no período *${_mItem.periodo}*!\n\n🏆 *Top 3 que mais puxaram o chat:*\n${_linhasTop.join('\n')}\n\n_Use !insights ${_mItem.periodo === 'HOJE' ? 'hoje' : 'semana'} para ver o relatório completo!_`,
+                            mentions: _mItem.top3.map(x => x.id)
+                        }).catch(() => {});
+                    }
+                }
+            } catch (_) {}
         }
 
         if (ehGrupo && !autorizado && !msg.key.fromMe && participanteId) {
@@ -2811,6 +2833,26 @@ async function iniciarBot() {
             return;
         }
 
+        if (ehGrupo && (cmd === '!patos' || cmd === '!pato info' || cmd === '!pato chances' || cmd === '!pato tabela')) {
+            const _dbPInfo = lerPatoMissoes();
+            const _totalPegos = _dbPInfo.totalPatosPegos || 0;
+            const _txtPatoInfo = [
+                '🦆 *EVENTO PEGA O PATO — PROBABILIDADES & PRÊMIOS* 🦆',
+                '',
+                '📊 *Chances de Raridade:*',
+                '• 🦆 *Pato Comum (65%)* → +15 a 50 msgs • +5 a 10 GC',
+                '• 🦆✨ *Pato Dourado (25%)* → +51 a 120 msgs • +15 a 25 GC',
+                '• 👑🦆 *Pato Lendário (10%)* → +121 a 250 msgs • +30 a 50 GC',
+                '',
+                '⚡ *Como funciona:*',
+                '• Aparece de surpresa a qualquer hora (RNG puro 24h + atividade do grupo)',
+                '• O primeiro a digitar *!pato* ou *!pegar* em até *4 min* leva tudo!',
+                `🏆 *Total já capturados no grupo:* *${_totalPegos} pato(s)*`
+            ].join('\n');
+            await enviarSeguro(chatId, { text: _txtPatoInfo });
+            return;
+        }
+
         if (ehGrupo && (cmd === '!pato' || cmd === '!pegar' || cmd === '!pegarpato')) {
             await tentarCapturarPato({
                 chatId, participanteId, nomeContato,
@@ -2822,6 +2864,11 @@ async function iniciarBot() {
 
         if (ehGrupo && cmd === '!forcarpato' && autorizado) {
             await forcarSpawnPato(chatId, enviarSeguro);
+            return;
+        }
+
+        if (ehGrupo && (cmd === '!forcarpatolendario' || cmd === '!patolendario') && autorizado) {
+            await forcarSpawnPatoLendario(chatId, enviarSeguro);
             return;
         }
 
@@ -3049,7 +3096,7 @@ async function iniciarBot() {
         }
 
         if (ehGrupo && (cmd === '!menu' || cmd === '!comandos')) {
-            const menuPublico = ["🤖 OS GURI BOT — MENU PUBLICO 🤖","","📊 RANKING, LEVELS & INSIGHTS","• !ranking / !top — Top 10 da semana (imagem)","• !pos — Sua posicao e quanto falta pro Top 10/3","• !placares — Madrugada, Mais Respondidos e Ofensiva","• !level / !patente — Seu Level por mensagens","• !perfil — Sua ficha visual completa","• !top sumidos — Top 10 mais sumidos","• !insights [hoje|semana|mes|ano] — Estatisticas","","🎉 ZOEIRA & RESENHA","• !qc — Responda uma msg para virar figurinha","• !tribunal @pessoa motivo — Julgamento em enquete","• !qi / !cerebrolisinho — Medidor diario de QI","• !desaparecido [@pessoa] — Cartaz de sumido","","🎨 FIGURINHAS","• !fig / !figsom — Figurinha normal ou com áudio","","🪙 ECONOMIA, PATO & MISSÕES","• !eco — Ver todos os comandos de GuriCoins, Loja, Pato e Missões","• !daily / !saldo / !loja / !bj / !apostar / !missoes / !pato","","🏆 CONQUISTAS","• !conquistas / !conquistas @pessoa","• !conquistas top / todas / dias / progresso","","🎟️ SORTEIO","• !meuticket — Sua vaga, posicao e bonus","• !participantes — Lista os inscritos","","Use !menuadm para ver comandos de admin."].join(String.fromCharCode(10));
+            const menuPublico = ["🤖 *OS GURI BOT — MENU PÚBLICO* 🤖","","📊 *RANKING, LEVELS & INSIGHTS*","• *!ranking* / *!top* — Top 10 da semana (imagem)","• *!pos* — Sua posição e quanto falta pro Top 10/3","• *!placares* — Madrugada, Mais Respondidos e Ofensiva","• *!level* / *!patente* — Seu Level por mensagens","• *!perfil* — Sua ficha visual completa","• *!top sumidos* — Top 10 mais sumidos","• *!insights [hoje|semana|mes|ano]* — Estatísticas","","🎉 *ZOEIRA & RESENHA*","• *!qc* — Responda uma msg para virar figurinha","• *!tribunal @pessoa motivo* — Julgamento em enquete (*!tribunal ajuda*)","• *!qi* / *!cerebrolisinho* — Medidor diário de QI","• *!desaparecido [@pessoa]* — Cartaz de sumido","","🎨 *FIGURINHAS*","• *!fig* / *!figsom* — Figurinha normal ou com áudio","","🪙 *ECONOMIA, LOJA, JOGOS, PATO & MISSÕES*","• *!eco* — Abre todos os comandos de GuriCoins, Loja, Jogos, Agiota e Pato","• *!daily* / *!saldo* / *!loja* / *!emprestimo*","• *!bj* / *!apostar* / *!ppt* / *!missoes* / *!pato* / *!patos*","","🏆 *CONQUISTAS*","• *!conquistas* / *!conquistas @pessoa*","• *!conquistas top / todas / dias / progresso*","","🎟️ *SORTEIO*","• *!meuticket* — Sua vaga, posição e bônus","• *!participantes* — Lista os inscritos","","_Use !menuadm para ver comandos de admin._"].join(String.fromCharCode(10));
  await enviarSeguro(chatId, { text: menuPublico });
             return;
         }
@@ -3279,7 +3326,7 @@ async function iniciarBot() {
             }
 
             if (cmd === '!menuadm' || cmd === '!menu adm' || cmd === '!menuadmin' || cmd === '!ajuda') {
-                const menuTexto = ["🤖 OS GURI BOT — MENU ADMIN 🤖","","🎲 SORTEIOS & ROLETA","• !abrir / !abrirsilencioso / !fechar","• !horadourada 30 / !fechardourada","• !desclassificar @pessoa","• !blacklist [list|add|remove] @pessoa (ou !bl)","• !forcar2x / !forcar3x / !removerforcado / !listarforcados","• !link / !fecharlink — Painel web","","📊 RANKING DE MENSAGENS (SEMANAL)","• !fecharrankings / !abrirrankings — Fecha/reabre contagem","• !resetrankings — Zera placares manualmente","• !horarelampago 10 / !fecharrelampago — 2x msgs + anti-spammer","• !ultimoato / !fecharultimoato — 3 min caos em outro grupo","• !rankingalerta on/off — Envio auto ao subir no Top 10","• !ativarranking / !desativarranking / !rankingteste","• !horarioranking 08 23 / !diasranking 0,1,2,3,4,5,6","• !zerarranking — Zera o historico antigo","","👥 COMANDOS PUBLICOS","• !menu / !ranking / !ranking total / !xp / !campeoes","• !qc / !tribunal / !qi / !cerebrolisinho / !desaparecido","• !top sumidos / !perfil / !insights / !fig","• !meuticket / !participantes / !conquistas / !reset","• !resetconquistas [@pessoa|all]","","🛡️ SEGURANCA & MODERACAO","• !antilink on/off / !antinsfw on/off","• !adv motivo / !adv2 motivo / !tiraradv / !advs","• !adms <chatId> / !grupos / !desvincular","","⚙️ SERVIDOR INFINIX","• !statusbot / !status / !logs / !atualizar","• !backup [ultimo|<timestamp>|salvar|limpar]"].join(String.fromCharCode(10));
+                const menuTexto = ["🤖 *OS GURI BOT — MENU ADMIN* 🤖","","🎲 *SORTEIOS & ROLETA*","• !abrir / !abrirsilencioso / !fechar","• !horadourada 30 / !fechardourada","• !desclassificar @pessoa","• !blacklist [list|add|remove] @pessoa (ou !bl)","• !forcar2x / !forcar3x / !removerforcado / !listarforcados","• !link / !fecharlink — Painel web","","📊 *RANKING DE MENSAGENS (SEMANAL)*","• !fecharrankings / !abrirrankings — Fecha/reabre contagem","• !resetrankings — Zera placares manualmente","• !horarelampago 10 / !fecharrelampago — 2x msgs + anti-spammer","• !ultimoato / !fecharultimoato — 3 min caos em outro grupo","• !rankingalerta on/off — Envio auto ao subir no Top 10","• !ativarranking / !desativarranking / !rankingteste","• !horarioranking 08 23 / !diasranking 0,1,2,3,4,5,6","• !zerarranking — Zera o histórico antigo","","🦆 *ECONOMIA, PATOS & EVENTOS (ADMIN)*","• !forcarpato — Solta um pato aleatório agora","• !forcarpatolendario — Solta um Pato Lendário Supremo agora","• !addgc / !tirargc / !setgc [@pessoa] <valor> — Gerencia GuriCoins","• !eco — Central completa de Economia, Loja, Agiota, Jogos e Missões","","👥 *COMANDOS PÚBLICOS*","• !menu / !ranking / !ranking total / !xp / !campeoes","• !qc / !tribunal / !qi / !cerebrolisinho / !desaparecido","• !top sumidos / !perfil / !insights / !fig / !figsom","• !meuticket / !participantes / !conquistas / !reset","• !darconquista / !tirarconquista @pessoa <id>","• !resetconquistas [@pessoa|all]","","🛡️ *SEGURANÇA & MODERAÇÃO*","• !addadm / !remadm @pessoa — Dá/remove acesso total de ADM do bot","• !antilink on/off / !antinsfw on/off","• !adv motivo / !adv2 motivo / !tiraradv / !advs","• !adms <chatId> / !grupos / !desvincular","","⚙️ *SERVIDOR INFINIX*","• !statusbot / !status / !logs / !atualizar","• !backup [ultimo|<timestamp>|salvar|limpar]"].join(String.fromCharCode(10));
  await enviarSeguro(destino, { text: menuTexto });
                 return;
             }
@@ -3953,6 +4000,33 @@ async function iniciarBot() {
                 return;
             }
 
+            if (cmd === '!tirarconquista' || cmd.startsWith('!tirarconquista ') || cmd === '!removerconquista' || cmd.startsWith('!removerconquista ')) {
+                const ctxTc = extrairContextInfo(msg);
+                const rawAlvoTc = ctxTc?.mentionedJid?.[0] || ctxTc?.participant;
+                const partesTc = texto.trim().split(/\s+/).slice(1).filter(p => !p.startsWith('@'));
+                const buscaTc = (partesTc.join(' ') || '').toLowerCase().trim();
+                if (!rawAlvoTc || !buscaTc) {
+                    await enviarSeguro(destino, { text: '🗑️ Use: *!tirarconquista @pessoa <id_ou_numero>* (veja os números em *!darconquista*).' });
+                    return;
+                }
+                const numTc = parseInt(buscaTc, 10);
+                const conqTc = (!isNaN(numTc) && String(numTc) === buscaTc && CONQUISTAS[numTc - 1])
+                    ? CONQUISTAS[numTc - 1]
+                    : CONQUISTAS.find(k => k.id.toLowerCase() === buscaTc || k.nome.toLowerCase().includes(buscaTc));
+                if (!conqTc) {
+                    await enviarSeguro(destino, { text: `⚠️ Conquista "${buscaTc}" não encontrada.` });
+                    return;
+                }
+                const alvoTc = await resolverJidReal(sock, chatId, rawAlvoTc).catch(() => rawAlvoTc);
+                const cTc = lerConquistas();
+                if (cTc.usuarios?.[alvoTc]?.conquistas) {
+                    cTc.usuarios[alvoTc].conquistas = cTc.usuarios[alvoTc].conquistas.filter(id => id !== conqTc.id);
+                    salvarConquistas(cTc, true);
+                }
+                await enviarSeguro(destino, { text: `🗑️ Conquista *${conqTc.nome}* removida de @${alvoTc.split('@')[0]}.`, mentions: [alvoTc] });
+                return;
+            }
+
             if (cmd === '!darconquista' || cmd.startsWith('!darconquista ')) {
                 const ctxDc = extrairContextInfo(msg);
                 const rawAlvoDc = ctxDc?.mentionedJid?.[0] || ctxDc?.participant;
@@ -3960,7 +4034,7 @@ async function iniciarBot() {
                 const buscaDc = (partesDc.join(' ') || '').toLowerCase().trim();
 
                 if (!rawAlvoDc || !buscaDc) {
-                    const listaConqAtivas = CONQUISTAS.filter(k => !k.desativada);
+                    const listaConqAtivas = [...CONQUISTAS];
                     const listaIds = listaConqAtivas.map((k, i) => `${i + 1}. *${k.id}* — ${k.nome}`).join('\n');
                     await enviarSeguro(destino, {
                         text: `🏆 *DAR CONQUISTA MANUAL*\nUse: *!darconquista @pessoa <id_ou_numero>* _(ou responda a msg)_\n\n${listaIds}`
@@ -3970,7 +4044,7 @@ async function iniciarBot() {
 
                 let conqAchada = null;
                 const numIdx = parseInt(buscaDc, 10);
-                const ativasDc = CONQUISTAS.filter(k => !k.desativada);
+                const ativasDc = [...CONQUISTAS];
                 if (!isNaN(numIdx) && String(numIdx) === buscaDc && ativasDc[numIdx - 1]) {
                     conqAchada = ativasDc[numIdx - 1];
                 } else {
@@ -4413,6 +4487,24 @@ async function iniciarBot() {
             const rk = lerRanking();
             const chatContaNoRanking = (rk.grupoId === chatId) || noUltimoAto;
 
+            // Contabiliza áudio, foto e vídeo sem legenda nas missões diárias (mesmo quando não entram no ranking de texto)
+            const _midiaSemLegendaMissao = !ehNaoMensagem && !ehMensagemRanking && !msg.key.fromMe && Boolean(conteudoMsg?.audioMessage || conteudoMsg?.imageMessage || conteudoMsg?.videoMessage);
+            if (chatContaNoRanking && _midiaSemLegendaMissao) {
+                try {
+                    const _resMid = registrarProgressoMissao(participanteId, nomeContato, {
+                        audio: conteudoMsg?.audioMessage ? 1 : 0,
+                        midia: (conteudoMsg?.imageMessage || conteudoMsg?.videoMessage) ? 1 : 0
+                    });
+                    if (_resMid.fechouTodas4Agora) {
+                        const _cMid = lerConquistas();
+                        if (darConquista(_cMid, participanteId, 'mestre_missoes')) {
+                            salvarConquistas(_cMid, false);
+                            await notificarNovasConquistas(chatId, participanteId, ['mestre_missoes']).catch(() => {});
+                        }
+                    }
+                } catch (_) {}
+            }
+
             if (!rk.rankingsFechados && chatContaNoRanking && ehMensagemRanking) {
                 const agoraMsC = Date.now();
                 const partNormC = normalizarJid(participanteId);
@@ -4508,7 +4600,6 @@ async function iniciarBot() {
                             }
                         }
                     } catch (_) {}
-                    registrarMensagemGuriCoin(participanteId, nomeContato);
                     if (!rk.historico) rk.historico = {};
                     rk.historico[participanteId] = Math.max(rk.historico[participanteId] || 0, rk.usuarios[participanteId].mensagens - multAtivo) + multAtivo;
                     if (naRelampago) {
@@ -4574,16 +4665,37 @@ async function iniciarBot() {
                     }
 
 
-                    // Checa Caca ao Lider (Bounty) + Alerta de Ultrapassagem Top 3
-                    const top3Depois = Object.values(rk.usuarios)
+                    // === DISPUTA ACIRRADA NO RANKING (Bounty Progressivo + Alerta "Na Cola!" + Zona de Corte Top 10) ===
+                    const _top10Disputa = Object.values(rk.usuarios)
                         .filter(u => (u.mensagens || 0) > 0)
                         .sort((a, b) => b.mensagens - a.mensagens)
-                        .slice(0, 3);
+                        .slice(0, 10);
+                    const top3Depois = _top10Disputa.slice(0, 3);
 
+                    // Acumula Bounty no líder atual conforme ele defende o trono (até +75 msgs + 25 GC)
+                    if (top3Depois[0] && rk.bountyLiderId === top3Depois[0].id) {
+                        rk.bountyValor = Math.min(75, Math.max(25, (rk.bountyValor || 25) + (multAtivo > 1 ? 2 : 1)));
+                    } else if (top3Depois[0] && top3Depois[0].mensagens >= 20 && !rk.bountyLiderId) {
+                        rk.bountyLiderId = top3Depois[0].id;
+                        rk.bountyValor = 25;
+                    }
+
+                    // 1. Ultrapassagem no 1º Lugar (Derrubou o Rei + Bounty acumulado em Msgs & GuriCoins!)
                     if (top3Depois[0] && liderAntes && top3Depois[0].id !== liderAntes.id && liderAntes.mensagens >= 15) {
                         if (rk.bountyLiderId && rk.bountyLiderId !== top3Depois[0].id) {
-                            top3Depois[0].mensagens += 25;
+                            const premioBountyMsgs = Math.min(75, Math.max(25, rk.bountyValor || 25));
+                            const premioBountyGc = 25;
+                            top3Depois[0].mensagens += premioBountyMsgs;
                             rk.bountyLiderId = top3Depois[0].id;
+                            rk.bountyValor = 25;
+                            try {
+                                const { lerEconomia, salvarEconomia, garantirUsuarioEco } = await import('./economia.js');
+                                const _ecoB = lerEconomia();
+                                const _uB = garantirUsuarioEco(_ecoB, top3Depois[0].id, top3Depois[0].nome);
+                                _uB.coins += premioBountyGc;
+                                _uB.totalGanho = (_uB.totalGanho || 0) + premioBountyGc;
+                                salvarEconomia(_ecoB);
+                            } catch (_) {}
                             try {
                                 const cB = lerConquistas();
                                 if (darConquista(cB, top3Depois[0].id, 'derrubou_rei')) {
@@ -4592,21 +4704,53 @@ async function iniciarBot() {
                                 }
                             } catch (_) {}
                             await enviarSeguro(chatId, {
-                                text: `👑 *DERRUBOU O REI!* *${top3Depois[0].nome}* ultrapassou *${liderAntes.nome}*, assumiu o 1º lugar e faturou *+25 msgs de Bounty*!`
+                                text: `👑⚔️ *DERRUBOU O REI!*\n\n*${top3Depois[0].nome}* destronou *${liderAntes.nome}*, assumiu o *1º LUGAR* e faturou a recompensa acumulada:\n🔥 *+${premioBountyMsgs} mensagens* de Bounty\n🪙 *+${premioBountyGc} GuriCoins* na carteira!\n\n_Agora a cabeça de ${top3Depois[0].nome} vale Bounty!_`,
+                                mentions: [top3Depois[0].id, liderAntes.id]
                             });
-                        } else if (agoraMsC - (cooldownUltrapassagem.get('pos1') || 0) >= 180000) {
+                        } else if (agoraMsC - (cooldownUltrapassagem.get('pos1') || 0) >= 120000) {
                             cooldownUltrapassagem.set('pos1', agoraMsC);
-                            await enviarSeguro(chatId, { text: `👑 *ULTRAPASSAGEM!* *${top3Depois[0].nome}* tomou o *1º lugar* de *${liderAntes.nome}*!` });
+                            await enviarSeguro(chatId, { text: `👑 *ULTRAPASSAGEM NO TOPO!* *${top3Depois[0].nome}* tomou o *1º lugar* de *${liderAntes.nome}*!` });
                         }
                     } else {
+                        // 2. Ultrapassagens no 2º e 3º lugar (Pódio)
                         for (let pIdx = 1; pIdx <= 2; pIdx++) {
                             const ant = top3Antes[pIdx], dep = top3Depois[pIdx];
                             if (ant && dep && dep.id !== ant.id && ant.mensagens >= 15 && dep.id === participanteId) {
                                 const kUl = `pos${pIdx + 1}`;
-                                if (agoraMsC - (cooldownUltrapassagem.get(kUl) || 0) >= 180000) {
+                                if (agoraMsC - (cooldownUltrapassagem.get(kUl) || 0) >= 120000) {
                                     cooldownUltrapassagem.set(kUl, agoraMsC);
-                                    await enviarSeguro(chatId, { text: `⚡ *${dep.nome}* tomou o *${pIdx + 1}º lugar* de *${ant.nome}*!` });
+                                    await enviarSeguro(chatId, { text: `⚡ *BRIGA NO PÓDIO!* *${dep.nome}* tomou o *${pIdx + 1}º lugar* de *${ant.nome}*!` });
                                 }
+                            }
+                        }
+
+                        // 3. Alerta de Perseguição ("NA COLA!"): quando 2º ou 3º encosta a <= 10 msgs do rival acima
+                        for (let pIdx = 1; pIdx <= 2; pIdx++) {
+                            const perseguidor = top3Depois[pIdx];
+                            const alvoAcima = top3Depois[pIdx - 1];
+                            if (perseguidor && alvoAcima && perseguidor.id === participanteId && alvoAcima.mensagens >= 20) {
+                                const diff = alvoAcima.mensagens - perseguidor.mensagens;
+                                const kCola = `cola_${pIdx}_${perseguidor.id}_${alvoAcima.id}`;
+                                if (diff > 0 && diff <= 10 && (agoraMsC - (cooldownUltrapassagem.get(kCola) || 0) >= 600000)) {
+                                    cooldownUltrapassagem.set(kCola, agoraMsC);
+                                    const extraBounty = pIdx === 1 && rk.bountyLiderId === alvoAcima.id ? ` (Bounty atual: *+${rk.bountyValor || 25} msgs* + *25 GC*)` : '';
+                                    await enviarSeguro(chatId, {
+                                        text: `🔥👀 *NA COLA!* *${perseguidor.nome}* está a apenas *${diff} msg(s)* de roubar o *${pIdx}º lugar* de *${alvoAcima.nome}*!${extraBounty}`
+                                    });
+                                }
+                            }
+                        }
+
+                        // 4. Zona de Corte do Top 10: avisa quando alguém entra no Top 10 e derruba o 10º colocado
+                        const decimoAntes = top10Antes[9];
+                        const decimoDepois = _top10Disputa[9];
+                        const entrouNoTop10 = decimoDepois && decimoDepois.id === participanteId && !top10Antes.some(u => u.id === participanteId);
+                        if (entrouNoTop10 && decimoAntes && decimoAntes.id !== participanteId && decimoAntes.mensagens >= 15) {
+                            if (agoraMsC - (cooldownUltrapassagem.get('top10_corte') || 0) >= 180000) {
+                                cooldownUltrapassagem.set('top10_corte', agoraMsC);
+                                await enviarSeguro(chatId, {
+                                    text: `🚪💥 *ZONA DE CORTE DO TOP 10!* *${decimoDepois.nome}* entrou no *Top 10* e jogou *${decimoAntes.nome}* para 11º (Na Trave)!`
+                                });
                             }
                         }
                     }

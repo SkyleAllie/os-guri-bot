@@ -360,7 +360,7 @@ export async function processarComandosEconomia({
     // 0) !eco ajuda / !economia ajuda / !loja ajuda
     if (['!eco', '!economia'].includes(base) || (['!loja', '!lojinha'].includes(base) && ['ajuda', 'help', 'info'].includes((partes[1] || '').toLowerCase()))) {
         const txtAjuda = [
-            '🪙 *CENTRAL DE ECONOMIA, LOJA & JOGOS* 🪙',
+            '🪙 *CENTRAL DE ECONOMIA, LOJA, JOGOS & EVENTOS* 🪙',
             '',
             '💰 *GURICOINS & CARTEIRA*',
             '• *!daily* / *!diario* — Resgata moedas diárias (+ bônus de streak)',
@@ -368,9 +368,12 @@ export async function processarComandosEconomia({
             '• *!ricacos* — Top 10 mais ricos em GuriCoins',
             '• *!pix @pessoa <valor>* — Transfere GuriCoins para alguém',
             '• *!roubar @pessoa* — Tenta roubar moedas (cuidado com o Escudo!)',
-            '• *!emprestimo <valor>* — Pega empréstimo com o Agiota (juros altos!)',
-            '• *!divida* / *!quitar [valor]* — Consulta ou paga sua dívida com o Agiota',
             '_Ganhe +1 GuriCoin silencioso a cada 10 mensagens contabilizadas!_',
+            '',
+            '🦈 *AGIOTA (EMPRÉSTIMO COM JUROS)*',
+            '• *!emprestimo <valor>* — Pega de 10 a 300 GC (+45% juros + 15%/12h)',
+            '• *!divida* / *!agiota* — Vê saldo devedor e prazo de 48h',
+            '• *!quitar [valor]* — Paga ou abate sua dívida',
             '',
             '🏪 *LOJINHA & TAG VIP*',
             '• *!loja* — Vantagens (Boost 2x, Escudo, Tag) e relíquias dos Guri',
@@ -378,14 +381,15 @@ export async function processarComandosEconomia({
             '• *!inventario* — Mostra seus itens comprados e ativos',
             '• *!settag <texto>* — Define sua Tag VIP no !perfil (após comprar item 3)',
             '',
-            '🎲 *JOGOS JUSTOS (SOLO & PVP)*',
-            '• *!bj <valor>* — Mesa de Blackjack (solo ou até 5 jogadores com *!entrar*, *!iniciar* e *!cancelar*)',
+            '🎲 *JOGOS JUSTOS (SOLO, MULTIPLAYER & PVP)*',
+            '• *!bj <valor>* — Mesa de Blackjack (*!entrar*, *!iniciar*, *!cancelar*, *!hit*, *!stand*, *!double*)',
             '• *!apostar @pessoa <valor>* — Duelo Cara ou Coroa 50/50 justo',
             '• *!ppt @pessoa [valor]* — Pedra, Papel ou Tesoura (escolha secreta na DM!)',
             '• *!aceitar* / *!recusar* — Responde a um desafio de duelo',
             '',
             '🦆 *PEGA O PATO & MISSÕES DIÁRIAS*',
-            '• *!pato* / *!pegar* — Captura o pato quando ele aparecer (15 a 250 msgs + GC)',
+            '• *!pato* / *!pegar* — Captura o pato quando aparecer (15 a 250 msgs + GC)',
+            '• *!patos* — Vê as probabilidades (Comum, Dourado e Lendário)',
             '• *!missoes* — Vê suas 4 missões diárias (feche 4/4 para ganhar conquista!)'
         ].join('\n');
         await enviarSeguro(chatId, { text: txtAjuda });
