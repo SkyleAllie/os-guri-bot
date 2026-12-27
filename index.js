@@ -13,9 +13,9 @@ import { registrarMensagem, gerarInsights, flushAnalytics, obterUltimaAtividadeP
 import { resolverJidReal } from './jid.js';
 import { executarPerfil, gerarCardPerfil } from './perfil.js';
 import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, obterCustomizacaoPerfilEco, lerEconomia, salvarEconomia, garantirUsuarioEco, processarComandosEconomia, tickCobrancaAgiota } from './economia.js';
-import { processarComandosApostas, processarJogadaPptPrivado, obterPartidasAtivas, reembolsarPartidasAtivas } from './apostas.js';
+import { processarComandosApostas, processarJogadaPptPrivado, obterPartidasAtivas, reembolsarPartidasAtivas, jogadorEstaNoBlackjack } from './apostas.js';
 import { processarComandosFnaf, obterPartidasFnafAtivas } from './fnaf.js';
-import { processarComandosGwyf, obterPartidasGwyfAtivas, reembolsarPartidasGwyfAtivas } from './cassino-gwyf.js';
+import { processarComandosGwyf, obterPartidasGwyfAtivas, reembolsarPartidasGwyfAtivas, jogadorEstaNoGwyf } from './cassino-gwyf.js';
 import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, registrarMensagemPatoMetaSecreta, forcarSpawnPato, forcarSpawnPatoLendario, iniciarChuvaDePatos, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
 import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp, resetarXpUsuario } from './xp.js';
@@ -3471,6 +3471,16 @@ async function iniciarBot() {
                     mentions: [participanteId]
                 });
                 return;
+            }
+            // Roteador contextual blindado: evita qualquer colisão de !parar, !sacar, !abrir, etc.
+            const _baseAcaoCtx = texto.trim().split(/\s+/)[0].toLowerCase();
+            if (['_parar_dummy', '!parar', '!cashout'].includes(_baseAcaoCtx)) {
+                if (jogadorEstaNoGwyf(chatId, participanteId)) {
+                    if (await processarComandosGwyf({ textoOriginal: texto, chatId, participanteId, nomeContato, enviarSeguro })) return;
+                }
+                if (jogadorEstaNoBlackjack(chatId, participanteId)) {
+                    if (await processarComandosApostas({ textoOriginal: texto, chatId, participanteId, nomeContato, msg, sock, enviarSeguro, extrairContextInfo, resolverJidReal, autorizado })) return;
+                }
             }
             const _gwyfTratado = await processarComandosGwyf({
                 textoOriginal: texto, chatId, participanteId, nomeContato, enviarSeguro

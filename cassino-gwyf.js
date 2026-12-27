@@ -707,3 +707,8 @@ export async function processarComandosGwyf({
 
     return false;
 }
+
+export function jogadorEstaNoGwyf(chatId, jid) {
+    const k = `${chatId}_${jid}`;
+    return jogosCrashAtivos.has(k) || jogosMinasAtivos.has(k) || jogosTorreAtivos.has(k) || jogosHiloAtivos.has(k);
+}

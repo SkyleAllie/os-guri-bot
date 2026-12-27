@@ -466,10 +466,7 @@ export async function processarComandosApostas({
     // !hit / !pedir / !carta
     if (['!hit', '!pedir', '!carta'].includes(base)) {
         const mesa = mesasBlackjackGrupo.get(chatId);
-        if (!mesa || mesa.fase !== 'jogando') {
-            await enviarSeguro(chatId, { text: '🃏 Não há nenhuma partida de Blackjack em andamento agora! Abra uma com *!bj <valor>*.' });
-            return true;
-        }
+        if (!mesa || mesa.fase !== 'jogando') return false;
         const jogador = mesa.jogadores.find(j => j.id === participanteId);
         if (!jogador) {
             await enviarSeguro(chatId, { text: '⚠️ Você não está participando desta mesa de Blackjack!' });
@@ -518,10 +515,7 @@ export async function processarComandosApostas({
     // !double / !dobrar
     if (['!double', '!dobrar'].includes(base)) {
         const mesa = mesasBlackjackGrupo.get(chatId);
-        if (!mesa || mesa.fase !== 'jogando') {
-            await enviarSeguro(chatId, { text: '🃏 Não há nenhuma partida de Blackjack em andamento agora!' });
-            return true;
-        }
+        if (!mesa || mesa.fase !== 'jogando') return false;
         const jogador = mesa.jogadores.find(j => j.id === participanteId);
         if (!jogador || jogador.status !== 'jogando') {
             await enviarSeguro(chatId, { text: '⚠️ Você não tem uma mão ativa nesta mesa!' });
@@ -559,10 +553,7 @@ export async function processarComandosApostas({
     // !stand / !parar / !ficar
     if (['!stand', '!parar', '!ficar'].includes(base)) {
         const mesa = mesasBlackjackGrupo.get(chatId);
-        if (!mesa || mesa.fase !== 'jogando') {
-            await enviarSeguro(chatId, { text: '🃏 Não há nenhuma partida de Blackjack em andamento agora!' });
-            return true;
-        }
+        if (!mesa || mesa.fase !== 'jogando') return false;
         const jogador = mesa.jogadores.find(j => j.id === participanteId);
         if (!jogador || jogador.status !== 'jogando') {
             await enviarSeguro(chatId, { text: '⚠️ Você já parou ou não está nesta mesa!' });
@@ -1285,4 +1276,9 @@ export function reembolsarPartidasAtivas() {
     desafiosPvp.clear();
     if (totalReembolsado > 0) salvarEconomia(db);
     return totalReembolsado;
+}
+
+export function jogadorEstaNoBlackjack(chatId, jid) {
+    const m = mesasBlackjackGrupo.get(chatId);
+    return Boolean(m && Array.isArray(m.jogadores) && m.jogadores.some(j => j.id === jid));
 }
