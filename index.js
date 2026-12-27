@@ -15,6 +15,7 @@ import { executarPerfil, gerarCardPerfil } from './perfil.js';
 import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, obterCustomizacaoPerfilEco, lerEconomia, salvarEconomia, garantirUsuarioEco, processarComandosEconomia, tickCobrancaAgiota } from './economia.js';
 import { processarComandosApostas, processarJogadaPptPrivado, obterPartidasAtivas, reembolsarPartidasAtivas } from './apostas.js';
 import { processarComandosFnaf, obterPartidasFnafAtivas } from './fnaf.js';
+import { processarComandosGwyf, obterPartidasGwyfAtivas, reembolsarPartidasGwyfAtivas } from './cassino-gwyf.js';
 import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, registrarMensagemPatoMetaSecreta, forcarSpawnPato, forcarSpawnPatoLendario, iniciarChuvaDePatos, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
 import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp, resetarXpUsuario } from './xp.js';
@@ -2000,6 +2001,7 @@ async function reiniciarComAvisoSeJogando(origem = 'sistema') {
     return ativas.length;
 }
 
+try { global._gwyfParte2Ativa = Boolean(lerDados().gwyfParte2Ativa); } catch (_) { global._gwyfParte2Ativa = false; }
 const app = express();
 app.use(express.json({ limit: '50mb' }));
 
@@ -3470,6 +3472,11 @@ async function iniciarBot() {
                 });
                 return;
             }
+            const _gwyfTratado = await processarComandosGwyf({
+                textoOriginal: texto, chatId, participanteId, nomeContato, enviarSeguro
+            });
+            if (_gwyfTratado) return;
+
             const _fnafTratado = await processarComandosFnaf({
                 cmd, textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo, autorizado,
                 deps: { enviarSeguro, lerRanking, salvarRanking, lerConquistas, salvarConquistas, darConquista, notificarNovasConquistas }
@@ -4039,7 +4046,7 @@ async function iniciarBot() {
                 "🪙 *ECONOMIA, LOJA, JOGOS & PATO*",
                 "• *!eco* — Central completa da Economia e Jogos",
                 "• *!daily* / *!saldo* / *!loja* / *!emprestimo* / *!resgatar*",
-                "• *!fnaf* / *!rinha* / *!galo* / *!roleta* / *!bj* / *!apostar* / *!ppt* — Jogos e Quiz valendo GuriCoins",
+                "• *!bet* — Central completa do Cassino (13+ jogos, PvP, Roleta, BJ, Rinha e GWYF)\n• *!fnaf* — Minigame Quiz de FNAF (Fácil, Normal e Difícil)",
                 "• *!pato* / *!patos* / *!missoes* — Caça aos patos e missões",
                 "",
                 "🎉 *ZOEIRA, FIGURINHAS & SUGESTÕES*",
@@ -4463,9 +4470,57 @@ async function iniciarBot() {
                     "• *!addadm* / *!remadm @pessoa* / *!adms* / *!grupos* / *!desvincular*",
                     "",
                     "⚙️ *SERVIDOR*",
-                    "• *!statusbot* / *!status* / *!ping* / *!logs* / *!atualizar* / *!backup [salvar|ultimo|limpar]*"
+                    "• *!update* / *!reiniciar* / *!statusbot* / *!status* / *!logs* / *!atualizar* / *!backup [salvar|ultimo|limpar]*"
                 ].join("\n");
                 await enviarSeguro(destino, { text: menuTexto });
+                return;
+            }
+
+            if (cmd === '!update' || cmd.startsWith('!update ')) {
+                const argUp = texto.trim().split(/\s+/).slice(1).join(' ').toLowerCase();
+                const dUp = lerDados();
+                if (argUp === 'aplicar' || argUp === '1' || argUp === 'gwyf' || argUp === 'instalar') {
+                    dUp.gwyfParte2Ativa = true;
+                    global._gwyfParte2Ativa = true;
+                    salvarDados(dUp, true);
+                    if (fs.existsSync('sugestoes.json')) {
+                        const sg = JSON.parse(fs.readFileSync('sugestoes.json', 'utf8'));
+                        (sg.lista || []).forEach(s => {
+                            if (String(s.texto || '').includes('Pacote 2 GWYF')) {
+                                s.concluida = true;
+                                s.status = 'concluida';
+                            }
+                        });
+                        fs.writeFileSync('sugestoes.json', JSON.stringify(sg, null, 2));
+                    }
+                    await enviarSeguro(destino, {
+                        text: [
+                            '🚀✅ *UPDATE APLICADO COM SUCESSO!*',
+                            '',
+                            '🎰 *Expansão GWYF — Pacote 2 (6 Novos Jogos) ATIVADA no !bet:*',
+                            '• *!bet roda <valor>* — Wheel of Fortune',
+                            '• *!bet moneywheel <valor> <cor>* — Money Wheel (até 10x)',
+                            '• *!bet pinguim <valor> <passos>* — Penguin Cross',
+                            '• *!bet keno <valor> <n1 n2 n3>* — Keno',
+                            '• *!bet baccarat <valor> <lado>* — Baccarat',
+                            '• *!bet poker <valor>* — 1P Poker'
+                        ].join('\n')
+                    });
+                    return;
+                }
+                const stPacote2 = dUp.gwyfParte2Ativa ? '✅ *INSTALADO*' : '⏳ *PRONTO PARA APLICAR*';
+                await enviarSeguro(destino, {
+                    text: [
+                        '📦⚙️ *CENTRAL DE UPDATES PROGRAMADOS*',
+                        '━━━━━━━━━━━━━━━━━━━━━━',
+                        `*1.* 🎰 *Expansão Cassino GWYF (6 jogos restantes)* — ${stPacote2}`,
+                        '   ↳ _Wheel of Fortune, Money Wheel, Penguin Cross, Keno, Baccarat e 1P Poker_',
+                        '',
+                        dUp.gwyfParte2Ativa
+                            ? '✅ Todos os updates programados já foram aplicados!'
+                            : '👉 Digite *!update aplicar* para liberar essa expansão agora mesmo!'
+                    ].join('\n')
+                });
                 return;
             }
 

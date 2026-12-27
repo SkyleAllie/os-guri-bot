@@ -219,8 +219,16 @@ export async function processarComandosApostas({
     textoOriginal, chatId, participanteId, nomeContato, msg,
     sock, enviarSeguro, extrairContextInfo, resolverJidReal, autorizado = false
 }) {
-    const partes = textoOriginal.trim().split(/\s+/);
-    const base = partes[0].toLowerCase();
+    let partes = textoOriginal.trim().split(/\s+/);
+    let base = partes[0].toLowerCase();
+    if (base === '!bet' && partes[1]) {
+        const subA = partes[1].toLowerCase();
+        const subsApostas = ['bj', 'blackjack', '21', 'roleta', 'roulette', 'rinha', 'galo', 'treinargalo', 'nomegalo', 'ppt', 'coinflip', 'cf', 'duelo'];
+        if (subsApostas.includes(subA)) {
+            base = '!' + subA;
+            partes = [base, ...partes.slice(2)];
+        }
+    }
 
     const comandosValidos = [
         '!bj', '!blackjack', '!21',
@@ -926,6 +934,35 @@ export async function processarComandosApostas({
         const aposta = parseValorAposta(valorArg, eu.coins);
         const ehPptAmistoso = (base === '!ppt' && !valorArg);
 
+        if (!rawAlvo && base === '!bet') {
+            const extraParte2 = global._gwyfParte2Ativa
+                ? '\n• *!bet roda* / *!bet moneywheel* / *!bet pinguim* / *!bet keno* / *!bet baccarat* / *!bet poker* _(Expansão GWYF)_'
+                : '';
+            const painelBet = [
+                '🎰🎲 *CENTRAL DE APOSTAS & CASSINO (!BET)* 🪙',
+                '━━━━━━━━━━━━━━━━━━━━━━',
+                '🃏 *Clássicos & PvP:*',
+                '• *!bj <valor>* — Blackjack 21 (solo ou mesa multiplayer com *!entrar*)',
+                '• *!roleta <valor> <vermelho|preto|0-36>* — Roleta do Cassino (*2x* / *14x*)',
+                '• *!rinha <valor>* / *!rinha @pessoa <valor>* — Rinha de Galo do Vininão (*!galo*)',
+                '• *!bet @pessoa <valor>* (ou *!apostar*) — Cara ou Coroa 50/50',
+                '• *!ppt @pessoa [valor]* — Pedra, Papel ou Tesoura (secreto na DM)',
+                '',
+                '🔥 *Jogos Gamble With Your Friends (use direto ou com !bet ...):*',
+                '• *!crash <valor>* — Foguetinho (*!parar* antes de explodir)',
+                '• *!minas <valor> [1-5]* — Campo Minado (*!abrir 1-9* e *!sacar*)',
+                '• *!corrida <valor> <1-4>* — Corrida de Patos (*3.5x*)',
+                '• *!slots <valor>* — Caça-Níquel (*0.5x* a *10x*)',
+                '• *!plinko <valor>* — Bolinha nos pinos (*0.4x* a *15x*)',
+                '• *!torre <valor>* — Dragon Tower (*!subir 1-3* e *!sacar*)',
+                '• *!dados <valor>* — Street Craps (*2x*)',
+                '• *!hilo <valor>* — Carta *!maior* ou *!menor* (*!sacar*)' + extraParte2,
+                '',
+                `🪙 *Seu saldo:* *${eu.coins} GuriCoins* (sem limite máximo de aposta!)`
+            ].join('\n');
+            await enviarSeguro(chatId, { text: painelBet });
+            return true;
+        }
         if (!rawAlvo || (!ehPptAmistoso && aposta < 1)) {
             const ajudaPvp = [
                 '🎲 *APOSTAS DOS GURI (100% JUSTAS)* 🪙',
