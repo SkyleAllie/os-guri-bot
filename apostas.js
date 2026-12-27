@@ -4,6 +4,7 @@ import { lerEconomia, salvarEconomia, garantirUsuarioEco } from './economia.js';
 const mesasBlackjackGrupo = new Map(); // chave: chatId -> objeto da mesa multiplayer/solo
 const desafiosPvp = new Map();         // chave: chatId_desafiadoId
 const duelosPptAtivos = new Map();     // chave: jidJogador -> dueloObj
+const desafiosRinha = new Map();       // chave: chatId_desafiadoId -> rinhaObj
 
 const NAIPES = ['♠️', '♥️', '♦️', '♣️'];
 const VALORES = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
@@ -47,6 +48,59 @@ function formatarMao(mao, ocultarSegunda = false) {
         return `[${mao[0].v}${mao[0].n}] [🎴 ??]`;
     }
     return mao.map(c => `[${c.v}${c.n}]`).join(' ');
+}
+
+
+function garantirGaloUsuario(u, nomeDono = 'Membro') {
+    if (!u.galo || typeof u.galo !== 'object') {
+        const nomesIniciais = ['Carijó', 'Indio Gigante', 'Garnizé', 'Galo de Briga', 'Pena de Aço', 'Bico Fino'];
+        const baseNome = nomesIniciais[crypto.randomInt(0, nomesIniciais.length)];
+        u.galo = {
+            nome: `${baseNome} de ${nomeDono.split(' ')[0]}`,
+            nivel: 1,
+            forca: 10,
+            agilidade: 10,
+            resistencia: 10,
+            vitorias: 0,
+            derrotas: 0,
+            ultimoTreinoTs: 0
+        };
+    }
+    return u.galo;
+}
+
+function simularLutaGalos(g1, g2) {
+    let hp1 = 75 + g1.resistencia * 3 + g1.nivel * 4;
+    let hp2 = 75 + g2.resistencia * 3 + g2.nivel * 4;
+    const rounds = [];
+
+    for (let r = 1; r <= 5 && hp1 > 0 && hp2 > 0; r++) {
+        // Turno Galo 1 -> Galo 2
+        const esquiva2 = Math.min(0.28, Math.max(0.05, (g2.agilidade - g1.agilidade) * 0.015 + 0.10));
+        if (Math.random() < esquiva2) {
+            rounds.push(`• *Round ${r}:* 💨 *${g2.nome}* deu um salto ninja e esquivou da esporada de *${g1.nome}*!`);
+        } else {
+            const crit1 = Math.random() < (0.12 + g1.agilidade * 0.005);
+            const dano1 = Math.max(8, Math.round((g1.forca * 1.4 + crypto.randomInt(6, 19)) * (crit1 ? 1.55 : 1)));
+            hp2 = Math.max(0, hp2 - dano1);
+            rounds.push(`• *Round ${r}:* ${crit1 ? '💥 *CRÍTICO!* ' : '🐓 '}*${g1.nome}* cravou a espora em *${g2.nome}* (*-${dano1} HP* | restam *${hp2}*)`);
+        }
+        if (hp2 <= 0) break;
+
+        // Turno Galo 2 -> Galo 1
+        const esquiva1 = Math.min(0.28, Math.max(0.05, (g1.agilidade - g2.agilidade) * 0.015 + 0.10));
+        if (Math.random() < esquiva1) {
+            rounds.push(`  ↳ 💨 *${g1.nome}* desviou no ar do contra-ataque de *${g2.nome}*!`);
+        } else {
+            const crit2 = Math.random() < (0.12 + g2.agilidade * 0.005);
+            const dano2 = Math.max(8, Math.round((g2.forca * 1.4 + crypto.randomInt(6, 19)) * (crit2 ? 1.55 : 1)));
+            hp1 = Math.max(0, hp1 - dano2);
+            rounds.push(`  ↳ ${crit2 ? '💥 *CRÍTICO!* ' : '🥊 '}*${g2.nome}* revidou com bicada brutal (*-${dano2} HP* | restam *${hp1}*)`);
+        }
+    }
+
+    const g1Venceu = hp1 >= hp2;
+    return { g1Venceu, hp1, hp2, rounds };
 }
 
 function parseValorAposta(arg, saldoAtual) {
@@ -176,6 +230,8 @@ export async function processarComandosApostas({
         '!stand', '!parar', '!ficar',
         '!double', '!dobrar',
         '!apostar', '!bet', '!duelo', '!coinflip', '!cf', '!ppt',
+        '!roleta', '!roulette',
+        '!rinha', '!galo', '!treinargalo', '!nomegalo', '!batizargalo',
         '!aceitar', '!recusar', '!negar'
     ];
     if (!comandosValidos.includes(base)) return false;
@@ -247,10 +303,7 @@ export async function processarComandosApostas({
             });
             return true;
         }
-        if (aposta > 500) {
-            await enviarSeguro(chatId, { text: '⚠️ A aposta máxima por mesa no Blackjack é de *500 GuriCoins*!' });
-            return true;
-        }
+
         if (eu.coins < aposta) {
             await enviarSeguro(chatId, { text: `❌ Saldo insuficiente! Você tem *${eu.coins} GuriCoins*.` });
             return true;
@@ -522,6 +575,346 @@ export async function processarComandosApostas({
         return true;
     }
 
+
+    // =========================================================================
+    // 3. ROLETA DE CASSINO (!roleta <valor> <vermelho|preto|verde|0-36>)
+    // =========================================================================
+    if (['!roleta', '!roulette'].includes(base)) {
+        const aposta = parseValorAposta(partes[1], eu.coins);
+        const escolhaRaw = (partes[2] || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+        if (!partes[1] || !escolhaRaw) {
+            const painelRoleta = [
+                '🎡 *ROLETA DO CASSINO DOS GURI* 🎰',
+                '━━━━━━━━━━━━━━━━━━━━━━',
+                '💰 *Aposta:* sem limite máximo! (mín. *1 GC* ou *!roleta all vermelho*)',
+                '',
+                '🎨 *Apostas por Cor:*',
+                '• *!roleta <valor> vermelho* 🔴 — Paga *2x*',
+                '• *!roleta <valor> preto* ⚫ — Paga *2x*',
+                '• 🟢 _Não pode ser verde_',
+                '',
+                '🎯 *Aposta em Número Exato (0 a 36):*',
+                '• *!roleta <valor> 29* — Paga *14x* se cravar o número!',
+                '',
+                `🪙 *Seu saldo atual:* *${eu.coins} GuriCoins*`
+            ].join('\n');
+            await enviarSeguro(chatId, { text: painelRoleta });
+            return true;
+        }
+
+        if (aposta < 1) {
+            await enviarSeguro(chatId, { text: '⚠️ Valor inválido! Use por exemplo: *!roleta 50 vermelho* ou *!roleta 100 29*.' });
+            return true;
+        }
+
+        if (eu.coins < aposta) {
+            await enviarSeguro(chatId, { text: `❌ Saldo insuficiente! Você tem *${eu.coins} GuriCoins*.` });
+            return true;
+        }
+
+        let tipoAposta = '';
+        let alvoCor = '';
+        let alvoNum = -1;
+
+        if (['vermelho', 'red', 'vm', 'v'].includes(escolhaRaw)) {
+            tipoAposta = 'cor';
+            alvoCor = 'vermelho';
+        } else if (['preto', 'black', 'pr', 'p'].includes(escolhaRaw)) {
+            tipoAposta = 'cor';
+            alvoCor = 'preto';
+        } else if (['verde', 'green', 'vd'].includes(escolhaRaw)) {
+            tipoAposta = 'cor';
+            alvoCor = 'verde';
+        } else if (/^\d+$/.test(escolhaRaw)) {
+            const n = parseInt(escolhaRaw, 10);
+            if (n < 0 || n > 36) {
+                await enviarSeguro(chatId, { text: '⚠️ Escolha um número entre *0* e *36* (ou *vermelho* / *preto*)!' });
+                return true;
+            }
+            tipoAposta = 'numero';
+            alvoNum = n;
+        } else {
+            await enviarSeguro(chatId, { text: '⚠️ Escolha inválida! Use *vermelho*, *preto* ou um número de *0 a 36*.' });
+            return true;
+        }
+
+        // Desconta a aposta
+        eu.coins -= aposta;
+
+        // Sorteia número real da roleta europeia (0 a 36)
+        const numeroSorteado = crypto.randomInt(0, 37);
+        const VERMELHOS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
+        const corSorteada = numeroSorteado === 0 ? 'verde' : (VERMELHOS.has(numeroSorteado) ? 'vermelho' : 'preto');
+        const emojiCor = corSorteada === 'verde' ? '🟢' : (corSorteada === 'vermelho' ? '🔴' : '⚫');
+
+        let ganhou = false;
+        let multiplicador = 0;
+
+        if (tipoAposta === 'cor' && alvoCor === corSorteada) {
+            ganhou = true;
+            multiplicador = corSorteada === 'verde' ? 14 : 2;
+        } else if (tipoAposta === 'numero' && alvoNum === numeroSorteado) {
+            ganhou = true;
+            multiplicador = 14;
+        }
+
+        const tagUser = '@' + participanteId.split('@')[0];
+        const descEscolha = tipoAposta === 'cor'
+            ? (alvoCor === 'vermelho' ? '🔴 Vermelho' : (alvoCor === 'preto' ? '⚫ Preto' : '🟢 Verde'))
+            : `🎯 Número *${alvoNum}*`;
+
+        if (ganhou) {
+            const premioTotal = aposta * multiplicador;
+            const lucro = premioTotal - aposta;
+            eu.coins += premioTotal;
+            eu.totalGanho = (eu.totalGanho || 0) + lucro;
+            salvarEconomia(db);
+
+            const extraVerde = alvoCor === 'verde' ? '\n🤯 *MILAGRE ABSOLUTO!* ELE APOSTOU NO VERDE E CAIU NO ZERO!!' : '';
+            await enviarSeguro(chatId, {
+                text: [
+                    '🎡✨ *ROLETA DO CASSINO — DEU GREEN!* ✨🎡',
+                    '',
+                    `👤 *Apostador:* ${tagUser}`,
+                    `🎲 *Sua aposta:* ${descEscolha} (*${aposta} GC*)`,
+                    `📍 *Bolinha parou em:* *${numeroSorteado}* ${emojiCor} (*${corSorteada.toUpperCase()}*)`,
+                    extraVerde,
+                    `💰 *Prêmio (${multiplicador}x):* *+${lucro} GuriCoins* de lucro!`,
+                    `🪙 *Novo saldo:* *${eu.coins} GC*`
+                ].filter(Boolean).join('\n'),
+                mentions: [participanteId]
+            });
+        } else {
+            salvarEconomia(db);
+            if (alvoCor === 'verde') {
+                await enviarSeguro(chatId, {
+                    text: [
+                        `🚨 *NÃO PODE SER VERDE ${tagUser} IMBECIL!* 🚨`,
+                        '',
+                        `📍 *Bolinha parou em:* *${numeroSorteado}* ${emojiCor} (*${corSorteada.toUpperCase()}*)`,
+                        `💸 *Perdeu:* *-${aposta} GuriCoins* (tava escrito que não podia ser verde 😂)`,
+                        `🪙 *Saldo restante:* *${eu.coins} GC*`
+                    ].join('\n'),
+                    mentions: [participanteId]
+                });
+            } else {
+                await enviarSeguro(chatId, {
+                    text: [
+                        '🎡💀 *ROLETA DO CASSINO — PERDEU!*',
+                        '',
+                        `👤 *Apostador:* ${tagUser}`,
+                        `🎲 *Sua aposta:* ${descEscolha} (*${aposta} GC*)`,
+                        `📍 *Bolinha parou em:* *${numeroSorteado}* ${emojiCor} (*${corSorteada.toUpperCase()}*)`,
+                        `💸 *Prejuízo:* *-${aposta} GuriCoins*`,
+                        `🪙 *Saldo restante:* *${eu.coins} GC*`
+                    ].join('\n'),
+                    mentions: [participanteId]
+                });
+            }
+        }
+        return true;
+    }
+
+
+    // =========================================================================
+    // 4. RINHA DE GALO DA CENTRAL (PATROCINADA PELO VININÃO)
+    // =========================================================================
+    if (['!nomegalo', '!batizargalo'].includes(base)) {
+        const novoNome = partes.slice(1).join(' ').trim().slice(0, 28);
+        if (!novoNome) {
+            await enviarSeguro(chatId, { text: '🐓 Use: *!nomegalo <nome do seu galo>* (ex: *!nomegalo Carijó do Vininão*).' });
+            return true;
+        }
+        const galo = garantirGaloUsuario(eu, nomeContato);
+        galo.nome = novoNome;
+        salvarEconomia(db);
+        await enviarSeguro(chatId, { text: `🐓🏷️ Seu galo agora se chama *${galo.nome}*! (Use *!galo* para ver a ficha)` });
+        return true;
+    }
+
+    if (base === '!treinargalo') {
+        const galo = garantirGaloUsuario(eu, nomeContato);
+        const cdTreino = 15 * 60 * 1000;
+        if (galo.ultimoTreinoTs && agora - galo.ultimoTreinoTs < cdTreino) {
+            const restMin = Math.ceil((cdTreino - (agora - galo.ultimoTreinoTs)) / 60000);
+            await enviarSeguro(chatId, { text: `⏳ *${galo.nome}* está descansando no poleiro! Aguarde *${restMin} min* para treinar de novo.` });
+            return true;
+        }
+        if (eu.coins < 15) {
+            await enviarSeguro(chatId, { text: `❌ O treino na academia do Vininão custa *15 GuriCoins* e você tem *${eu.coins} GC*.` });
+            return true;
+        }
+        eu.coins -= 15;
+        galo.ultimoTreinoTs = agora;
+        galo.nivel += 1;
+        const attrs = ['forca', 'agilidade', 'resistencia'];
+        const escolhido = attrs[crypto.randomInt(0, attrs.length)];
+        galo[escolhido] += 2;
+        galo.forca += 1;
+        salvarEconomia(db);
+        const labelAttr = escolhido === 'forca' ? '⚔️ Força (+3)' : (escolhido === 'agilidade' ? '💨 Agilidade (+2)' : '🛡️ Resistência (+2)');
+        await enviarSeguro(chatId, {
+            text: [
+                '🐓💪 *TREINO CONCLUÍDO NO TERREIRO DO VININÃO!*',
+                '',
+                `🐔 *Galo:* *${galo.nome}* (Nível *${galo.nivel}*)`,
+                `📈 *Evolução:* ${labelAttr}`,
+                `📊 *Status:* ⚔️ ${galo.forca} | 💨 ${galo.agilidade} | 🛡️ ${galo.resistencia}`,
+                `🪙 *Saldo restante:* *${eu.coins} GC*`
+            ].join('\n')
+        });
+        return true;
+    }
+
+    if (base === '!galo') {
+        const galo = garantirGaloUsuario(eu, nomeContato);
+        salvarEconomia(db);
+        await enviarSeguro(chatId, {
+            text: [
+                '🐓🏆 *FICHA DO GALO — RINHA DO VININÃO*',
+                '━━━━━━━━━━━━━━━━━━━━━━',
+                `🐔 *Nome:* *${galo.nome}* (Lvl *${galo.nivel}*)`,
+                `👤 *Dono:* @${participanteId.split('@')[0]}`,
+                `⚔️ *Força:* ${galo.forca}   |   💨 *Agilidade:* ${galo.agilidade}   |   🛡️ *Resistência:* ${galo.resistencia}`,
+                `🏅 *Cartel:* *${galo.vitorias}V* / *${galo.derrotas}D*`,
+                '',
+                '👉 *!nomegalo <nome>* — Muda o nome do galo',
+                '👉 *!treinargalo* — Treina por *15 GC* (sobe nível e status)',
+                '👉 *!rinha <valor>* — Luta contra um galo do Vininão (*2x*)',
+                '👉 *!rinha @pessoa <valor>* — Desafia o galo de outro membro'
+            ].join('\n'),
+            mentions: [participanteId]
+        });
+        return true;
+    }
+
+    if (base === '!rinha') {
+        const ctx = extrairContextInfo(msg) || msg?.message?.extendedTextMessage?.contextInfo || {};
+        const rawAlvo = (Array.isArray(ctx.mentionedJid) && ctx.mentionedJid[0]) || ctx.participant || '';
+        const tokensSemMencao = partes.slice(1).filter(p => !p.startsWith('@'));
+        const valorArg = tokensSemMencao.find(p => /^\d+$/.test(p) || ['all', 'tudo', 'metade', 'half'].includes(p.toLowerCase()));
+        const aposta = parseValorAposta(valorArg, eu.coins);
+
+        if (!valorArg || aposta < 1) {
+            const galo = garantirGaloUsuario(eu, nomeContato);
+            salvarEconomia(db);
+            await enviarSeguro(chatId, {
+                text: [
+                    '🐓🔥 *RINHA DE GALO DA CENTRAL* 🔥🐓',
+                    '_Patrocínio Oficial: Vininão Bets™_',
+                    '━━━━━━━━━━━━━━━━━━━━━━',
+                    `🐔 *Seu Galo:* *${galo.nome}* (Lvl ${galo.nivel} • ${galo.vitorias}V/${galo.derrotas}D)`,
+                    '',
+                    '🥊 *Modos de Combate (sem limite de aposta):*',
+                    '• *!rinha <valor>* — Enfrenta um galo do Vininão (paga *2x*)',
+                    '• *!rinha @pessoa <valor>* — Desafia o galo de outro membro',
+                    '• *!galo* — Ver ficha | *!treinargalo* — Treinar (*15 GC*) | *!nomegalo <nome>*'
+                ].join('\n')
+            });
+            return true;
+        }
+
+
+        if (eu.coins < aposta) {
+            await enviarSeguro(chatId, { text: `❌ Saldo insuficiente! Você tem *${eu.coins} GuriCoins*.` });
+            return true;
+        }
+
+        const meuGalo = garantirGaloUsuario(eu, nomeContato);
+
+        // Modo PvP contra outro membro
+        if (rawAlvo) {
+            const alvoId = await resolverJidReal(sock, chatId, rawAlvo).catch(() => rawAlvo);
+            if (alvoId === participanteId) {
+                await enviarSeguro(chatId, { text: '🤡 Seu galo não vai brigar contra ele mesmo!' });
+                return true;
+            }
+            const alvo = garantirUsuarioEco(db, alvoId, 'Membro');
+            if ((alvo.coins || 0) < aposta) {
+                await enviarSeguro(chatId, { text: `❌ @${alvoId.split('@')[0]} não tem *${aposta} GuriCoins* para cobrir a rinha!`, mentions: [alvoId] });
+                return true;
+            }
+            const galoRival = garantirGaloUsuario(alvo, alvo.nome || 'Rival');
+            salvarEconomia(db);
+
+            desafiosRinha.set(`${chatId}_${alvoId}`, {
+                desafianteId: participanteId,
+                desafianteNome: nomeContato,
+                desafiadoId: alvoId,
+                aposta,
+                criadoEm: agora
+            });
+
+            await enviarSeguro(chatId, {
+                text: [
+                    '🐓⚔️ *DESAFIO NO TERREIRO DO VININÃO!* ⚔️🐓',
+                    '',
+                    `🔴 *Desafiante:* @${participanteId.split('@')[0]} com *${meuGalo.nome}* (Lvl ${meuGalo.nivel})`,
+                    `🔵 *Desafiado:* @${alvoId.split('@')[0]} com *${galoRival.nome}* (Lvl ${galoRival.nivel})`,
+                    `💰 *Bolsa da luta:* *${aposta} GuriCoins* cada (vencedor leva *${aposta * 2} GC*!)`,
+                    '',
+                    `👉 @${alvoId.split('@')[0]}, digite *!aceitar* ou *!recusar*!`
+                ].join('\n'),
+                mentions: [participanteId, alvoId]
+            });
+            return true;
+        }
+
+        // Modo Banca contra Galo do Vininão
+        const rivaisVininao = [
+            { nome: 'Carijó Turbinado do Vininão', nivel: meuGalo.nivel, forca: Math.max(9, meuGalo.forca + crypto.randomInt(-2, 2)), agilidade: Math.max(9, meuGalo.agilidade + crypto.randomInt(-2, 2)), resistencia: Math.max(9, meuGalo.resistencia + crypto.randomInt(-2, 2)) },
+            { nome: 'Indio Gigante de Sapucaia', nivel: meuGalo.nivel, forca: Math.max(10, meuGalo.forca + crypto.randomInt(-1, 2)), agilidade: Math.max(8, meuGalo.agilidade + crypto.randomInt(-2, 1)), resistencia: Math.max(10, meuGalo.resistencia + crypto.randomInt(-1, 2)) },
+            { nome: 'Garnizé Ninja do Vininão', nivel: meuGalo.nivel, forca: Math.max(8, meuGalo.forca + crypto.randomInt(-2, 1)), agilidade: Math.max(11, meuGalo.agilidade + crypto.randomInt(0, 3)), resistencia: Math.max(8, meuGalo.resistencia + crypto.randomInt(-2, 1)) }
+        ];
+        const galoBanca = rivaisVininao[crypto.randomInt(0, rivaisVininao.length)];
+
+        eu.coins -= aposta;
+        const resLuta = simularLutaGalos(meuGalo, galoBanca);
+
+        if (resLuta.g1Venceu) {
+            const premio = aposta * 2;
+            eu.coins += premio;
+            eu.totalGanho = (eu.totalGanho || 0) + aposta;
+            meuGalo.vitorias += 1;
+            if (meuGalo.vitorias % 3 === 0) {
+                meuGalo.nivel += 1;
+                meuGalo.forca += 1;
+            }
+            salvarEconomia(db);
+            await enviarSeguro(chatId, {
+                text: [
+                    '🐓🏆 *RINHA DO VININÃO — VITÓRIA!* 🏆🐓',
+                    '',
+                    `🔴 *${meuGalo.nome}* (Lvl ${meuGalo.nivel}) 🆚 🔵 *${galoBanca.nome}*`,
+                    '━━━━━━━━━━━━━━━',
+                    resLuta.rounds.join('\n'),
+                    '━━━━━━━━━━━━━━━',
+                    `🎉 *@${participanteId.split('@')[0]}* venceu a rinha e faturou *+${aposta} GuriCoins* de lucro!`,
+                    `🪙 *Novo saldo:* *${eu.coins} GC* • *Cartel:* ${meuGalo.vitorias}V/${meuGalo.derrotas}D`
+                ].join('\n'),
+                mentions: [participanteId]
+            });
+        } else {
+            meuGalo.derrotas += 1;
+            salvarEconomia(db);
+            await enviarSeguro(chatId, {
+                text: [
+                    '🐓💀 *RINHA DO VININÃO — NOCAUTEADO!*',
+                    '',
+                    `🔴 *${meuGalo.nome}* (Lvl ${meuGalo.nivel}) 🆚 🔵 *${galoBanca.nome}*`,
+                    '━━━━━━━━━━━━━━━',
+                    resLuta.rounds.join('\n'),
+                    '━━━━━━━━━━━━━━━',
+                    `💸 *@${participanteId.split('@')[0]}* perdeu *-${aposta} GuriCoins* pro Vininão!`,
+                    `🪙 *Saldo restante:* *${eu.coins} GC* • *Cartel:* ${meuGalo.vitorias}V/${meuGalo.derrotas}D`
+                ].join('\n'),
+                mentions: [participanteId]
+            });
+        }
+        return true;
+    }
+
     // =========================================================================
     // 2. APOSTAS PVP JUSTAS (!apostar @pessoa <valor>, !coinflip, !ppt + !aceitar)
     // =========================================================================
@@ -552,10 +945,6 @@ export async function processarComandosApostas({
         const alvoId = await resolverJidReal(sock, chatId, rawAlvo).catch(() => rawAlvo);
         if (alvoId === participanteId) {
             await enviarSeguro(chatId, { text: '🤡 Você não pode apostar contra si mesmo! Use *!bj <valor>* para jogar Blackjack.' });
-            return true;
-        }
-        if (!ehPptAmistoso && aposta > 1000) {
-            await enviarSeguro(chatId, { text: '⚠️ O limite máximo por duelo PvP é de *1.000 GuriCoins*!' });
             return true;
         }
         if (!ehPptAmistoso && eu.coins < aposta) {
@@ -591,6 +980,50 @@ export async function processarComandosApostas({
     // !aceitar
     if (base === '!aceitar') {
         const chaveDesafio = `${chatId}_${participanteId}`;
+        const rinhaPvp = desafiosRinha.get(chaveDesafio);
+        if (rinhaPvp && (agora - rinhaPvp.criadoEm <= 2 * 60 * 1000)) {
+            desafiosRinha.delete(chaveDesafio);
+            if (['!recusar', '!negar'].includes(base)) {
+                await enviarSeguro(chatId, {
+                    text: `🐔🏃 @${participanteId.split('@')[0]} arregou e recusou a rinha contra @${rinhaPvp.desafianteId.split('@')[0]}!`,
+                    mentions: [participanteId, rinhaPvp.desafianteId]
+                });
+                return true;
+            }
+            const p1 = garantirUsuarioEco(db, rinhaPvp.desafianteId, rinhaPvp.desafianteNome);
+            const p2 = eu;
+            if (p1.coins < rinhaPvp.aposta || p2.coins < rinhaPvp.aposta) {
+                await enviarSeguro(chatId, { text: '❌ Um dos donos não tem mais GuriCoins suficientes para cobrir a rinha!' });
+                return true;
+            }
+            p1.coins -= rinhaPvp.aposta;
+            p2.coins -= rinhaPvp.aposta;
+            const g1 = garantirGaloUsuario(p1, p1.nome);
+            const g2 = garantirGaloUsuario(p2, p2.nome);
+            const resLuta = simularLutaGalos(g1, g2);
+            const vencedor = resLuta.g1Venceu ? p1 : p2;
+            const perdedor = resLuta.g1Venceu ? p2 : p1;
+            const gVenc = resLuta.g1Venceu ? g1 : g2;
+            const gPerd = resLuta.g1Venceu ? g2 : g1;
+            vencedor.coins += rinhaPvp.aposta * 2;
+            vencedor.totalGanho = (vencedor.totalGanho || 0) + rinhaPvp.aposta;
+            gVenc.vitorias += 1;
+            gPerd.derrotas += 1;
+            salvarEconomia(db);
+            await enviarSeguro(chatId, {
+                text: [
+                    '🐓🔥 *RINHA PVP — TERREIRO DO VININÃO!* 🔥🐓',
+                    '',
+                    `🔴 *${g1.nome}* (@${p1.id.split('@')[0]}) 🆚 🔵 *${g2.nome}* (@${p2.id.split('@')[0]})`,
+                    '━━━━━━━━━━━━━━━',
+                    resLuta.rounds.join('\n'),
+                    '━━━━━━━━━━━━━━━',
+                    `🏆 *Vencedor:* *${gVenc.nome}* (@${vencedor.id.split('@')[0]}) levou *+${rinhaPvp.aposta} GuriCoins* de lucro!`
+                ].join('\n'),
+                mentions: [p1.id, p2.id]
+            });
+            return true;
+        }
         const desafio = desafiosPvp.get(chaveDesafio);
         if (!desafio) {
             await enviarSeguro(chatId, { text: 'ℹ️ Você não tem nenhum desafio de aposta pendente no momento.' });

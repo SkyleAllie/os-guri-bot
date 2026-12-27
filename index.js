@@ -14,6 +14,7 @@ import { resolverJidReal } from './jid.js';
 import { executarPerfil, gerarCardPerfil } from './perfil.js';
 import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, obterCustomizacaoPerfilEco, lerEconomia, salvarEconomia, garantirUsuarioEco, processarComandosEconomia, tickCobrancaAgiota } from './economia.js';
 import { processarComandosApostas, processarJogadaPptPrivado, obterPartidasAtivas, reembolsarPartidasAtivas } from './apostas.js';
+import { processarComandosFnaf, obterPartidasFnafAtivas } from './fnaf.js';
 import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, registrarMensagemPatoMetaSecreta, forcarSpawnPato, forcarSpawnPatoLendario, iniciarChuvaDePatos, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
 import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp, resetarXpUsuario } from './xp.js';
@@ -369,7 +370,11 @@ export const CONQUISTAS = [
     { id: 'gameplay_clt', nome: '👷 Gameplay de CLT', desc: 'Mandou mensagem nos 3 turnos do mesmo dia (manhã, tarde e noite)' },
     { id: 'cacador_patos', nome: '🦆 Caçador de Patos', desc: 'Capturou seu primeiro pato no evento Pega o Pato' },
     { id: 'pato_lendario', nome: '👑🦆 Rei do Lago', desc: 'Capturou um Pato Lendário Supremo no RNG' },
-    { id: 'mestre_missoes', nome: '📋 CLT Exemplar', desc: 'Completou todas as 4 missões diárias no mesmo dia' }
+    { id: 'mestre_missoes', nome: '📋 CLT Exemplar', desc: 'Completou todas as 4 missões diárias no mesmo dia' },
+    { id: 'elon_mosca', nome: '🚀 Elon Mosca', desc: 'Assumiu o 1º lugar dos mais ricos em GuriCoins da Central' },
+    { id: 'fnaf_facil', nome: '🐻 Vigia Noturno', desc: 'Venceu o Quiz de FNAF no modo Fácil' },
+    { id: 'fnaf_normal', nome: '🍕 Especialista da Fazbear', desc: 'Venceu o Quiz de FNAF no modo Normal' },
+    { id: 'fnaf_dificil', nome: '🟣 Mestre da Lore (Afton)', desc: 'Venceu o Quiz de FNAF no modo Difícil' }
 ];
 
 const RANKING_CORES_PADRAO = {
@@ -1873,7 +1878,7 @@ const schedulerInterval = setInterval(async () => {
 
         try {
             const novasRank = lerRanking().rankingsFechados ? {} : verificarConquistasRanking();
-            const chatRank = lerRanking().grupoId || dados.grupoId;
+            const chatRank = dados.grupoRankingExtraId || lerRanking().grupoId || dados.grupoId;
             if (chatRank && sockGlobal && novasRank && Object.keys(novasRank).length > 0) {
                 for (const [uid, listaIds] of Object.entries(novasRank)) {
                     await notificarNovasConquistas(chatRank, uid, listaIds);
@@ -1960,7 +1965,7 @@ const autoCommitInterval = setInterval(() => executarAutoCommitGit('15min'), 15 
 if (autoCommitInterval.unref) autoCommitInterval.unref();
 
 async function reiniciarComAvisoSeJogando(origem = 'sistema') {
-    const ativas = typeof obterPartidasAtivas === 'function' ? obterPartidasAtivas() : [];
+    const ativas = [...(typeof obterPartidasAtivas === 'function' ? obterPartidasAtivas() : []), ...(typeof obterPartidasFnafAtivas === 'function' ? obterPartidasFnafAtivas() : [])];
     if (ativas.length > 0 && sockGlobal) {
         const porChat = new Map();
         for (const p of ativas) {
@@ -3465,6 +3470,12 @@ async function iniciarBot() {
                 });
                 return;
             }
+            const _fnafTratado = await processarComandosFnaf({
+                cmd, textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo, autorizado,
+                deps: { enviarSeguro, lerRanking, salvarRanking, lerConquistas, salvarConquistas, darConquista, notificarNovasConquistas }
+            });
+            if (_fnafTratado) return;
+
             const _ecoTratado = await processarComandosEconomia({
                 cmd, textoOriginal: _textoEco,
                 chatId, participanteId, nomeContato, msg,
@@ -4028,7 +4039,7 @@ async function iniciarBot() {
                 "🪙 *ECONOMIA, LOJA, JOGOS & PATO*",
                 "• *!eco* — Central completa da Economia e Jogos",
                 "• *!daily* / *!saldo* / *!loja* / *!emprestimo* / *!resgatar*",
-                "• *!bj* / *!apostar* / *!ppt* — Jogos valendo GuriCoins",
+                "• *!fnaf* / *!rinha* / *!galo* / *!roleta* / *!bj* / *!apostar* / *!ppt* — Jogos e Quiz valendo GuriCoins",
                 "• *!pato* / *!patos* / *!missoes* — Caça aos patos e missões",
                 "",
                 "🎉 *ZOEIRA, FIGURINHAS & SUGESTÕES*",
@@ -5872,7 +5883,14 @@ async function iniciarBot() {
                     }
                 }
 
-                if (!bloqueadoSpammer) {
+                // Anti-flood global do ranking: 1 mensagem contabilizada a cada 15 segundos por pessoa (exceto no Último Ato)
+                if (!global._antiFloodRkMap) global._antiFloodRkMap = new Map();
+                const ultContagemRk = global._antiFloodRkMap.get(partNormC) || 0;
+                const dentroCooldownFlood = !noUltimoAto && (agoraMsC - ultContagemRk < 15000);
+                const msgMuitoCurtaSpam = !noUltimoAto && texto.trim().length <= 1 && !conteudoMsg?.imageMessage && !conteudoMsg?.videoMessage && !conteudoMsg?.audioMessage;
+
+                if (!bloqueadoSpammer && !dentroCooldownFlood && !msgMuitoCurtaSpam) {
+                    global._antiFloodRkMap.set(partNormC, agoraMsC);
                     const temBoostPessoal = usuarioTemBoost2xAtivo(participanteId);
                     const noDropNatal10x = Boolean(dados.dropNatal10xAte && Date.now() < dados.dropNatal10xAte && (!dados.dropNatalGrupoId || dados.dropNatalGrupoId === chatId));
                     const multAtivo = noDropNatal10x ? (dados.dropNatalMult || 20) : ((naHoraDourada || noUltimoAto || naRelampago || noModoResenha || temBoostPessoal) ? 2 : 1);

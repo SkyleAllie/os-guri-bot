@@ -35,7 +35,7 @@ export const ITENS_LOJA = [
         desc: 'Libera !settag <texto> para exibir seu selo VIP no card do !perfil'
     },
 
-    // --- ITENS COLECIONÁVEIS & RELÍQUIAS DOS GURI ---
+    // --- ITENS COLECIONÁVEIS & RELÍQUIAS DOS GURI (COM BUFFS PASSIVOS!) ---
     {
         id: 4,
         chave: 'existe',
@@ -43,7 +43,8 @@ export const ITENS_LOJA = [
         emoji: '🌫️',
         nome: 'existe.',
         preco: 15,
-        desc: '(existe.)'
+        buff: '+2 GC no !daily',
+        desc: '(existe.) • Buff: +2 GC bônus em todo !daily'
     },
     {
         id: 5,
@@ -52,7 +53,8 @@ export const ITENS_LOJA = [
         emoji: '🎧',
         nome: 'Um fone de ouvido pra buscar',
         preco: 35,
-        desc: '(beleza meu rei, só vou buscar o fone aqui na outra casa)'
+        buff: '-30min cooldown no !roubar',
+        desc: '(só vou buscar o fone aqui na outra casa) • Buff: -30min cooldown no !roubar'
     },
     {
         id: 6,
@@ -61,7 +63,8 @@ export const ITENS_LOJA = [
         emoji: '🧣',
         nome: 'A touca do Fujinuma',
         preco: 75,
-        desc: '(ta fedida pra caralho mas pelo menos da pra comprar)'
+        buff: '+15% defesa contra !roubar',
+        desc: '(ta fedida pra caralho mas funciona) • Buff: +15% chance de espantar ladrões no !roubar'
     },
     {
         id: 7,
@@ -70,7 +73,8 @@ export const ITENS_LOJA = [
         emoji: '🐺',
         nome: 'Um lobo de estimação',
         preco: 110,
-        desc: '(Não faz nada, mas fica te encarando suspeito na rodada)'
+        buff: '+1 GC extra a cada 10 msgs',
+        desc: '(fica te encarando suspeito na rodada) • Buff: +1 GC extra a cada 10 msgs'
     },
     {
         id: 8,
@@ -79,7 +83,8 @@ export const ITENS_LOJA = [
         emoji: '🕳️',
         nome: 'Um túnel pra mamar',
         preco: 150,
-        desc: '(Engenharia subterrânea de altíssimo nível)'
+        buff: '+15% chance de sucesso no !roubar',
+        desc: '(Engenharia subterrânea de altíssimo nível) • Buff: +15% sucesso no !roubar'
     },
     {
         id: 9,
@@ -88,7 +93,8 @@ export const ITENS_LOJA = [
         emoji: '🧠',
         nome: 'O cérebro do Gabs',
         preco: 200,
-        desc: '(MUITA INTELIGÊNCIA)'
+        buff: '+5 GC no !daily + 10% lucro cassino',
+        desc: '(MUITA INTELIGÊNCIA) • Buff: +5 GC no !daily e +10% lucro em !roleta/!bj'
     },
     {
         id: 10,
@@ -97,7 +103,8 @@ export const ITENS_LOJA = [
         emoji: '🚌',
         nome: 'Uma passagem pra Rondônia',
         preco: 260,
-        desc: '(Só de ida. Boa viagem, motorista)'
+        buff: '2x rendimento no !banco (2%/dia)',
+        desc: '(Só de ida. Boa viagem, motorista) • Buff: dobra rendimento do !banco (2%/dia)'
     },
     {
         id: 11,
@@ -106,7 +113,8 @@ export const ITENS_LOJA = [
         emoji: '🔥',
         nome: '29 folguinhos',
         preco: 320,
-        desc: '(29.)'
+        buff: '+2 GC extras a cada 10 msgs',
+        desc: '(29.) • Buff: +2 GC extras a cada 10 mensagens'
     },
     {
         id: 12,
@@ -115,7 +123,8 @@ export const ITENS_LOJA = [
         emoji: '💋',
         nome: 'Mamada do Core',
         preco: 450,
-        desc: '(Item proibido em 14 países, disponível apenas para a elite)'
+        buff: '+15 GC no !daily + metade juros Agiota',
+        desc: '(Proibido em 14 países) • Buff: +15 GC no !daily e metade dos juros do Agiota'
     },
     {
         id: 13,
@@ -124,7 +133,8 @@ export const ITENS_LOJA = [
         emoji: '🐭',
         nome: 'O Jerry',
         preco: 600,
-        desc: '(Ele simplesmente é o Jerry. Respeite)'
+        buff: '+4 GC a cada 10 msgs + 10% nos patos',
+        desc: '(Ele simplesmente é o Jerry. Respeite) • Buff: +4 GC/10 msgs e +10% GC nos patos'
     },
     {
         id: 14,
@@ -133,9 +143,62 @@ export const ITENS_LOJA = [
         emoji: '👑',
         nome: 'A mãe do Razor',
         preco: 1000,
-        desc: '(era pra ser de graça mas nao pode)'
+        buff: '+8 GC/10 msgs + 25 GC daily + 50% escudo',
+        desc: '(era pra ser de graça mas nao pode) • Buff Supremo: +8 GC/10 msgs, +25 GC daily e 50% defesa roubo'
     }
 ];
+
+
+export function calcularBuffsReliquias(u) {
+    const inv = u?.inventario || {};
+    const tem = (k) => Number(inv[k] || 0) > 0;
+    let bonusGc10Msgs = 0;
+    if (tem('lobo_estimacao')) bonusGc10Msgs += 1;
+    if (tem('29_folguinhos')) bonusGc10Msgs += 2;
+    if (tem('o_jerry')) bonusGc10Msgs += 4;
+    if (tem('mae_razor')) bonusGc10Msgs += 8;
+
+    let bonusDaily = 0;
+    if (tem('existe')) bonusDaily += 2;
+    if (tem('cerebro_gabs')) bonusDaily += 5;
+    if (tem('mamada_core')) bonusDaily += 15;
+    if (tem('mae_razor')) bonusDaily += 25;
+
+    let chanceDefesaRoubo = 0;
+    if (tem('touca_fujinuma')) chanceDefesaRoubo += 0.15;
+    if (tem('mae_razor')) chanceDefesaRoubo += 0.50;
+
+    let bonusAtaqueRoubo = tem('tunel_mamar') ? 0.15 : 0;
+    let reducaoCdRouboMs = tem('fone_buscar') ? 30 * 60 * 1000 : 0;
+    let multBanco = tem('passagem_rondonia') ? 0.02 : 0.01;
+    let bonusCassinoPct = tem('cerebro_gabs') ? 0.10 : 0;
+    let bonusPatoPct = tem('o_jerry') ? 0.10 : 0;
+    let taxaAgiota = tem('mamada_core') ? 1.22 : 1.45;
+
+    const listaAtivos = [];
+    for (const it of ITENS_LOJA.filter(i => i.categoria === 'colecionavel')) {
+        if (tem(it.chave)) listaAtivos.push(`${it.emoji} *${it.nome}:* ${it.buff}`);
+    }
+
+    return {
+        bonusGc10Msgs,
+        bonusDaily,
+        chanceDefesaRoubo: Math.min(0.75, chanceDefesaRoubo),
+        bonusAtaqueRoubo,
+        reducaoCdRouboMs,
+        multBanco,
+        bonusCassinoPct,
+        bonusPatoPct,
+        taxaAgiota,
+        listaAtivos
+    };
+}
+
+export function obterBuffsUsuarioEco(jid) {
+    const db = lerEconomia();
+    const u = db.usuarios?.[jid];
+    return calcularBuffsReliquias(u);
+}
 
 function hojeBrasilia() {
     return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
@@ -195,7 +258,8 @@ export function garantirUsuarioEco(db, jid, nome = '') {
     const hojeB = hojeBrasilia();
     if (u.banco >= 20 && u.ultimoRendimentoBanco !== hojeB) {
         if (u.ultimoRendimentoBanco) {
-            const rend = Math.min(20, Math.max(1, Math.floor(u.banco * 0.01)));
+            const _bBanco = calcularBuffsReliquias(u);
+            const rend = Math.min(50, Math.max(1, Math.floor(u.banco * _bBanco.multBanco)));
             u.banco += rend;
             u.totalGanho = (u.totalGanho || 0) + rend;
         }
@@ -213,7 +277,8 @@ export function registrarMensagemGuriCoin(jid, nome = '') {
     u.ultimoMsgTs = Date.now();
     u.msgsProgresso = (u.msgsProgresso || 0) + 1;
     if (u.msgsProgresso >= 10) {
-        const ganhas = Math.floor(u.msgsProgresso / 10);
+        const _bMsg = calcularBuffsReliquias(u);
+        const ganhas = Math.floor(u.msgsProgresso / 10) * (1 + _bMsg.bonusGc10Msgs);
         u.msgsProgresso = u.msgsProgresso % 10;
         const divMsg = atualizarDividaUsuario(u, Date.now());
         if (divMsg && divMsg.saldo > 0) {
@@ -537,7 +602,7 @@ export async function processarComandosEconomia({
             return true;
         }
 
-        const totalComJuros = Math.ceil(valor * 1.45); // +45% de juros já na saída!
+        const totalComJuros = Math.ceil(valor * calcularBuffsReliquias(eu).taxaAgiota);
         eu.coins += valor;
         eu.divida = {
             principal: valor,
@@ -699,8 +764,10 @@ export async function processarComandosEconomia({
         txt += `💬 *Próxima moeda:* faltam *${faltaMsgs} msg(s)* contabilizadas\n`;
         txt += `🔥 *Streak Daily:* ${alvo.streakDaily || 0} dia(s)\n`;
         txt += `🎒 *Coleção:* ${totalItens} item(ns) no !inventario\n`;
-        if (ativos.length > 0) {
-            txt += `\n✨ *Efeitos & Vantagens Ativas:*\n${ativos.join('\n')}\n`;
+        const _bSaldo = calcularBuffsReliquias(alvo);
+        const todosAtivos = [...ativos, ..._bSaldo.listaAtivos];
+        if (todosAtivos.length > 0) {
+            txt += `\n✨ *Efeitos & Buffs das Relíquias:*\n${todosAtivos.join('\n')}\n`;
         }
         txt += `\n_Use !daily, !loja, !pix ou !ricacos._`;
 
@@ -725,7 +792,9 @@ export async function processarComandosEconomia({
 
         const baseRecompensa = 15;
         const bonusStreak = Math.min(15, Math.max(0, (eu.streakDaily - 1) * 2));
-        const totalGanho = baseRecompensa + bonusStreak;
+        const _bDaily = calcularBuffsReliquias(eu);
+        const bonusReliquiasDaily = _bDaily.bonusDaily;
+        const totalGanho = baseRecompensa + bonusStreak + bonusReliquiasDaily;
 
         const divDaily = atualizarDividaUsuario(eu, agora);
         let avisoConfisco = '';
@@ -746,7 +815,7 @@ export async function processarComandosEconomia({
         salvarEconomia(db);
 
         await enviarSeguro(chatId, {
-            text: `🎁 *DAILY RESGATADO!* 🪙\n\n👤 *Membro:* @${participanteId.split('@')[0]}\n💵 *Base:* +${baseRecompensa} GuriCoins\n🔥 *Bônus Streak (${eu.streakDaily}d):* +${bonusStreak} GuriCoins\n━━━━━━━━━━━━━━━\n💰 *Total recebido:* *+${totalGanho} GuriCoins*\n🏦 *Saldo atual:* *${eu.coins} GuriCoins*${avisoConfisco}`,
+            text: `🎁 *DAILY RESGATADO!* 🪙\n\n👤 *Membro:* @${participanteId.split('@')[0]}\n💵 *Base:* +${baseRecompensa} GuriCoins\n🔥 *Bônus Streak (${eu.streakDaily}d):* +${bonusStreak} GuriCoins\n━━━━━━━━━━━━━━━\n${bonusReliquiasDaily > 0 ? `🎭 *Buff Relíquias:* +${bonusReliquiasDaily} GuriCoins\n` : ''}💰 *Total recebido:* *+${totalGanho} GuriCoins*\n🏦 *Saldo atual:* *${eu.coins} GuriCoins*${avisoConfisco}`,
             mentions: [participanteId]
         });
         return true;
@@ -829,7 +898,8 @@ export async function processarComandosEconomia({
             return true;
         }
 
-        const cdRoubo = 2 * 60 * 60 * 1000; // 2 horas
+        const _bAtacante = calcularBuffsReliquias(eu);
+        const cdRoubo = Math.max(30 * 60 * 1000, (2 * 60 * 60 * 1000) - _bAtacante.reducaoCdRouboMs);
         if (eu.ultimoRouboTs && agora - eu.ultimoRouboTs < cdRoubo) {
             await enviarSeguro(chatId, {
                 text: `⏳ A polícia tá na cola! Aguarde *${formatarTempoRestante(cdRoubo - (agora - eu.ultimoRouboTs))}* para tentar roubar de novo.`
@@ -858,8 +928,20 @@ export async function processarComandosEconomia({
             return true;
         }
 
-        // 45% de chance de sucesso
-        if (Math.random() < 0.45) {
+        const _bVitima = calcularBuffsReliquias(alvo);
+        if (_bVitima.chanceDefesaRoubo > 0 && Math.random() < _bVitima.chanceDefesaRoubo) {
+            const multaDef = Math.min(eu.coins, 8);
+            eu.coins -= multaDef;
+            alvo.coins += multaDef;
+            salvarEconomia(db);
+            await enviarSeguro(chatId, {
+                text: `🎭🛡️ *ASSALTO FRUSTRADO PELAS RELÍQUIAS!*\n\nAs relíquias de @${alvoId.split('@')[0]} espantaram o ladrão!\n💸 @${participanteId.split('@')[0]} fugiu às pressas e deixou cair *${multaDef} GuriCoins*!`,
+                mentions: [participanteId, alvoId]
+            });
+            return true;
+        }
+        const chanceSucessoRoubo = Math.min(0.75, 0.45 + _bAtacante.bonusAtaqueRoubo);
+        if (Math.random() < chanceSucessoRoubo) {
             const maxRoubo = Math.min(25, Math.max(3, Math.floor(alvo.coins * 0.2)));
             const roubado = Math.floor(Math.random() * (maxRoubo - 2)) + 3;
             alvo.coins -= roubado;
