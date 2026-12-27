@@ -11,10 +11,10 @@ import { createCanvas, Image } from '@napi-rs/canvas';
 import 'dotenv/config';
 import { registrarMensagem, gerarInsights, flushAnalytics, obterUltimaAtividadePorChat, verificarMarcoInsights10k } from './analytics.js';
 import { resolverJidReal } from './jid.js';
-import { executarPerfil } from './perfil.js';
-import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, processarComandosEconomia, tickCobrancaAgiota } from './economia.js';
-import { processarComandosApostas, processarJogadaPptPrivado } from './apostas.js';
-import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, registrarMensagemPatoMetaSecreta, forcarSpawnPato, forcarSpawnPatoLendario, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
+import { executarPerfil, gerarCardPerfil } from './perfil.js';
+import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, obterCustomizacaoPerfilEco, lerEconomia, salvarEconomia, garantirUsuarioEco, processarComandosEconomia, tickCobrancaAgiota } from './economia.js';
+import { processarComandosApostas, processarJogadaPptPrivado, obterPartidasAtivas, reembolsarPartidasAtivas } from './apostas.js';
+import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, registrarMensagemPatoMetaSecreta, forcarSpawnPato, forcarSpawnPatoLendario, iniciarChuvaDePatos, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
 import { registrarXpMsg, listaRankingSemanal, fecharSemana, iniciarSemana, formatarHall, formatarXpUsuario, flushXp, resetarXpUsuario } from './xp.js';
 import { executarDesaparecido } from './desaparecido.js';
@@ -345,6 +345,8 @@ process.on('uncaughtException', (err) => {
 });
 
 export const CONQUISTAS = [
+    { id: 'natal_guri_2026', nome: '🎄🎅 Natal na Central dos Guri 2026', desc: 'Participou do Natal na Central dos Guri no dia 25/12/2026', desativada: true },
+    { id: 'pegou_drop_natal', nome: '🎁🔥 Pegou o Drop', desc: 'Capturou um Pato Lendário Supremo ou abriu o Baú no Drop de Natal', desativada: true },
     { id: 'primeira_msg', nome: '🐣 Se chocou', desc: 'Manda a primeira mensagem no grupo' },
     { id: '100_msgs', nome: '💬 Gurizinho', desc: 'Manda 100 mensagens' },
     { id: '500_msgs', nome: '🗣️ Guri', desc: 'Manda 500 mensagens' },
@@ -824,6 +826,9 @@ function lerSeguranca() {
         if (!seg.advertencias || typeof seg.advertencias !== 'object') seg.advertencias = {};
         if (!seg.vinculosAdms || typeof seg.vinculosAdms !== 'object') seg.vinculosAdms = {};
         if (!Array.isArray(seg.blacklist)) seg.blacklist = [];
+        if (!Array.isArray(seg.gruposMutados)) seg.gruposMutados = [];
+        if (!Array.isArray(seg.comandosMutados)) seg.comandosMutados = [];
+        if (!seg.proibidosApostar || typeof seg.proibidosApostar !== 'object') seg.proibidosApostar = {};
         if (typeof seg.antilink !== 'boolean') seg.antilink = true;
         if (typeof seg.antinsfw !== 'boolean') seg.antinsfw = true;
         cacheSeguranca = seg;
@@ -1062,6 +1067,30 @@ async function aplicarAdvertencia(chatId, alvoId, motivo, chatResposta = null, q
         });
     }
 }
+
+// === SISTEMA DE SUGESTÕES DOS MEMBROS (!sugerir / !sugestoes / !setsugestoes) ===
+const ARQ_SUGESTOES = './sugestoes.json';
+function lerSugestoes() {
+    try {
+        if (fs.existsSync(ARQ_SUGESTOES)) {
+            const parsed = JSON.parse(fs.readFileSync(ARQ_SUGESTOES, 'utf8'));
+            return {
+                grupoDestino: parsed.grupoDestino || '',
+                grupoEnquetes: parsed.grupoEnquetes || '',
+                lista: Array.isArray(parsed.lista) ? parsed.lista : []
+            };
+        }
+    } catch (_) {}
+    return { grupoDestino: '', grupoEnquetes: '', lista: [] };
+}
+function salvarSugestoes(db) {
+    try {
+        const tmp = ARQ_SUGESTOES + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+        fs.renameSync(tmp, ARQ_SUGESTOES);
+    } catch (_) {}
+}
+
 function lerDados() {
     if (!cacheDados) {
         const d = lerJsonComRecuperacao(ARQUIVO_DB, () => ({
@@ -1757,6 +1786,13 @@ const schedulerInterval = setInterval(async () => {
 
     try {
         const agoraMs = Date.now();
+        try {
+            const _dPato = lerDados();
+            const _grupoAlvoPato = _dPato.grupoPatoId || lerRanking().grupoId || _dPato.grupoId;
+            if (_grupoAlvoPato && sockGlobal) {
+                await tickPegaOPato({ sockGlobal, grupoId: _grupoAlvoPato, enviarSeguro });
+            }
+        } catch (ePt) { registrarLog("ERRO", "Tick Pega o Pato: " + ePt.message); }
         for (const [k, ts] of cooldownPublico.entries()) {
             if (agoraMs - ts > 60000) cooldownPublico.delete(k);
         }
@@ -1765,8 +1801,19 @@ const schedulerInterval = setInterval(async () => {
         if (dados.ultimoAtoAte && agoraMs >= dados.ultimoAtoAte) {
             await finalizarUltimoAto(false);
         }
+        if (dados.dropNatal10xAte && agoraMs >= dados.dropNatal10xAte) {
+            const chatNatalFim = dados.dropNatalGrupoId || dados.grupoId || lerRanking().grupoId;
+            dados.dropNatal10xAte = 0;
+            if ('dropNatalGrupoId' in dados) delete dados.dropNatalGrupoId;
+            salvarDados(dados);
+            if (chatNatalFim && sockGlobal) {
+                await enviarSeguro(chatNatalFim, {
+                    text: '🎄⏰ *FIM DO 10X DE NATAL!* Os 10 minutos de *10x mensagens* acabaram! A contagem voltou ao normal.'
+                }).catch(() => {});
+            }
+        }
         if (dados.modoResenhaAte && agoraMs >= dados.modoResenhaAte) {
-            const chatResenhaFim = dados.modoResenhaGrupoId || dados.grupoId || lerRanking().grupoId;
+            const chatResenhaFim = dados.modoResenhaGrupoId || dados.grupoResenhaId || dados.grupoId || lerRanking().grupoId;
             dados.modoResenhaAte = 0;
             if ('modoResenhaGrupoId' in dados) delete dados.modoResenhaGrupoId;
             salvarDados(dados);
@@ -1866,14 +1913,15 @@ const schedulerInterval = setInterval(async () => {
                 const listaComDelta = prepararListaRankingComDeltas(rk, true);
                 const buffer = gerarImagemRanking(listaComDelta, `Atualizado ${horaFormatada}`);
                 const legendaComp = gerarLegendaCompetitiva(listaComDelta);
-                await enviarSeguro(rk.grupoId, {
+                const _destinoRkAuto = lerDados().grupoRankingExtraId || rk.grupoId;
+                await enviarSeguro(_destinoRkAuto, {
                     image: buffer,
                     mimetype: 'image/png',
                     caption: `📊 *RANKING DE ATIVIDADE (${horaFormatada})*\n${legendaComp}`
                 });
             } else {
                 const payload = gerarMensagemRanking(rk, `(${horaFormatada})`);
-                await enviarSeguro(rk.grupoId, payload);
+                await enviarSeguro(lerDados().grupoRankingExtraId || rk.grupoId, payload);
             }
         } catch (e) {
             registrarLog('ERRO', `Falha ao gerar imagem do ranking automatico: ${e.message}`);
@@ -1886,6 +1934,66 @@ const schedulerInterval = setInterval(async () => {
         isSchedulerRunning = false;
     }
 }, 15000);
+
+
+let _autoCommitRodando = false;
+function executarAutoCommitGit(motivo = 'auto') {
+    if (_autoCommitRodando) return;
+    _autoCommitRodando = true;
+    try {
+        exec('git status --porcelain', { cwd: process.cwd() }, (err, stdout) => {
+            if (err || !stdout || !stdout.trim()) {
+                _autoCommitRodando = false;
+                return;
+            }
+            const agoraBr = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+            const msgCommit = `Auto-backup (${motivo}) - ${agoraBr}`;
+            exec(`git add -A && git commit -m "${msgCommit}" && (git push origin HEAD 2>/dev/null || true)`, { cwd: process.cwd() }, () => {
+                _autoCommitRodando = false;
+            });
+        });
+    } catch (_) {
+        _autoCommitRodando = false;
+    }
+}
+const autoCommitInterval = setInterval(() => executarAutoCommitGit('15min'), 15 * 60 * 1000);
+if (autoCommitInterval.unref) autoCommitInterval.unref();
+
+async function reiniciarComAvisoSeJogando(origem = 'sistema') {
+    const ativas = typeof obterPartidasAtivas === 'function' ? obterPartidasAtivas() : [];
+    if (ativas.length > 0 && sockGlobal) {
+        const porChat = new Map();
+        for (const p of ativas) {
+            if (!p.chatId) continue;
+            if (!porChat.has(p.chatId)) porChat.set(p.chatId, { tipos: new Set(), mencoes: new Set() });
+            const reg = porChat.get(p.chatId);
+            reg.tipos.add(p.tipo);
+            (p.jogadores || []).forEach(j => reg.mencoes.add(j));
+        }
+        for (const [cId, info] of porChat.entries()) {
+            const listaM = Array.from(info.mencoes);
+            const tags = listaM.map(j => '@' + j.split('@')[0]).join(' ');
+            const jogosTxt = Array.from(info.tipos).join(', ');
+            await enviarSeguro(cId, {
+                text: `⚠️🔄 *REINÍCIO EM 10 SEGUNDOS!*
+
+🎮 Partida ativa detectada (*${jogosTxt}*): ${tags}
+⏳ Concluam a jogada agora — se não terminar a tempo, todas as apostas serão *100% devolvidas automaticamente*!`,
+                mentions: listaM
+            }).catch(() => {});
+        }
+        await new Promise(r => setTimeout(r, 10000));
+    }
+    try { reembolsarPartidasAtivas(); } catch (_) {}
+    try { try { reembolsarPartidasAtivas(); } catch (_) {}
+        flushTudo();
+        try { executarAutoCommitGit('shutdown'); } catch (_) {} } catch (_) {}
+    try { executarAutoCommitGit('restart'); } catch (_) {}
+    setTimeout(() => {
+        exec('pm2 restart meu-bot', () => process.exit(0));
+    }, 1200);
+    return ativas.length;
+}
 
 const app = express();
 app.use(express.json({ limit: '50mb' }));
@@ -2380,6 +2488,214 @@ const httpServer = registrarRotasPainel(app, verificarSenha, {
     registrarLog, TERMOS_BLOQUEADOS, temLinkProibido, PASTA_LOGS, resolverJidReal
 });
 
+app.all('/api/perfil-preview', express.json({ limit: '8mb' }), (req, res) => {
+    try {
+        const q = req.method === 'POST' ? (req.body || {}) : (req.query || {});
+        let bgBuf = null;
+        if (q.bgBase64 && typeof q.bgBase64 === 'string' && q.bgBase64.includes(',')) {
+            bgBuf = Buffer.from(q.bgBase64.split(',')[1], 'base64');
+        }
+        let stickerBuf = null;
+        if (q.stickerBase64 && typeof q.stickerBase64 === 'string' && q.stickerBase64.includes(',')) {
+            stickerBuf = Buffer.from(q.stickerBase64.split(',')[1], 'base64');
+        }
+        const png = gerarCardPerfil({
+            nome: String(q.nome || 'Membro dos Guri').slice(0, 22),
+            posRk: 1, lvl: 12,
+            patenteNome: 'Lenda da Central', proxNome: 'Supremo dos Guri',
+            msgsTotal: 1840, ofensiva: 9, progresso: 0.74, barLabel: '1840 / 2500 msgs (74%)',
+            tagVip: String(q.tag || 'VIP OS GURI').slice(0, 22),
+            corTexto: String(q.cor || ''),
+            corNome: String(q.corNome || ''),
+            corBarra: String(q.corBarra || ''),
+            corBorda: String(q.corBorda || ''),
+            opacidadeFundo: typeof q.opacidade === 'number' ? q.opacidade : 0.45,
+            tema: String(q.tema || 'padrao'),
+            layout: String(q.layout || 'classico'),
+            bio: String(q.bio || '').slice(0, 55),
+            moldura: String(q.moldura || 'quadrada'),
+            mensagens: 412, diasAtivos: 18, advs: 0,
+            conqIds: Array.isArray(q.conquistas) && q.conquistas.length ? q.conquistas : ['top1', '1000_msgs', 'cacador_patos', 'pato_lendario', 'sortudo'],
+            totalConqUser: 14, vitrineCustom: true, maxConq: 25,
+            inscrito: true, sorteioTexto: 'Sorteio: Inscrito (3x tickets • 412 msgs)',
+            avatarBuf: null, bgBuf, stickerBuf,
+            stickerX: typeof q.stickerX === 'number' ? q.stickerX : 740,
+            stickerY: typeof q.stickerY === 'number' ? q.stickerY : 336,
+            stickerSize: Number(q.stickerSize) || 96
+        });
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(png);
+    } catch (e) { res.status(500).send(e.message); }
+});
+
+app.post('/api/salvar-preset-perfil', express.json({ limit: '8mb' }), (req, res) => {
+    try {
+        if (!fs.existsSync('./perfis-presets')) fs.mkdirSync('./perfis-presets', { recursive: true });
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let cod = '';
+        for (let i = 0; i < 5; i++) cod += chars[Math.floor(Math.random() * chars.length)];
+        fs.writeFileSync(`./perfis-presets/${cod}.json`, JSON.stringify(req.body || {}));
+        res.json({ ok: true, codigo: cod });
+    } catch (e) { res.status(500).json({ ok: false, erro: e.message }); }
+});
+
+const tokensPerfilWeb = new Map();
+function gerarTokenPerfilWeb(jid, nome) {
+    const num = String(jid || "").split("@")[0].split(":")[0].replace(/\D/g, "");
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let code = "";
+    for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    tokensPerfilWeb.set(code, { jid, num, nome: nome || num, exp: Date.now() + 30 * 60 * 1000 });
+    return code;
+}
+
+app.get('/api/perfil-sessao', (req, res) => {
+    try {
+        const tk = String(req.query.token || "").toUpperCase().trim();
+        const sess = tokensPerfilWeb.get(tk);
+        if (!sess || sess.exp < Date.now()) {
+            return res.status(401).json({ ok: false, erro: "Sessão expirada. Mande !editarperfil no grupo para pegar um link novo!" });
+        }
+        const db = lerEconomia();
+        const rk = lerRanking();
+        const cq = lerConquistas();
+        const uEco = Object.values(db.usuarios || {}).find(x => String(x?.id || "").split("@")[0].split(":")[0].replace(/\D/g, "") === sess.num) || {};
+        const uRk = Object.values(rk.usuarios || {}).find(x => String(x?.id || "").split("@")[0].split(":")[0].replace(/\D/g, "") === sess.num) || {};
+        const uCq = Object.values(cq.usuarios || {}).find(x => String(x?.id || "").split("@")[0].split(":")[0].replace(/\D/g, "") === sess.num) || {};
+        const idsDesbloqueadas = Array.isArray(uCq.conquistas) ? uCq.conquistas : [];
+        const conquistasReais = CONQUISTAS
+            .filter(c => idsDesbloqueadas.includes(c.id))
+            .map(c => ({ id: c.id, nome: c.nome, emoji: c.emoji || "🏅" }));
+
+        let bgBase64 = "";
+        if (uEco.fundoArquivo && fs.existsSync("./perfis-bg/" + uEco.fundoArquivo)) {
+            bgBase64 = "data:image/jpeg;base64," + fs.readFileSync("./perfis-bg/" + uEco.fundoArquivo).toString("base64");
+        }
+
+        const stickersSalvos = [];
+        if (Array.isArray(uEco.stickersLista)) {
+            for (const sItem of uEco.stickersLista) {
+                if (sItem && sItem.arquivo && fs.existsSync(sItem.arquivo)) {
+                    stickersSalvos.push({
+                        base64: "data:image/png;base64," + fs.readFileSync(sItem.arquivo).toString("base64"),
+                        x: Number(sItem.x ?? 680),
+                        y: Number(sItem.y ?? 280),
+                        w: Number(sItem.w || sItem.size || 100),
+                        h: Number(sItem.h || sItem.size || 100),
+                        rot: Number(sItem.rot || 0)
+                    });
+                }
+            }
+        }
+
+        res.json({
+            ok: true,
+            nome: uRk.nome || sess.nome,
+            num: sess.num,
+            coins: Number(uEco.coins) || 0,
+            msgs: Number(uRk.mensagens) || 0,
+            conquistasReais,
+            config: {
+                layout: uEco.layoutPerfil || "limpo",
+                tema: uEco.temaPerfil || "padrao",
+                moldura: uEco.molduraPerfil || "quadrada",
+                bio: uEco.bioPerfil || "",
+                corNome: uEco.corPerfilNome || "",
+                corBarra: uEco.corPerfilBarra || "",
+                corBorda: uEco.corPerfilBorda || "",
+                opacidade: typeof uEco.opacidadeFundo === "number" ? uEco.opacidadeFundo : 0.30,
+                bgZoom: Number(uEco.bgZoom) || 1,
+                bgOffX: Number(uEco.bgOffX) || 0,
+                bgOffY: Number(uEco.bgOffY) || 0,
+                bgBase64,
+                stickers: stickersSalvos,
+                conquistas: Array.isArray(uEco.vitrineConquistas) ? uEco.vitrineConquistas : []
+            }
+        });
+    } catch (e) { res.status(500).json({ ok: false, erro: e.message }); }
+});
+
+app.get('/api/perfil-membros', (req, res) => {
+    try {
+        const db = lerEconomia();
+        const rk = lerRanking();
+        const mapa = new Map();
+        Object.values(rk.usuarios || {}).forEach(u => {
+            const num = String(u?.id || "").split("@")[0].split(":")[0].replace(/\D/g, "");
+            if (num) mapa.set(num, { id: u.id, num, nome: u.nome || num });
+        });
+        Object.values(db.usuarios || {}).forEach(u => {
+            const num = String(u?.id || "").split("@")[0].split(":")[0].replace(/\D/g, "");
+            if (num && !mapa.has(num)) mapa.set(num, { id: u.id, num, nome: u.nome || num });
+        });
+        res.json({ ok: true, membros: Array.from(mapa.values()) });
+    } catch (e) { res.status(500).json({ ok: false, erro: e.message }); }
+});
+
+app.post('/api/aplicar-perfil-direto', express.json({ limit: '8mb' }), (req, res) => {
+    try {
+        const pData = req.body || {};
+        const sessTk = pData.token ? tokensPerfilWeb.get(String(pData.token).toUpperCase().trim()) : null;
+        if (pData.token && (!sessTk || sessTk.exp < Date.now())) return res.status(401).json({ ok: false, erro: "Código expirado! Mande !editarperfil no grupo." });
+        const alvoRaw = sessTk ? sessTk.num : String(pData.alvo || "").trim();
+        const numU = alvoRaw.split("@")[0].split(":")[0].replace(/\D/g, "");
+        if (!numU || numU.length < 6) {
+            return res.status(400).json({ ok: false, erro: "Selecione seu perfil ou digite seu número com DDD!" });
+        }
+        const db = lerEconomia();
+        let eu = Object.values(db.usuarios || {}).find(x => String(x?.id || "").split("@")[0].split(":")[0].replace(/\D/g, "") === numU);
+        if (!eu) {
+            const jidNovo = numU + "@s.whatsapp.net";
+            eu = garantirUsuarioEco(db, jidNovo, pData.nome || numU);
+        }
+        if (pData.layout) eu.layoutPerfil = pData.layout;
+        if (pData.tema) eu.temaPerfil = pData.tema;
+        if (pData.moldura) eu.molduraPerfil = pData.moldura;
+        if (typeof pData.bio === "string") eu.bioPerfil = pData.bio.slice(0, 55);
+        if (typeof pData.corNome === "string") eu.corPerfilNome = pData.corNome;
+        if (typeof pData.corBarra === "string") eu.corPerfilBarra = pData.corBarra;
+        if (typeof pData.corBorda === "string") eu.corPerfilBorda = pData.corBorda;
+        if (typeof pData.opacidade === "number") eu.opacidadeFundo = pData.opacidade;
+        if (typeof pData.bgZoom === "number") eu.bgZoom = pData.bgZoom;
+        if (typeof pData.bgOffX === "number") eu.bgOffX = pData.bgOffX;
+        if (typeof pData.bgOffY === "number") eu.bgOffY = pData.bgOffY;
+        if (Array.isArray(pData.conquistas)) eu.vitrineConquistas = pData.conquistas.slice(0, 8);
+
+        if (Array.isArray(pData.stickers)) {
+            if (!fs.existsSync("./perfis-stickers")) fs.mkdirSync("./perfis-stickers", { recursive: true });
+            const novaLista = [];
+            pData.stickers.slice(0, 6).forEach((sItem, i) => {
+                if (sItem && sItem.base64 && sItem.base64.includes(",")) {
+                    const arq = `./perfis-stickers/${numU}_${i}.png`;
+                    fs.writeFileSync(arq, Buffer.from(sItem.base64.split(",")[1], "base64"));
+                    novaLista.push({ arquivo: arq, x: Math.round(Number(sItem.x ?? 680)), y: Math.round(Number(sItem.y ?? 280)), w: Math.round(Number(sItem.w || sItem.size || 100)), h: Math.round(Number(sItem.h || sItem.size || 100)), rot: Math.round(Number(sItem.rot || 0)) });
+                }
+            });
+            eu.stickersLista = novaLista;
+        }
+        if (pData.bgBase64 && pData.bgBase64.includes(",")) {
+            if (!fs.existsSync("./perfis-bg")) fs.mkdirSync("./perfis-bg", { recursive: true });
+            fs.writeFileSync(`./perfis-bg/${numU}.jpg`, Buffer.from(pData.bgBase64.split(",")[1], "base64"));
+            eu.fundoArquivo = `${numU}.jpg`;
+        }
+        salvarEconomia(db);
+        res.json({ ok: true });
+    } catch (e) { res.status(500).json({ ok: false, erro: e.message }); }
+});
+
+app.post('/api/reiniciar-seguro', async (req, res) => {
+    const ip = String(req.ip || req.socket?.remoteAddress || '');
+    if (!ip.includes('127.0.0.1') && !ip.includes('::1') && !ip.includes('localhost')) {
+        return res.status(403).json({ ok: false });
+    }
+    const qtdAtivas = (typeof obterPartidasAtivas === 'function' ? obterPartidasAtivas() : []).length;
+    res.json({ ok: true, avisou: qtdAtivas > 0, partidasAtivas: qtdAtivas });
+    reiniciarComAvisoSeJogando('ssh').catch(() => {});
+});
+
+app.get('/perfil', (req, res) => { res.sendFile(process.cwd() + '/studio_perfil.html'); });
+
 const expressServer = app.listen(3000, '0.0.0.0', () => {
     console.log('Painel seguro rodando na porta 3000');
 });
@@ -2569,10 +2885,64 @@ async function iniciarBot() {
             ? (msg.key.participantAlt || msg.key.participant)
             : (msg.key.remoteJidAlt || chatId);
         const nomeContato = msg.pushName || 'Participante';
-        if (!ehGrupo && !msg.key.fromMe && texto) {
-            const _realDmJid = await resolverJidReal(sock, chatId, participanteId).catch(() => participanteId);
-            const _pptDm = await processarJogadaPptPrivado({ senderJid: _realDmJid, senderAltJid: participanteId, textoOriginal: texto, enviarSeguro });
-            if (_pptDm) return;
+        /* BLOQUEIO_APOSTAS_REHAB */
+        if (participanteId && texto.trim().startsWith('!')) {
+            try {
+                const _cmdAp = texto.trim().split(/\s+/)[0].toLowerCase();
+                const _cmdsCassino = new Set([
+                    '!bj', '!blackjack', '!21', '!entrar', '!iniciar', '!comecar',
+                    '!hit', '!pedir', '!carta', '!stand', '!parar', '!ficar', '!double', '!dobrar',
+                    '!apostar', '!bet', '!duelo', '!coinflip', '!cf',
+                    '!ppt', '!aceitar', '!emprestimo', '!agiota'
+                ]);
+                if (_cmdsCassino.has(_cmdAp)) {
+                    const _segAp = lerSeguranca();
+                    const _numAp = String(participanteId).split('@')[0].split(':')[0].replace(/\D/g, '');
+                    const _regBan = _segAp.proibidosApostar?.[participanteId] || (_numAp ? _segAp.proibidosApostar?.[_numAp] : null);
+                    if (_regBan) {
+                        const _ate = Number(_regBan.ate || 0);
+                        if (_ate > 0 && Date.now() >= _ate) {
+                            delete _segAp.proibidosApostar[participanteId];
+                            if (_numAp) delete _segAp.proibidosApostar[_numAp];
+                            salvarSeguranca(_segAp);
+                        } else {
+                            const _tempoTxt = _ate > 0 ? ` por mais *${Math.ceil((_ate - Date.now()) / 60000)} minuto(s)*` : ' por tempo indeterminado';
+                            await enviarSeguro(chatId, {
+                                text: `🎰🚫 *ACESSO AO CASSINO BLOQUEADO!*\n\n@${participanteId.split('@')[0]}, os ADMs te colocaram na *Clínica de Reabilitação de Apostadores*${_tempoTxt}!\nVai trabalhar no *!daily* ou pegar pato que dá mais futuro. 😂`,
+                                mentions: [participanteId]
+                            });
+                            return;
+                        }
+                    }
+                }
+            } catch (_) {}
+        }
+
+        const _forcarTesteMute = texto.trim().toLowerCase().startsWith("!testarmute ");
+        if (ehGrupo && (!autorizado || _forcarTesteMute)) {
+            try {
+                const _segMut = lerSeguranca();
+                const _txtMut = (extrairTexto(msg) || '').trim().replace(/^!testarmute\s+/i, '');
+                if (_txtMut.startsWith('!')) {
+                    const _cmdMut = _txtMut.split(/\s+/)[0].toLowerCase();
+                    const _gruposTotalBloq = Array.isArray(_segMut.gruposNaoSuportados) ? _segMut.gruposNaoSuportados : [];
+                    if (_gruposTotalBloq.includes(chatId)) {
+                        await enviarSeguro(chatId, {
+                                text: '⚠️ Grupo/Canal não suportado para este comando! Entre em https://chat.whatsapp.com/HHJKCQBQoAWFQ3msX50esO?s=cl&p=a&iam=2'
+                        });
+                        return;
+                    }
+                    if (Array.isArray(_segMut.gruposMutados) && _segMut.gruposMutados.includes(chatId)) {
+                        const _mutados = Array.isArray(_segMut.comandosMutados) ? _segMut.comandosMutados : [];
+                        if (_mutados.includes(_cmdMut)) {
+                            await enviarSeguro(chatId, {
+                                text: '⚠️ Grupo/Canal não suportado para este comando! Entre em https://chat.whatsapp.com/HHJKCQBQoAWFQ3msX50esO?s=cl&p=a&iam=2'
+                            });
+                            return;
+                        }
+                    }
+                }
+            } catch (_) {}
         }
 
         const dadosUA = lerDados();
@@ -2621,6 +2991,31 @@ async function iniciarBot() {
         if (ehGrupo && await processarComandoCustom(msg, chatId, participanteId, cmd, autorizado, { enviarSeguro, registrarLog })) {
             return;
         }
+        // Contabiliza missão diária 'Modo Os Guri' (!qc, !tribunal, !qi, !desaparecido)
+        if (ehGrupo && participanteId && (
+            cmd === '!qc' || cmd.startsWith('!qc ') ||
+            cmd === '!tribunal' || cmd.startsWith('!tribunal ') ||
+            cmd === '!qi' || cmd.startsWith('!qi ') ||
+            cmd === '!cerebrolisinho' || cmd.startsWith('!cerebrolisinho ') ||
+            cmd === '!desaparecido' || cmd.startsWith('!desaparecido ')
+        )) {
+            try {
+                const _resZ = registrarProgressoMissao(participanteId, nomeContato, { zoeira: 1 });
+                if (_resZ && _resZ.coinsGanhos > 0) {
+                    const _ecoZ = lerEconomia();
+                    const _uZ = garantirUsuarioEco(_ecoZ, participanteId, nomeContato);
+                    _uZ.coins += _resZ.coinsGanhos;
+                    _uZ.totalGanho = (_uZ.totalGanho || 0) + _resZ.coinsGanhos;
+                    salvarEconomia(_ecoZ);
+                    const _nomesZ = (_resZ.concluidasAgora || []).map(m => `${m.emoji} *${m.nome}* (+${m.premio} GC)`).join(', ');
+                    await enviarSeguro(chatId, {
+                        text: `📋✅ *@${participanteId.split('@')[0]}* concluiu missão: ${_nomesZ}!`,
+                        mentions: [participanteId]
+                    });
+                }
+            } catch (_) {}
+        }
+
         if (ehGrupo && (cmd === '!qc' || cmd.startsWith('!qc '))) {
  const aQ = Date.now();
  const kQ = chatId + '_' + participanteId + '_qc';
@@ -2833,6 +3228,59 @@ async function iniciarBot() {
             return;
         }
 
+        if (ehGrupo && (cmd === '!bau' || cmd === '!baú' || cmd.startsWith('!bau ') || cmd.startsWith('!baú ') || cmd === '!resgatar')) {
+            const _dB = lerDados();
+            if (!_dB.bauNatalAte || Date.now() > _dB.bauNatalAte) {
+                await enviarSeguro(chatId, { text: '🎁 Nenhum Baú de Natal aberto agora! Peça pro ADM mandar *!abrirbau*.' });
+                return;
+            }
+            if (!_dB.bauNatalContagem || typeof _dB.bauNatalContagem !== 'object') _dB.bauNatalContagem = {};
+            const _qtdJaPegou = Number(_dB.bauNatalContagem[participanteId] || 0);
+            const _maxBaus = Number(_dB.bauNatalMax || 3);
+            if (_qtdJaPegou >= _maxBaus) {
+                await enviarSeguro(chatId, { text: `✅ Você já abriu todos os *${_maxBaus} Baús de Natal*!` });
+                return;
+            }
+            _dB.bauNatalContagem[participanteId] = _qtdJaPegou + 1;
+            salvarDados(_dB);
+            const _premioGc = Math.floor(Math.random() * (2500 - 50 + 1)) + 50;
+            const { lerEconomia, salvarEconomia, garantirUsuarioEco } = await import('./economia.js');
+            const _eB = lerEconomia();
+            const _uB = garantirUsuarioEco(_eB, participanteId, nomeContato);
+            _uB.coins += _premioGc;
+            _uB.totalGanho = (_uB.totalGanho || 0) + _premioGc;
+            salvarEconomia(_eB);
+            await enviarSeguro(chatId, {
+                text: `🎄🎁 *BAÚ DE NATAL #${_qtdJaPegou + 1}/${_maxBaus} ABERTO!* 🎁🎄\n\n👤 *@${participanteId.split('@')[0]}* ganhou:\n🪙 *+${_premioGc} GuriCoins* no RNG!\n💰 *Novo saldo:* *${_uB.coins} GC*`,
+                mentions: [participanteId]
+            });
+            try {
+                const _cB = lerConquistas();
+                const _nv = [];
+                if (darConquista(_cB, normalizarJid(participanteId), 'pegou_drop_natal')) _nv.push('pegou_drop_natal');
+                if (darConquista(_cB, normalizarJid(participanteId), 'natal_guri_2026')) _nv.push('natal_guri_2026');
+                if (_nv.length > 0) {
+                    salvarConquistas(_cB, false);
+                    await notificarNovasConquistas(chatId, normalizarJid(participanteId), _nv).catch(() => {});
+                }
+            } catch (_) {}
+            return;
+        }
+
+        if (ehGrupo && (cmd === '!abrirbau' || cmd === '!abrirbaus') && autorizado) {
+            const _dA = lerDados();
+            _dA.bauNatalAte = Date.now() + 20 * 60 * 1000;
+            _dA.bauNatalMax = 3;
+            _dA.bauNatalContagem = {};
+            salvarDados(_dA);
+            const _todos = (await sock.groupMetadata(chatId).catch(() => ({ participants: [] }))).participants.map(p => p.id);
+            await enviarSeguro(chatId, {
+                text: '🎁🎄 *3 BAÚS DE NATAL LIBERADOS POR 20 MINUTOS!* 🎄🎁\n\n👉 Todo mundo pode digitar *!bau* *3 VEZES* agora no grupo!\nCada baú dá de *10 a 1.000 GuriCoins* + conquistas exclusivas de Natal 2026! 🪙⚡',
+                mentions: _todos
+            });
+            return;
+        }
+
         if (ehGrupo && (cmd === '!patos' || cmd === '!pato info' || cmd === '!pato chances' || cmd === '!pato tabela')) {
             const _dbPInfo = lerPatoMissoes();
             const _totalPegos = _dbPInfo.totalPatosPegos || 0;
@@ -2853,7 +3301,32 @@ async function iniciarBot() {
             return;
         }
 
+        if (ehGrupo && (cmd === "!mult" || cmd === "!multiplicador" || cmd === "!dropstatus")) {
+            const _dM = lerDados();
+            const _rest = (_dM.dropNatal10xAte || 0) - Date.now();
+            if (_rest > 0) {
+                const _m = Math.floor(_rest / 60000);
+                const _s = Math.floor((_rest % 60000) / 1000);
+                await enviarSeguro(chatId, { text: `🔥 *MULTIPLICADOR ${_dM.dropNatalMult || 20}X ATIVO!*\n⏳ Restam *${_m}m ${_s}s*!` });
+            } else {
+                await enviarSeguro(chatId, { text: "⏰ *Nenhum multiplicador de Natal ativo no momento.* A contagem está normal (1x)." });
+            }
+            return;
+        }
+        if (ehGrupo && (cmd === "!parardrop" || cmd === "!fechardrop") && autorizado) {
+            const _dP = lerDados();
+            _dP.dropNatal10xAte = 0;
+            _dP.bauNatalAte = 0;
+            salvarDados(_dP);
+            await enviarSeguro(chatId, { text: "🛑🎄 *DROP DE NATAL ENCERRADO PELO ADMIN!* Contagem voltou para 1x normal." });
+            return;
+        }
         if (ehGrupo && (cmd === '!pato' || cmd === '!pegar' || cmd === '!pegarpato')) {
+            const _gpPato = lerDados().grupoPatoId;
+            if (_gpPato && _gpPato !== chatId) {
+                await enviarSeguro(chatId, { text: '🦆 Os patos foram transferidos para o chat de eventos/resenha! Use *!pato* lá.' });
+                return;
+            }
             await tentarCapturarPato({
                 chatId, participanteId, nomeContato,
                 lerRanking, salvarRanking, lerConquistas, salvarConquistas,
@@ -2864,6 +3337,75 @@ async function iniciarBot() {
 
         if (ehGrupo && cmd === '!forcarpato' && autorizado) {
             await forcarSpawnPato(chatId, enviarSeguro);
+            return;
+        }
+
+        if (ehGrupo && (cmd === '!dropnatal' || cmd === '!hiperdropnatal' || cmd === '!nataldrop') && autorizado) {
+            const agoraNatal = Date.now();
+            const dNatal = lerDados();
+            dNatal.dropNatal10xAte = agoraNatal + 10 * 60 * 1000;
+            dNatal.dropNatalGrupoId = chatId;
+            dNatal.bauNatalAte = agoraNatal + 10 * 60 * 1000;
+            dNatal.bauNatalResgatadosIds = [];
+            dNatal.bauNatalMsgId = '';
+            salvarDados(dNatal);
+
+            const todosMembros = (await sock.groupMetadata(chatId).catch(() => ({ participants: [] }))).participants.map(p => p.id);
+
+            await enviarSeguro(chatId, {
+                text: [
+                    '🎄✨🎅 *SUPER HIPER DROP DE NATAL ATIVADO!* 🎅✨🎄',
+                    '',
+                    '🔥 *10X MENSAGENS NO RANKING POR 10 MINUTOS!* (Cada msg vale 10!)',
+                    '👑🦆 *CHUVA DE 10 PATOS LENDÁRIOS SUPREMOS DE NATAL (PRÊMIOS 3X!)* (2,5s entre cada!)',
+                    '🎁 *BAÚ DE GURICOINS (10 a 1.000 GC)* liberado para *TODO MUNDO* por 10 minutos!'
+                ].join('\n'),
+                mentions: todosMembros
+            });
+
+            const msgBauEnviada = await sock.sendMessage(chatId, {
+                text: '🎁🎄 *BAÚ SECRETO DO PAPAI NOEL (10 a 1.000 GURICOINS)!* 🎄🎁\n\n👉 *TODO MUNDO PODE RESGATAR! DÊ REPLY NESTA MENSAGEM AGORA!*\nCada membro que responder ganha de *10 a 1.000 GuriCoins* no RNG + conquista *Pegou o Drop*!\n⏳ _Válido por 10 minutos!_ 🪙⚡'
+            });
+            if (msgBauEnviada?.key?.id) {
+                const dAtualizado = lerDados();
+                dAtualizado.bauNatalMsgId = msgBauEnviada.key.id;
+                salvarDados(dAtualizado);
+            }
+
+            setTimeout(() => {
+                iniciarChuvaDePatos(chatId, 10, enviarSeguro).catch(() => {});
+            }, 3000);
+            return;
+        }
+
+        if (ehGrupo && (cmd === '!megadropnatal' || cmd === '!drop2' || cmd === '!hiperdrop') && autorizado) {
+            const agoraM = Date.now();
+            const dM = lerDados();
+            dM.dropNatal10xAte = agoraM + 15 * 60 * 1000;
+            dM.dropNatalMult = 20;
+            dM.dropNatalGrupoId = chatId;
+            dM.bauNatalAte = agoraM + 15 * 60 * 1000;
+            dM.bauNatalMax = 5;
+            dM.bauNatalContagem = {};
+            salvarDados(dM);
+
+            const todosM = (await sock.groupMetadata(chatId).catch(() => ({ participants: [] }))).participants.map(p => p.id);
+
+            await enviarSeguro(chatId, {
+                text: [
+                    '🚨🎄💥 *MEGA DROP DE NATAL — MODO INSANO 2X!* 💥🎄🚨',
+                    '',
+                    '🔥🔥 *20X MENSAGENS NO RANKING POR 15 MINUTOS!* (Cada msg vale 20!)',
+                    '🎁🎁 *5 BAÚS DE NATAL LIBERADOS!* Digite *!bau* até *5 VEZES* (50 a 2.500 GC cada)!',
+                    '👑🦆 *CHUVA DE 20 PATOS LENDÁRIOS SUPREMOS 3X!* (Um atrás do outro a cada 2s!)',
+                    '🏆 *Conquistas exclusivas Natal 2026 & Pegou o Drop garantidas!*' 
+                ].join('\n'),
+                mentions: todosM
+            });
+
+            setTimeout(() => {
+                iniciarChuvaDePatos(chatId, 20, enviarSeguro).catch(() => {});
+            }, 2000);
             return;
         }
 
@@ -2890,6 +3432,39 @@ async function iniciarBot() {
             });
             if (_apostaTratada) return;
 
+            if (['!editarperfil', '!meuperfil', '!estudioperfil'].includes(cmd)) {
+                const jidRealEd = await resolverJidReal(sock, chatId, participanteId);
+                const tk = gerarTokenPerfilWeb(jidRealEd, nomeContato);
+                let baseUrl = (typeof urlTunelAtual !== 'undefined' && urlTunelAtual) ? urlTunelAtual : '';
+                if (!baseUrl) {
+                    try {
+                        for (const fLog of ['cloudflared.log', 'tunnel.log', '/data/data/com.termux/files/home/.pm2/logs/cloudflared-error.log', '/data/data/com.termux/files/home/.pm2/logs/cloudflared-out.log']) {
+                            if (fs.existsSync(fLog)) {
+                                const m = fs.readFileSync(fLog, 'utf8').match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/gi);
+                                if (m && m.length) { baseUrl = m[m.length - 1]; break; }
+                            }
+                        }
+                    } catch (_) {}
+                }
+                if (!baseUrl) baseUrl = 'http://localhost:3000';
+                const destinoDm = (jidRealEd && jidRealEd.endsWith('@s.whatsapp.net')) ? jidRealEd : participanteId;
+                await enviarSeguro(destinoDm, {
+                    text: [
+                        `🎨 *ESTÚDIO PRIVADO DO SEU !PERFIL*`,
+                        '',
+                        `🔗 *Abra seu link já conectado na sua conta:*`,
+                        `${baseUrl}/perfil?token=${tk}`,
+                        '',
+                        `🔑 *Código de acesso:* *${tk}*`,
+                        '_(Pessoal e intransferível • Válido por 30 minutos)_'
+                    ].join('\n')
+                });
+                await enviarSeguro(chatId, {
+                    text: `📩 @${String(participanteId).split('@')[0]}, enviei o link privado do Estúdio de Perfil no seu PV!`,
+                    mentions: [participanteId]
+                });
+                return;
+            }
             const _ecoTratado = await processarComandosEconomia({
                 cmd, textoOriginal: _textoEco,
                 chatId, participanteId, nomeContato, msg,
@@ -2987,7 +3562,7 @@ async function iniciarBot() {
                 sock, enviarSeguro, extrairContextInfo, lerRanking,
                 lerConquistas, lerSeguranca, lerDados,
                 calcularParticipantesComPeso, obterBufferRankingBg,
-                carregarXp, obterPatente, PATENTES, CONQUISTAS, registrarLog
+                carregarXp, obterPatente, PATENTES, CONQUISTAS, registrarLog, obterCustomizacaoPerfilEco, fsSync: fs
             };
             await executarPerfil(msg, chatId, participanteId, dPf);
             return;
@@ -3095,9 +3670,412 @@ async function iniciarBot() {
             return;
         }
 
+        // Comando público: !sugerir <texto> / !sugestao <texto>
+        // Comandos públicos de Sugestões: !sugerir (Bot), !sugestaocentral (Central/Insta/Grupo) e !sugestaoawards (Categorias Awards)
+        if (ehGrupo && (
+            cmd === '!sugerir' || cmd.startsWith('!sugerir ') || cmd === '!sugestao' || cmd.startsWith('!sugestao ') || cmd === '!sugestão' || cmd.startsWith('!sugestão ') ||
+            cmd === '!sugestaocentral' || cmd.startsWith('!sugestaocentral ') || cmd === '!sugestãocentral' || cmd.startsWith('!sugestãocentral ') || cmd === '!sugerircentral' || cmd.startsWith('!sugerircentral ') ||
+            cmd === '!sugestaoawards' || cmd.startsWith('!sugestaoawards ') || cmd === '!sugestãoawards' || cmd.startsWith('!sugestãoawards ') || cmd === '!sugerirawards' || cmd.startsWith('!sugerirawards ') || cmd === '!awards' || cmd.startsWith('!awards ')
+        )) {
+            let tipoSug = 'bot';
+            let tituloTipo = '🤖 BOT DOS GURI';
+            let exemploUso = '!sugerir adicionar duelo de dado no !eco';
+
+            if (/^!(sugestaocentral|sugestãocentral|sugerircentral)(\s|$)/i.test(cmd)) {
+                tipoSug = 'central';
+                tituloTipo = '🏛️ CENTRAL DOS GURI (Grupo / Insta / Perfil)';
+                exemploUso = '!sugestaocentral fazer um quadro semanal no Instagram da Central';
+            } else if (/^!(sugestaoawards|sugestãoawards|sugerirawards|awards)(\s|$)/i.test(cmd)) {
+                tipoSug = 'awards';
+                tituloTipo = '🏆 OS GURI AWARDS (Categoria)';
+                exemploUso = '!sugestaoawards Categoria: Maior Sumido do Ano';
+            }
+
+            const ideia = texto.replace(/^!(sugerir|sugestao|sugestão|sugestaocentral|sugestãocentral|sugerircentral|sugestaoawards|sugestãoawards|sugerirawards|awards)\s*/i, '').trim();
+            if (ideia.length < 3) {
+                await enviarSeguro(chatId, {
+                    text: [
+                        `💡 *COMO ENVIAR SUGESTÃO — ${tituloTipo}:*`,
+                        `Ex: _${exemploUso}_`,
+                        '',
+                        '📌 *Canais disponíveis:*',
+                        '• *!sugerir <ideia>* — Comandos e funções do Bot',
+                        '• *!sugestaocentral <ideia>* — Grupo, Instagram e Perfil da Central',
+                        '• *!sugestaoawards <categoria>* — Sugestões de categorias pro Os Guri Awards'
+                    ].join('\n')
+                });
+                return;
+            }
+
+            const dbSug = lerSugestoes();
+            const proxNum = dbSug.lista.length > 0 ? Math.max(...dbSug.lista.map(s => s.num || 0)) + 1 : 1;
+            const dataHoraBR = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+            const novaSug = {
+                num: proxNum,
+                tipo: tipoSug,
+                autorId: participanteId,
+                autorNome: nomeContato,
+                grupoOrigem: chatId,
+                texto: ideia,
+                data: dataHoraBR,
+                status: 'pendente'
+            };
+            dbSug.lista.push(novaSug);
+            salvarSugestoes(dbSug);
+
+            await enviarSeguro(chatId, {
+                text: `💡✅ *SUGESTÃO #${proxNum} REGISTRADA! (${tituloTipo})*\n\n👤 *Autor:* ${nomeContato}\n📝 *Ideia:* _"${ideia}"\n\nValeu pela moral! Já foi enviada para a central de testes dos ADMs.`
+            });
+
+            if (dbSug.grupoDestino && dbSug.grupoDestino !== chatId) {
+                await enviarSeguro(dbSug.grupoDestino, {
+                    text: `📥💡 *NOVA SUGESTÃO #${proxNum} — [${tituloTipo}]*\n\n👤 *De:* ${nomeContato} (@${participanteId.split('@')[0]})\n🕒 *Data:* ${dataHoraBR}\n📝 *Conteúdo:* ${ideia}\n\n_Use !sugestoes (ou !sugestoes ${tipoSug}) para listar._`,
+                    mentions: [participanteId]
+                }).catch(() => {});
+            }
+            return;
+        }
+
+        // Comando Admin: !setenquetes [nº ou chatId] (define o grupo destino das enquetes de sugestão)
+        if ((cmd === '!setenquetes' || cmd.startsWith('!setenquetes ') || cmd === '!setenquete' || cmd.startsWith('!setenquete ')) && autorizado) {
+            const argE = texto.replace(/^!(setenquetes|setenquete)\s*/i, '').trim();
+            const dbSug = lerSugestoes();
+            let alvoEId = (!argE && ehGrupo) ? chatId : (argE.includes('@g.us') ? argE : '');
+            let nomeAlvoE = '';
+            if (!alvoEId && /^\d+$/.test(argE)) {
+                const allChats = await sock.groupFetchAllParticipating().catch(() => ({}));
+                const listaG = [];
+                for (const g of Object.values(allChats || {})) {
+                    let n = g.subject || '';
+                    if (!n) { try { n = (await sock.groupMetadata(g.id))?.subject || ''; } catch (_) {} }
+                    listaG.push({ id: g.id, nome: n || 'Grupo sem nome' });
+                }
+                listaG.sort((a, b) => a.nome.localeCompare(b.nome));
+                const esc = listaG[parseInt(argE, 10) - 1];
+                if (esc) { alvoEId = esc.id; nomeAlvoE = esc.nome; }
+            }
+            if (!alvoEId) {
+                await enviarSeguro(destino, { text: '⚠️ Use *!setenquetes* dentro do grupo desejado ou *!setenquetes <nº do !grupos>* (ex: *!setenquetes 2*).' });
+                return;
+            }
+            dbSug.grupoEnquetes = alvoEId;
+            salvarSugestoes(dbSug);
+            await enviarSeguro(destino, {
+                text: `🗳️✅ *GRUPO DE ENQUETES VINCULADO!*\nAgora todas as enquetes criadas com *!enquetesugestao <n>* serão enviadas e fixadas em: *${nomeAlvoE || alvoEId}*!`
+            });
+            return;
+        }
+
+        // Comando Admin: !setsugestoes (vincula a Central de Teste)
+        if (ehGrupo && cmd === '!setsugestoes' && autorizado) {
+            const dbSug = lerSugestoes();
+            dbSug.grupoDestino = chatId;
+            salvarSugestoes(dbSug);
+            await enviarSeguro(chatId, {
+                text: '📥✅ *CENTRAL DE SUGESTÕES VINCULADA!*\nTodas as sugestões (*!sugerir*, *!sugestaocentral* e *!sugestaoawards*) cairão automaticamente neste grupo!'
+            });
+            return;
+        }
+
+        // Comando Admin: !check <n> (Aprova como próxima da fila e avisa no grupo)
+        // Comando Admin: !enquetesugestao <n> / !votarsugestao <n> (Manda enquete pública no grupo oficial e fixa!)
+        if ((cmd.startsWith('!enquetesugestao ') || cmd.startsWith('!votarsugestao ') || cmd.startsWith('!sugestoes enquete ')) && autorizado) {
+            const argsEnq = cmd.replace(/^!(enquetesugestao|votarsugestao|sugestoes enquete)\s*/i, '').trim().split(/\s+/);
+            const numEnq = parseInt(argsEnq[0], 10);
+            const argGrupoEnq = (argsEnq[1] || '').trim();
+            const dbS = lerSugestoes();
+            const itS = dbS.lista.find(s => s.num === numEnq);
+            if (!itS) {
+                await enviarSeguro(destino, { text: '⚠️ Sugestão não encontrada. Ex: *!enquetesugestao 4* ou *!enquetesugestao 4 2*' });
+                return;
+            }
+            let grupoEnq = '';
+            if (argGrupoEnq.includes('@g.us')) {
+                grupoEnq = argGrupoEnq;
+            } else if (/^\d+$/.test(argGrupoEnq)) {
+                const allChats = await sock.groupFetchAllParticipating().catch(() => ({}));
+                const listaG = [];
+                for (const g of Object.values(allChats || {})) {
+                    let n = g.subject || '';
+                    if (!n) { try { n = (await sock.groupMetadata(g.id))?.subject || ''; } catch (_) {} }
+                    listaG.push({ id: g.id, nome: n || 'Grupo sem nome' });
+                }
+                listaG.sort((a, b) => a.nome.localeCompare(b.nome));
+                grupoEnq = listaG[parseInt(argGrupoEnq, 10) - 1]?.id || '';
+            }
+            if (!grupoEnq) grupoEnq = dbS.grupoEnquetes || itS.grupoOrigem || lerRanking().grupoId || lerDados().grupoId;
+            if (!grupoEnq) {
+                await enviarSeguro(destino, { text: '⚠️ Grupo oficial não encontrado para enviar a enquete.' });
+                return;
+            }
+            const labelTipo = itS.tipo === 'awards' ? '🏆 OS GURI AWARDS' : (itS.tipo === 'central' ? '🏛️ CENTRAL DOS GURI' : '🤖 BOT DOS GURI');
+            const textoLimpoIdeia = String(itS.texto || '').replace(/\s+/g, ' ').trim().slice(0, 210);
+            const perguntaEnquete = `🗳️ [${labelTipo}] Sugestão #${numEnq} (de ${itS.autorNome}): "${textoLimpoIdeia}" — Vocês aprovam?`;
+
+            try {
+                const msgEnq = await sock.sendMessage(grupoEnq, {
+                    poll: {
+                        name: perguntaEnquete,
+                        values: ['✅ Sim, aprovar e fazer!', '❌ Não, deixar de fora'],
+                        selectableCount: 1
+                    }
+                });
+                itS.status = 'votacao';
+                salvarSugestoes(dbS);
+
+                // Tenta fixar a enquete no topo do grupo por 24h (86400s)
+                let fixou = false;
+                if (msgEnq?.key) {
+                    try {
+                        await sock.sendMessage(grupoEnq, {
+                            pin: msgEnq.key,
+                            type: 1,
+                            time: 86400
+                        });
+                        fixou = true;
+                    } catch (_) {}
+                }
+
+                await enviarSeguro(destino, {
+                    text: `🗳️✅ Enquete pública da Sugestão *#${numEnq}* enviada no grupo${fixou ? ' e *fixada no topo por 24h*' : ' _(lembre de dar ADM ao bot se quiser que ele fixe sozinho)_'}!`
+                });
+            } catch (errEnq) {
+                await enviarSeguro(destino, { text: '❌ Erro ao criar enquete no grupo: ' + errEnq.message });
+            }
+            return;
+        }
+
+        if (cmd.startsWith('!check ') && autorizado) {
+            const nChk = parseInt(cmd.replace('!check ', '').trim(), 10);
+            const dbS = lerSugestoes();
+            const itS = dbS.lista.find(s => s.num === nChk);
+            if (!itS) { await enviarSeguro(destino, { text: '⚠️ Sugestão não encontrada. Ex: *!check 1*' }); return; }
+            itS.status = 'aprovada';
+            salvarSugestoes(dbS);
+            const labelTipo = itS.tipo === 'awards' ? 'OS GURI AWARDS' : (itS.tipo === 'central' ? 'CENTRAL DOS GURI' : 'BOT DOS GURI');
+            await enviarSeguro(destino, { text: `🔥✅ Sugestão *#${nChk}* [${labelTipo}] aprovada como *PRÓXIMA DA FILA* e avisada no grupo!` });
+            const grupoAviso = itS.grupoOrigem || lerRanking().grupoId || lerDados().grupoId;
+            if (grupoAviso) {
+                await enviarSeguro(grupoAviso, {
+                    text: `🔥💡 *SUGESTÃO APROVADA (${labelTipo})! (PRÓXIMA DA FILA)*\n\n👤 *Autor:* @${(itS.autorId || '').split('@')[0]}\n📝 *Sugestão #${nChk}:* _"${itS.texto}"\n\n🛠️ A ideia foi aprovada pelos ADMs e é a *próxima que vai ser feita*!`,
+                    mentions: itS.autorId ? [itS.autorId] : []
+                }).catch(() => {});
+            }
+            return;
+        }
+
+        // Comando Admin: !concluir <n> (Marca como já feita/implementada)
+        if (cmd.startsWith('!concluir ') && autorizado) {
+            const nConc = parseInt(cmd.replace('!concluir ', '').trim(), 10);
+            const dbS = lerSugestoes();
+            const itS = dbS.lista.find(s => s.num === nConc);
+            if (!itS) { await enviarSeguro(destino, { text: '⚠️ Sugestão não encontrada. Ex: *!concluir 1*' }); return; }
+            itS.status = 'concluida';
+            salvarSugestoes(dbS);
+            const labelTipo = itS.tipo === 'awards' ? 'OS GURI AWARDS' : (itS.tipo === 'central' ? 'CENTRAL DOS GURI' : 'BOT DOS GURI');
+            await enviarSeguro(destino, { text: `🚀☑️ Sugestão *#${nConc}* [${labelTipo}] marcada como *CONCLUÍDA*!` });
+            const grupoAviso = itS.grupoOrigem || lerRanking().grupoId || lerDados().grupoId;
+            if (grupoAviso) {
+                await enviarSeguro(grupoAviso, {
+                    text: `🚀✅ *SUGESTÃO #${nConc} (${labelTipo}) CONCLUÍDA!*\n\n👤 *Ideia de:* @${(itS.autorId || '').split('@')[0]}\n📝 _"${itS.texto}"\n\nJá foi colocada em prática!`,
+                    mentions: itS.autorId ? [itS.autorId] : []
+                }).catch(() => {});
+            }
+            return;
+        }
+
+        // Comando Admin: !apagarsugestao 1 2 5 (Exclui múltiplos silenciosamente)
+        if ((cmd.startsWith('!apagarsugestao ') || cmd.startsWith('!excluirsugestao ') || cmd.startsWith('!delsugestao ')) && autorizado) {
+            const numsApagar = texto.replace(/^!(apagarsugestao|excluirsugestao|delsugestao)\s*/i, '').split(/[\s,;]+/).map(x => parseInt(x.trim(), 10)).filter(n => !isNaN(n));
+            if (numsApagar.length === 0) { await enviarSeguro(destino, { text: '🗑️ Informe os números para excluir. Ex: *!apagarsugestao 1 3 4*' }); return; }
+            const dbS = lerSugestoes();
+            const antes = dbS.lista.length;
+            dbS.lista = dbS.lista.filter(s => !numsApagar.includes(s.num));
+            salvarSugestoes(dbS);
+            await enviarSeguro(destino, { text: `🗑️ *${antes - dbS.lista.length}* sugestão(ões) excluída(s) permanentemente! (${numsApagar.map(n => '#' + n).join(', ')})` });
+            return;
+        }
+
+        // Comando Admin: !aprovadas / !checks [bot|central|awards] (Só aprovadas com !check e ainda não concluídas)
+        if ((cmd === '!aprovadas' || cmd.startsWith('!aprovadas ') || cmd === '!checks' || cmd.startsWith('!checks ') || cmd === '!pendentescheck') && autorizado) {
+            const dbSug = lerSugestoes();
+            const argCat = (texto.trim().split(/\s+/)[1] || '').toLowerCase();
+            let aprovadas = dbSug.lista.filter(s => s.status === 'aprovada');
+            let filtroTitulo = 'TODAS';
+            if (['bot', 'central', 'awards'].includes(argCat)) {
+                aprovadas = aprovadas.filter(s => (s.tipo || 'bot') === argCat);
+                filtroTitulo = argCat.toUpperCase();
+            }
+            if (aprovadas.length === 0) {
+                await enviarSeguro(destino, { text: `✅ *Nenhuma sugestão aprovada (!check) pendente de conclusão (${filtroTitulo}) no momento!*` });
+                return;
+            }
+            const linhasApr = aprovadas.map(s => {
+                const catTag = s.tipo === 'awards' ? '🏆 *[AWARDS]*' : (s.tipo === 'central' ? '🏛️ *[CENTRAL]*' : '🤖 *[BOT]*');
+                return `*#${s.num}* ${catTag} 🔥 *(APROVADA)* • *${s.autorNome}* (${s.data}):\n   ↳ _${s.texto}_`;
+            });
+            await enviarSeguro(destino, {
+                text: `🔥✅ *APROVADAS COM !CHECK (PENDENTES) — ${filtroTitulo} (${aprovadas.length})*\n\n${linhasApr.join('\n\n')}\n\n━━━━━━━━━━━━━━━\n• *!concluir <n>* — Marca como concluída e tira desta lista\n• *!aprovadas bot* / *central* / *awards* — Filtra por categoria`
+            });
+            return;
+        }
+
+        // Comando Admin: !sugestoes [bot|central|awards | aprovar <n> | concluir <n> | apagar <n1 n2...> | limpar]
+        if ((cmd === '!sugestoes' || cmd.startsWith('!sugestoes ') || cmd === '!sugestões' || cmd.startsWith('!sugestões ') || cmd === '!versugestoes') && autorizado) {
+            const dbSug = lerSugestoes();
+            const argsSug = texto.trim().split(/\s+/).slice(1);
+            const subSug = (argsSug[0] || '').toLowerCase();
+
+            if (['aprovar', 'check', 'proxima'].includes(subSug)) {
+                const numAlvo = parseInt(argsSug[1], 10);
+                const item = dbSug.lista.find(s => s.num === numAlvo);
+                if (!item) { await enviarSeguro(destino, { text: '⚠️ Use: *!check 1* ou *!sugestoes aprovar 1*' }); return; }
+                item.status = 'aprovada';
+                salvarSugestoes(dbSug);
+                const labelTipo = item.tipo === 'awards' ? 'OS GURI AWARDS' : (item.tipo === 'central' ? 'CENTRAL DOS GURI' : 'BOT DOS GURI');
+                await enviarSeguro(destino, { text: `🔥✅ Sugestão *#${numAlvo}* [${labelTipo}] aprovada como *PRÓXIMA DA FILA*!` });
+                const grupoAviso = item.grupoOrigem || lerRanking().grupoId || lerDados().grupoId;
+                if (grupoAviso) {
+                    await enviarSeguro(grupoAviso, {
+                        text: `🔥💡 *SUGESTÃO APROVADA (${labelTipo})! (PRÓXIMA DA FILA)*\n\n👤 *Autor:* @${(item.autorId || '').split('@')[0]}\n📝 *Sugestão #${numAlvo}:* _"${item.texto}"\n\n🛠️ A ideia foi aprovada pelos ADMs e é a *próxima que vai ser feita*!`,
+                        mentions: item.autorId ? [item.autorId] : []
+                    }).catch(() => {});
+                }
+                return;
+            }
+
+            if (['concluir', 'ok', 'feito'].includes(subSug)) {
+                const numAlvo = parseInt(argsSug[1], 10);
+                const item = dbSug.lista.find(s => s.num === numAlvo);
+                if (!item) { await enviarSeguro(destino, { text: '⚠️ Use: *!concluir 1* ou *!sugestoes concluir 1*' }); return; }
+                item.status = 'concluida';
+                salvarSugestoes(dbSug);
+                const labelTipo = item.tipo === 'awards' ? 'OS GURI AWARDS' : (item.tipo === 'central' ? 'CENTRAL DOS GURI' : 'BOT DOS GURI');
+                await enviarSeguro(destino, { text: `🚀☑️ Sugestão *#${numAlvo}* [${labelTipo}] marcada como *CONCLUÍDA*!` });
+                const grupoAviso = item.grupoOrigem || lerRanking().grupoId || lerDados().grupoId;
+                if (grupoAviso) {
+                    await enviarSeguro(grupoAviso, {
+                        text: `🚀✅ *SUGESTÃO #${numAlvo} (${labelTipo}) CONCLUÍDA!*\n\n👤 *Ideia de:* @${(item.autorId || '').split('@')[0]}\n📝 _"${item.texto}"\n\nJá foi colocada em prática!`,
+                        mentions: item.autorId ? [item.autorId] : []
+                    }).catch(() => {});
+                }
+                return;
+            }
+
+            if (['apagar', 'excluir', 'del', 'remover', 'rm'].includes(subSug)) {
+                const nums = argsSug.slice(1).join(' ').split(/[\s,;]+/).map(x => parseInt(x.trim(), 10)).filter(n => !isNaN(n));
+                if (nums.length === 0) { await enviarSeguro(destino, { text: '🗑️ Use: *!sugestoes apagar 2 3 5*' }); return; }
+                const antes = dbSug.lista.length;
+                dbSug.lista = dbSug.lista.filter(s => !nums.includes(s.num));
+                salvarSugestoes(dbSug);
+                await enviarSeguro(destino, { text: `🗑️ *${antes - dbSug.lista.length}* sugestão(ões) excluída(s)! (${nums.map(n => '#' + n).join(', ')})` });
+                return;
+            }
+
+            if (subSug === 'limpar') {
+                const antes = dbSug.lista.length;
+                dbSug.lista = dbSug.lista.filter(s => s.status !== 'concluida');
+                salvarSugestoes(dbSug);
+                await enviarSeguro(destino, { text: `🧹 *${antes - dbSug.lista.length}* sugestão(ões) concluída(s) removida(s)!` });
+                return;
+            }
+
+            let ativas = dbSug.lista.filter(s => s.status !== 'concluida');
+            let filtroTitulo = 'TODAS';
+            if (['aprovadas', 'aprovada', 'checks', 'checkadas'].includes(subSug)) {
+                ativas = ativas.filter(s => s.status === 'aprovada');
+                filtroTitulo = 'APROVADAS (!CHECK)';
+            } else if (['bot', 'central', 'awards'].includes(subSug)) {
+                ativas = ativas.filter(s => (s.tipo || 'bot') === subSug);
+                filtroTitulo = subSug.toUpperCase();
+            }
+
+            if (ativas.length === 0) {
+                await enviarSeguro(destino, {
+                    text: `📭 *Nenhuma sugestão (${filtroTitulo}) pendente ou aprovada no momento!*\n${dbSug.grupoDestino ? '✅ Central de Teste vinculada.' : '⚠️ Mande *!setsugestoes* na Central de Teste.'}`
+                });
+                return;
+            }
+
+            const linhasSug = ativas.map(s => {
+                const catTag = s.tipo === 'awards' ? '🏆 *[AWARDS]*' : (s.tipo === 'central' ? '🏛️ *[CENTRAL]*' : '🤖 *[BOT]*');
+                const stTag = s.status === 'aprovada' ? '🔥 *(PRÓXIMA)*' : (s.status === 'votacao' ? '🗳️ *(EM VOTAÇÃO)*' : '⏳ *(PENDENTE)*');
+                return `*#${s.num}* ${catTag} ${stTag} • *${s.autorNome}* (${s.data}):\n   ↳ _${s.texto}_`;
+            });
+            await enviarSeguro(destino, {
+                text: `📋💡 *FILA DE SUGESTÕES — ${filtroTitulo} (${ativas.length})*\n\n${linhasSug.join('\n\n')}\n\n━━━━━━━━━━━━━━━\n• *!sugestoes bot* / *central* / *awards* — Filtra por categoria\n• *!setenquetes [nº]* — Define o grupo onde caem as enquetes\n• *!enquetesugestao <n> [nº_grupo]* — Manda enquete fixada\n• *!aprovadas* — Lista só as aprovadas (!check) não concluídas\n• *!check <n>* — Aprova (próxima da fila) | *!concluir <n>* — Conclui\n• *!sugestoes apagar <n1 n2...>* — Exclui várias zoeiras`
+            });
+            return;
+        }
+
         if (ehGrupo && (cmd === '!menu' || cmd === '!comandos')) {
-            const menuPublico = ["🤖 *OS GURI BOT — MENU PÚBLICO* 🤖","","📊 *RANKING, LEVELS & INSIGHTS*","• *!ranking* / *!top* — Top 10 da semana (imagem)","• *!pos* — Sua posição e quanto falta pro Top 10/3","• *!placares* — Madrugada, Mais Respondidos e Ofensiva","• *!level* / *!patente* — Seu Level por mensagens","• *!perfil* — Sua ficha visual completa","• *!top sumidos* — Top 10 mais sumidos","• *!insights [hoje|semana|mes|ano]* — Estatísticas","","🎉 *ZOEIRA & RESENHA*","• *!qc* — Responda uma msg para virar figurinha","• *!tribunal @pessoa motivo* — Julgamento em enquete (*!tribunal ajuda*)","• *!qi* / *!cerebrolisinho* — Medidor diário de QI","• *!desaparecido [@pessoa]* — Cartaz de sumido","","🎨 *FIGURINHAS*","• *!fig* / *!figsom* — Figurinha normal ou com áudio","","🪙 *ECONOMIA, LOJA, JOGOS, PATO & MISSÕES*","• *!eco* — Abre todos os comandos de GuriCoins, Loja, Jogos, Agiota e Pato","• *!daily* / *!saldo* / *!loja* / *!emprestimo*","• *!bj* / *!apostar* / *!ppt* / *!missoes* / *!pato* / *!patos*","","🏆 *CONQUISTAS*","• *!conquistas* / *!conquistas @pessoa*","• *!conquistas top / todas / dias / progresso*","","🎟️ *SORTEIO*","• *!meuticket* — Sua vaga, posição e bônus","• *!participantes* — Lista os inscritos","","_Use !menuadm para ver comandos de admin._"].join(String.fromCharCode(10));
- await enviarSeguro(chatId, { text: menuPublico });
+            const menuPublico = [
+                "🤖 *OS GURI BOT — MENU PÚBLICO* 🤖",
+                "━━━━━━━━━━━━━━━━━━━━━━",
+                "",
+                "🪪 *PERFIL & PERSONALIZAÇÃO*",
+                "• *!perfil [@pessoa]* / *!card* — Ficha visual completa",
+                "• *!editarperfil* / *!meuperfil* / *!estudioperfil* — Estúdio Web no PV",
+                "• *!set* — Lista todos os comandos *!set...*",
+                "",
+                "📊 *RANKING, LEVELS & INSIGHTS*",
+                "• *!ranking* / *!top* / *!ranking total* — Placar semanal e geral",
+                "• *!pos* / *!level* / *!patente* / *!xp* — Posição, nível e XP",
+                "• *!placares* / *!campeoes* — Madrugada, ofensiva e hall",
+                "• *!top sumidos* — Top 10 mais sumidos",
+                "• *!insights [hoje|semana|mes|ano]* — Estatísticas do grupo",
+                "",
+                "🪙 *ECONOMIA, LOJA, JOGOS & PATO*",
+                "• *!eco* — Central completa da Economia e Jogos",
+                "• *!daily* / *!saldo* / *!loja* / *!emprestimo* / *!resgatar*",
+                "• *!bj* / *!apostar* / *!ppt* — Jogos valendo GuriCoins",
+                "• *!pato* / *!patos* / *!missoes* — Caça aos patos e missões",
+                "",
+                "🎉 *ZOEIRA, FIGURINHAS & SUGESTÕES*",
+                "• *!fig* / *!figsom* — Figurinha normal ou com áudio",
+                "• *!qc* — Transforma mensagem respondida em figurinha",
+                "• *!tribunal @pessoa motivo* — Julgamento em enquete",
+                "• *!qi* / *!cerebrolisinho* / *!desaparecido [@pessoa]*",
+                "• *!sugerir* / *!sugestaocentral* / *!sugestaoawards*",
+                "",
+                "🏆 *CONQUISTAS & SORTEIO*",
+                "• *!conquistas* / *!conquistas todas* / *!conquistas top* / *!conquistas dias* / *!conquistas progresso*",
+                "• *!meuticket* / *!participantes* / *!reset*",
+                "",
+                "━━━━━━━━━━━━━━━━━━━━━━",
+                "💡 _Use *!set* para personalização e *!menuadm* para admin._"
+            ].join("\n");
+            await enviarSeguro(chatId, { text: menuPublico });
+            return;
+        }
+
+        if (cmd === '!set' || cmd === '!sets' || cmd === '!ajuda set') {
+            const listaSet = [
+                "⚙️🎨 *GUIA DE COMANDOS !SET* 🎨⚙️",
+                "━━━━━━━━━━━━━━━━━━━━━━",
+                "",
+                "🪪 *PERSONALIZAR SEU !PERFIL (PÚBLICO)*",
+                "• *!editarperfil* — Estúdio visual no site (link no PV)",
+                "• *!setlayout <tipo>* — _limpo, banner, arcade, revista, minimal_",
+                "• *!settema <guri>* — _souzones, guinas, core, gabs, juh, matei, fuji, razor, padrao_",
+                "• *!setmoldura <tipo>* — _quadrada, redonda, hex, neon_",
+                "• *!setfundo* — Envie/responda foto (*!setfundo limpar*)",
+                "• *!setopacidade <0-85>* — Escurecimento do fundo",
+                "• *!setsticker* — Responda figurinha (*!setsticker limpar*)",
+                "• *!setbio <frase>* — Frase \"Sobre mim\" (*!setbio limpar*)",
+                "• *!settag <texto>* — Título VIP (item da *!loja*)",
+                "• *!setconquistas <n1 n2...>* — Conquistas exibidas no card",
+                "• *!setcor <cor>* / *!setcornome <cor>* / *!setcorbarra <cor>* / *!setcorborda <cor>* / *!setcortag <cor>*",
+                "",
+                "🛡️ *CONFIGURAÇÃO DE GRUPOS & BOT (ADMIN)*",
+                "• *!setgruporanking [nº|padrao]* — Ranking/ultrapassagens em outro chat",
+                "• *!setgruporesenha [nº|padrao]* — Avisos do Modo Resenha em outro chat",
+                "• *!setgrupopato [nº|padrao]* — Patos e capturas em outro chat",
+                "• *!setenquetes [nº]* / *!setsugestoes* — Chats de enquetes e sugestões",
+                "• *!settemabg <tema>* — Define fundo oficial de um tema",
+                "• *!setgc @pessoa <valor>* — Define saldo exato de GuriCoins"
+            ].join("\n");
+            await enviarSeguro(destino, { text: listaSet });
             return;
         }
 
@@ -3325,9 +4303,169 @@ async function iniciarBot() {
                 return;
             }
 
+            /* MUTARGRUPO_GLOBAL */
+            if (cmd === '!mutargrupo' || cmd.startsWith('!mutargrupo ') || cmd === '!bloqueargrupo' || cmd.startsWith('!bloqueargrupo ')) {
+                const argG = texto.replace(/^!(mutargrupo|bloqueargrupo)\s*/i, '').trim();
+                const segG = lerSeguranca();
+                if (!Array.isArray(segG.gruposMutados)) segG.gruposMutados = [];
+                let alvoGId = (!argG && ehGrupo) ? chatId : (argG.includes('@g.us') ? argG : '');
+                let nomeAlvoG = '';
+                if (!alvoGId && /^\d+$/.test(argG)) {
+                    const allChats = await sock.groupFetchAllParticipating().catch(() => ({}));
+                    const listaG = [];
+                    for (const g of Object.values(allChats || {})) {
+                        let n = g.subject || '';
+                        if (!n) { try { n = (await sock.groupMetadata(g.id))?.subject || ''; } catch (_) {} }
+                        listaG.push({ id: g.id, nome: n || 'Grupo sem nome' });
+                    }
+                    listaG.sort((a, b) => a.nome.localeCompare(b.nome));
+                    const escolhido = listaG[parseInt(argG, 10) - 1];
+                    if (escolhido) { alvoGId = escolhido.id; nomeAlvoG = escolhido.nome; }
+                }
+                if (!alvoGId) {
+                    await enviarSeguro(destino, { text: '⚠️ Use *!grupos* para ver o número e mande *!mutargrupo <número>* (ou mande *!mutargrupo* direto dentro do grupo alvo).' });
+                    return;
+                }
+                if (!segG.gruposMutados.includes(alvoGId)) {
+                    segG.gruposMutados.push(alvoGId);
+                    salvarSeguranca(segG);
+                }
+                await enviarSeguro(destino, {
+                    text: `🔇✅ *Filtro seletivo ATIVADO* no grupo *${nomeAlvoG || alvoGId}*!\n_(Os comandos bloqueados em *!comandosmutados* agora redirecionam para o grupo oficial; Pato e Jogos continuam livres!)_`
+                });
+                return;
+            }
+
+            if (cmd === '!desmutargrupo' || cmd.startsWith('!desmutargrupo ') || cmd === '!liberargrupo' || cmd.startsWith('!liberargrupo ')) {
+                const argG = texto.replace(/^!(desmutargrupo|liberargrupo)\s*/i, '').trim();
+                const segG = lerSeguranca();
+                if (!Array.isArray(segG.gruposMutados)) segG.gruposMutados = [];
+                let alvoGId = (!argG && ehGrupo) ? chatId : (argG.includes('@g.us') ? argG : '');
+                let nomeAlvoG = '';
+                if (!alvoGId && /^\d+$/.test(argG)) {
+                    const allChats = await sock.groupFetchAllParticipating().catch(() => ({}));
+                    const listaG = [];
+                    for (const g of Object.values(allChats || {})) {
+                        let n = g.subject || '';
+                        if (!n) { try { n = (await sock.groupMetadata(g.id))?.subject || ''; } catch (_) {} }
+                        listaG.push({ id: g.id, nome: n || 'Grupo sem nome' });
+                    }
+                    listaG.sort((a, b) => a.nome.localeCompare(b.nome));
+                    const escolhido = listaG[parseInt(argG, 10) - 1];
+                    if (escolhido) { alvoGId = escolhido.id; nomeAlvoG = escolhido.nome; }
+                }
+                if (!alvoGId) { await enviarSeguro(destino, { text: '⚠️ Use *!desmutargrupo <nº ou id>*.' }); return; }
+                segG.gruposMutados = segG.gruposMutados.filter(id => id !== alvoGId);
+                salvarSeguranca(segG);
+                await enviarSeguro(destino, { text: `🟢✅ *Filtro seletivo REMOVIDO* do grupo *${nomeAlvoG || alvoGId}*!` });
+                return;
+            }
+
+                        // Proíbe um viciado de apostar (!proibiraposta @pessoa [minutos])
+            if ((cmd === '!proibiraposta' || cmd.startsWith('!proibiraposta ') || cmd === '!banaposta' || cmd.startsWith('!banaposta ') || cmd === '!rehab' || cmd.startsWith('!rehab '))) {
+                const ctxAp = extrairContextInfo(msg);
+                const rawAlvoAp = ctxAp?.mentionedJid?.[0] || ctxAp?.participant;
+                if (!rawAlvoAp) {
+                    await enviarSeguro(destino, { text: '🎰🚫 Marque ou responda o viciado!\nEx: *!proibiraposta @pessoa* (indeterminado) ou *!proibiraposta @pessoa 60* (por 60 min)' });
+                    return;
+                }
+                const alvoIdAp = await resolverJidReal(sock, chatId, rawAlvoAp);
+                const numLimpoAp = String(alvoIdAp).split('@')[0].split(':')[0].replace(/\D/g, '');
+                const argsAp = texto.trim().split(/\s+/);
+                const minsAp = argsAp.map(x => parseInt(x, 10)).find(n => !isNaN(n) && n > 0 && n < 100000) || 0;
+                const ateTs = minsAp > 0 ? Date.now() + minsAp * 60 * 1000 : 0;
+
+                const segAp = lerSeguranca();
+                if (!segAp.proibidosApostar || typeof segAp.proibidosApostar !== 'object') segAp.proibidosApostar = {};
+                const registro = { id: alvoIdAp, ate: ateTs, criadoEm: Date.now() };
+                segAp.proibidosApostar[alvoIdAp] = registro;
+                if (numLimpoAp) segAp.proibidosApostar[numLimpoAp] = registro;
+                salvarSeguranca(segAp);
+
+                await enviarSeguro(destino, {
+                    text: `🎰🔒 *@${alvoIdAp.split('@')[0]}* foi internado na *Rehab de Apostas*${minsAp > 0 ? ` por *${minsAp} minutos*` : ' por tempo indeterminado'}!\n_(Bloqueado de !bj, !apostar, !ppt e !emprestimo.)_`,
+                    mentions: [rawAlvoAp]
+                });
+                return;
+            }
+
+            // Libera a pessoa para voltar a apostar (!liberaraposta @pessoa)
+            if ((cmd === '!liberaraposta' || cmd.startsWith('!liberaraposta ') || cmd === '!unbanaposta' || cmd.startsWith('!unbanaposta '))) {
+                const ctxAp = extrairContextInfo(msg);
+                const rawAlvoAp = ctxAp?.mentionedJid?.[0] || ctxAp?.participant;
+                if (!rawAlvoAp) {
+                    await enviarSeguro(destino, { text: '🎰🔓 Marque ou responda a pessoa para liberar! Ex: *!liberaraposta @pessoa*' });
+                    return;
+                }
+                const alvoIdAp = await resolverJidReal(sock, chatId, rawAlvoAp);
+                const numLimpoAp = String(alvoIdAp).split('@')[0].split(':')[0].replace(/\D/g, '');
+                const segAp = lerSeguranca();
+                if (segAp.proibidosApostar) {
+                    delete segAp.proibidosApostar[alvoIdAp];
+                    delete segAp.proibidosApostar[rawAlvoAp];
+                    if (numLimpoAp) delete segAp.proibidosApostar[numLimpoAp];
+                    salvarSeguranca(segAp);
+                }
+                await enviarSeguro(destino, {
+                    text: `🎰🔓 *@${alvoIdAp.split('@')[0]}* recebeu alta da Rehab e já pode voltar a apostar!`,
+                    mentions: [rawAlvoAp]
+                });
+                return;
+            }
+
             if (cmd === '!menuadm' || cmd === '!menu adm' || cmd === '!menuadmin' || cmd === '!ajuda') {
-                const menuTexto = ["🤖 *OS GURI BOT — MENU ADMIN* 🤖","","🎲 *SORTEIOS & ROLETA*","• !abrir / !abrirsilencioso / !fechar","• !horadourada 30 / !fechardourada","• !desclassificar @pessoa","• !blacklist [list|add|remove] @pessoa (ou !bl)","• !forcar2x / !forcar3x / !removerforcado / !listarforcados","• !link / !fecharlink — Painel web","","📊 *RANKING DE MENSAGENS (SEMANAL)*","• !fecharrankings / !abrirrankings — Fecha/reabre contagem","• !resetrankings — Zera placares manualmente","• !horarelampago 10 / !fecharrelampago — 2x msgs + anti-spammer","• !ultimoato / !fecharultimoato — 3 min caos em outro grupo","• !rankingalerta on/off — Envio auto ao subir no Top 10","• !ativarranking / !desativarranking / !rankingteste","• !horarioranking 08 23 / !diasranking 0,1,2,3,4,5,6","• !zerarranking — Zera o histórico antigo","","🦆 *ECONOMIA, PATOS & EVENTOS (ADMIN)*","• !forcarpato — Solta um pato aleatório agora","• !forcarpatolendario — Solta um Pato Lendário Supremo agora","• !addgc / !tirargc / !setgc [@pessoa] <valor> — Gerencia GuriCoins","• !eco — Central completa de Economia, Loja, Agiota, Jogos e Missões","","👥 *COMANDOS PÚBLICOS*","• !menu / !ranking / !ranking total / !xp / !campeoes","• !qc / !tribunal / !qi / !cerebrolisinho / !desaparecido","• !top sumidos / !perfil / !insights / !fig / !figsom","• !meuticket / !participantes / !conquistas / !reset","• !darconquista / !tirarconquista @pessoa <id>","• !resetconquistas [@pessoa|all]","","🛡️ *SEGURANÇA & MODERAÇÃO*","• !addadm / !remadm @pessoa — Dá/remove acesso total de ADM do bot","• !antilink on/off / !antinsfw on/off","• !adv motivo / !adv2 motivo / !tiraradv / !advs","• !adms <chatId> / !grupos / !desvincular","","⚙️ *SERVIDOR INFINIX*","• !statusbot / !status / !logs / !atualizar","• !backup [ultimo|<timestamp>|salvar|limpar]"].join(String.fromCharCode(10));
- await enviarSeguro(destino, { text: menuTexto });
+                const menuTexto = [
+                    "🛡️ *OS GURI BOT — MENU ADMIN* 🛡️",
+                    "━━━━━━━━━━━━━━━━━━━━━━",
+                    "",
+                    "📌 *ROTEAMENTO DE CHATS (!SET)*",
+                    "• *!setgruporanking [nº|padrao]* / *!setgruporesenha [nº|padrao]* / *!setgrupopato [nº|padrao]*",
+                    "• *!setenquetes [nº]* / *!setsugestoes* / *!settemabg <tema>*",
+                    "• *!set* — Ver lista completa de todos os *!set...*",
+                    "",
+                    "📊 *RANKING & EVENTOS DE MENSAGENS*",
+                    "• *!fecharrankings* / *!abrirrankings* / *!resetrankings* / *!zerarranking*",
+                    "• *!iniciarsemana* / *!fecharsemana* / *!rankingteste*",
+                    "• *!horarelampago <min>* / *!fecharrelampago* / *!ultimoato* / *!fecharultimoato*",
+                    "• *!ativarranking* / *!desativarranking* / *!horarioranking 08 23* / *!diasranking 0,1,2,3,4,5,6*",
+                    "",
+                    "🦆 *ECONOMIA, PATOS & CONQUISTAS*",
+                    "• *!forcarpato* / *!forcarpatolendario* / *!abrirbau*",
+                    "• *!dropnatal* / *!megadropnatal* — Eventos especiais",
+                    "• *!addgc* / *!tirargc* / *!setgc @pessoa <valor>*",
+                    "• *!rehab @pessoa* / *!liberaraposta @pessoa* — Bloqueia/libera apostas",
+                    "• *!darconquista* / *!tirarconquista @pessoa <id>* / *!resetconquistas [@pessoa|all]*",
+                    "",
+                    "🎲 *SORTEIOS & PAINEL WEB*",
+                    "• *!abrir* / *!abrirsilencioso* / *!fechar*",
+                    "• *!horadourada <min>* / *!fechardourada*",
+                    "• *!desclassificar @pessoa* / *!blacklist [list|add|remove] @pessoa*",
+                    "• *!forcar2x* / *!forcar3x* / *!forcar1x* / *!removerforcado* / *!listarforcados*",
+                    "• *!link* / *!fecharlink* — Painel web",
+                    "",
+                    "📋 *SUGESTÕES & MODERAÇÃO*",
+                    "• *!sugestoes [bot|central|awards]* / *!aprovadas* / *!check <n>* / *!concluir <n>* / *!apagarsugestao <n>*",
+                    "• *!enquetesugestao <n>*",
+                    "• *!adv* / *!adv2* / *!tiraradv* / *!advs*",
+                    "• *!antilink on/off* / *!antinsfw on/off*",
+                    "• *!mutargrupo* / *!desmutargrupo* / *!mutarcmd* / *!liberarcmd* / *!comandosmutados*",
+                    "• *!addadm* / *!remadm @pessoa* / *!adms* / *!grupos* / *!desvincular*",
+                    "",
+                    "⚙️ *SERVIDOR*",
+                    "• *!statusbot* / *!status* / *!ping* / *!logs* / *!atualizar* / *!backup [salvar|ultimo|limpar]*"
+                ].join("\n");
+                await enviarSeguro(destino, { text: menuTexto });
+                return;
+            }
+
+            if (cmd === '!reiniciar' || cmd === '!restart') {
+                const ativas = obterPartidasAtivas();
+                if (ativas.length === 0) {
+                    await enviarSeguro(destino, { text: '🔄 Reiniciando o bot agora (nenhuma partida ativa no momento)...' });
+                } else {
+                    await enviarSeguro(destino, { text: `⏳ Partida ativa detectada (*${ativas.length}*) — avisando os jogadores e reiniciando em *10 segundos*...` });
+                }
+                reiniciarComAvisoSeJogando('admin').catch(() => {});
                 return;
             }
 
@@ -3508,6 +4646,101 @@ async function iniciarBot() {
                 return;
             }
 
+            // Libera 1 ou mais comandos no grupo mutado (!liberarcomando !qi !desaparecido)
+            // Mapa de categorias para mutar/liberar em lote ou individualmente
+            const CATEGORIAS_CMDS = {
+                economia: ['!eco', '!daily', '!diario', '!saldo', '!carteira', '!gc', '!coins', '!guricoins', '!ricacos', '!pix', '!roubar', '!loja', '!comprar', '!inventario', '!banco', '!cofre', '!depositar', '!guardar', '!sacar', '!retirar', '!emprestimo', '!divida', '!agiota', '!quitar'],
+                jogos: ['!bj', '!blackjack', '!21', '!entrar', '!iniciar', '!comecar', '!cancelar', '!cancelarbj', '!sairbj', '!fecharbj', '!hit', '!pedir', '!carta', '!stand', '!parar', '!ficar', '!double', '!dobrar', '!apostar', '!bet', '!duelo', '!coinflip', '!cf', '!ppt', '!aceitar', '!recusar'],
+                ranking: ['!ranking', '!top', '!pos', '!placares', '!level', '!patente', '!xp', '!campeoes', '!insights'],
+                perfil: ['!perfil', '!setfundo', '!fundoperfil', '!setcor', '!setcortag', '!settag', '!setconquistas', '!vitrine'],
+                missoes: ['!missoes', '!missões', '!missao', '!missão'],
+                pato: ['!pato', '!pegar', '!pegarpato', '!patos'],
+                tribunal: ['!tribunal'],
+                figurinhas: ['!fig', '!figsom', '!qc'],
+                zoeira: ['!qi', '!cerebrolisinho', '!desaparecido'],
+                sorteio: ['!meuticket', '!participantes'],
+                conquistas: ['!conquistas', '!conquista'],
+                sugestoes: ['!sugerir', '!sugestao', '!sugestão', '!sugestaocentral', '!sugestaoawards', '!awards']
+            };
+
+            const expandirAlvosCmd = (tokens) => {
+                const res = new Set();
+                for (const tk of tokens) {
+                    const low = tk.trim().toLowerCase();
+                    if (!low) continue;
+                    if (low === 'todos' || low === 'all') {
+                        Object.values(CATEGORIAS_CMDS).flat().forEach(c => res.add(c));
+                    } else if (CATEGORIAS_CMDS[low]) {
+                        CATEGORIAS_CMDS[low].forEach(c => res.add(c));
+                    } else {
+                        res.add(low.startsWith('!') ? low : '!' + low);
+                    }
+                }
+                return [...res];
+            };
+
+            // Muta/bloqueia comandos no grupo silenciado (por categoria ou comando individual)
+            if (cmd === '!mutarcmd' || cmd.startsWith('!mutarcmd ') || cmd === '!bloquearcomando' || cmd.startsWith('!bloquearcomando ')) {
+                const tokens = texto.replace(/^!(mutarcmd|bloquearcomando)\s*/i, '').trim().split(/[\s,;]+/).filter(Boolean);
+                if (tokens.length === 0) {
+                    await enviarSeguro(destino, {
+                        text: `🚫 *MUTAR COMANDOS NO GRUPO SILENCIADO*\n\n• *Por categoria:* _!mutarcmd economia ranking perfil missoes_\n• *Individual:* _!mutarcmd !loja !daily !insights_\n• *Categorias:* ${Object.keys(CATEGORIAS_CMDS).join(', ')}`
+                    });
+                    return;
+                }
+                const alvos = expandirAlvosCmd(tokens);
+                const segM = lerSeguranca();
+                if (!Array.isArray(segM.comandosMutados)) segM.comandosMutados = [];
+                for (const c of alvos) {
+                    if (!segM.comandosMutados.includes(c)) segM.comandosMutados.push(c);
+                }
+                salvarSeguranca(segM);
+                await enviarSeguro(destino, {
+                    text: `🔴✅ *${alvos.length} comando(s) mutado(s) no grupo silenciado!*\n${alvos.join('  •  ')}`
+                });
+                return;
+            }
+
+            // Libera/reativa comandos no grupo silenciado (por categoria ou comando individual)
+            if (cmd === '!liberarcmd' || cmd.startsWith('!liberarcmd ') || cmd === '!liberarcomando' || cmd.startsWith('!liberarcomando ')) {
+                const tokens = texto.replace(/^!(liberarcmd|liberarcomando)\s*/i, '').trim().split(/[\s,;]+/).filter(Boolean);
+                if (tokens.length === 0) {
+                    await enviarSeguro(destino, {
+                        text: `🟢 *LIBERAR COMANDOS NO GRUPO SILENCIADO*\n\n• *Por categoria:* _!liberarcmd jogos pato tribunal_\n• *Individual:* _!liberarcmd !qi !fig_\n• *Liberar tudo:* _!liberarcmd todos_`
+                    });
+                    return;
+                }
+                const alvos = expandirAlvosCmd(tokens);
+                const segM = lerSeguranca();
+                if (!Array.isArray(segM.comandosMutados)) segM.comandosMutados = [];
+                segM.comandosMutados = segM.comandosMutados.filter(c => !alvos.includes(c));
+                salvarSeguranca(segM);
+                await enviarSeguro(destino, {
+                    text: `🟢✅ *${alvos.length} comando(s) liberado(s) de volta!*\n${alvos.join('  •  ')}`
+                });
+                return;
+            }
+
+            // Mostra o painel completo por categoria (o que está liberado vs o que está mutado)
+            if (cmd === '!comandosmutados' || cmd === '!cmdsliberados' || cmd === '!painelcomandos') {
+                const segM = lerSeguranca();
+                const mutadosSet = new Set(Array.isArray(segM.comandosMutados) ? segM.comandosMutados : []);
+                const blocosCat = Object.entries(CATEGORIAS_CMDS).map(([cat, lista]) => {
+                    const qtdMut = lista.filter(c => mutadosSet.has(c)).length;
+                    const statusCat = qtdMut === 0 ? '🟢 TODOS LIBERADOS' : (qtdMut === lista.length ? '🔴 TODOS MUTADOS' : `🟡 ${lista.length - qtdMut}/${lista.length} LIBERADOS`);
+                    const itensFmt = lista.map(c => mutadosSet.has(c) ? `~${c}~` : c).join(' ');
+                    return `*${cat.toUpperCase()}* (${statusCat}):\n   ${itensFmt}`;
+                });
+                const extrasMut = [...mutadosSet].filter(c => !Object.values(CATEGORIAS_CMDS).flat().includes(c));
+                if (extrasMut.length > 0) {
+                    blocosCat.push(`*OUTROS MUTADOS:*\n   ${extrasMut.join(' ')}`);
+                }
+                await enviarSeguro(destino, {
+                    text: `🎛️📋 *PAINEL DE COMANDOS (GRUPO MUTADO)*\n_(Riscados = mutados | Normais = liberados)_\n\n${blocosCat.join('\n\n')}\n\n━━━━━━━━━━━━━━━\n• *!mutarcmd <categoria ou !cmd>* — Muta\n• *!liberarcmd <categoria ou !cmd>* — Libera`
+                });
+                return;
+            }
+
             if (ehGrupo && (cmd === '!desvincular' || cmd === '!desvincularadms')) {
                 const seg = lerSeguranca();
                 if (seg.vinculosAdms[chatId]) {
@@ -3520,20 +4753,38 @@ async function iniciarBot() {
                 return;
             }
 
-            if (ehGrupo && (cmd === '!grupos' || cmd === '!listargrupos')) {
+            if (cmd === '!grupos' || cmd === '!listargrupos') {
                 try {
-                    const grupos = await sockGlobal.groupFetchAllParticipating();
-                    const linhas = Object.entries(grupos).map(([id, meta]) => {
-                        return `• ${meta.subject || '(sem nome)'}\n  \`${id}\``;
-                    });
-                    if (linhas.length === 0) {
-                        await enviarSeguro(chatId, { text: 'ℹ️ Nenhum grupo encontrado.' });
+                    const segG = lerSeguranca();
+                    if (!Array.isArray(segG.gruposMutados)) segG.gruposMutados = [];
+                    const allChats = await sock.groupFetchAllParticipating();
+                    const listaBruta = Object.values(allChats || {});
+                    const listaG = [];
+                    for (const g of listaBruta) {
+                        let nomeG = g.subject || '';
+                        if (!nomeG) {
+                            try {
+                                const metaG = await sock.groupMetadata(g.id);
+                                nomeG = metaG?.subject || '';
+                            } catch (_) {}
+                        }
+                        listaG.push({ id: g.id, nome: nomeG || 'Grupo sem nome' });
+                    }
+                    listaG.sort((a, b) => a.nome.localeCompare(b.nome));
+                    if (listaG.length === 0) {
+                        await enviarSeguro(destino, { text: '📭 O bot não está em nenhum grupo no momento.' });
                         return;
                     }
-                    const txt = `📋 *GRUPOS QUE O BOT PARTICIPA*\n\n${linhas.join('\n')}`;
-                    await enviarSeguro(chatId, { text: txt });
-                } catch (e) {
-                    await enviarSeguro(chatId, { text: `⚠️ Erro ao listar grupos: ${e.message}` });
+                    const linhasG = listaG.map((g, i) => {
+                        const mut = segG.gruposMutados.includes(g.id);
+                        const st = mut ? '🔇 *FILTRO SELETIVO ATIVO*' : '🟢 *Tudo Liberado*';
+                        return `*${i + 1}.* *${g.nome}* — ${st}\n   🆔 \`${g.id}\``;
+                    });
+                    await enviarSeguro(destino, {
+                        text: `📋🏘️ *GRUPOS DO BOT (${listaG.length})*\n\n${linhasG.join('\n\n')}\n\n━━━━━━━━━━━━━━━\n• *!mutargrupo <nº ou id>* — Ativa o filtro seletivo nesse grupo\n• *!desmutargrupo <nº ou id>* — Libera tudo de volta`
+                    });
+                } catch (eG) {
+                    await enviarSeguro(destino, { text: '❌ Erro ao listar grupos: ' + eG.message });
                 }
                 return;
             }
@@ -4034,7 +5285,8 @@ async function iniciarBot() {
                 const buscaDc = (partesDc.join(' ') || '').toLowerCase().trim();
 
                 if (!rawAlvoDc || !buscaDc) {
-                    const listaConqAtivas = [...CONQUISTAS];
+                    const _diaAtualConq = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+                    const listaConqAtivas = CONQUISTAS.filter(k => !k.desativada);
                     const listaIds = listaConqAtivas.map((k, i) => `${i + 1}. *${k.id}* — ${k.nome}`).join('\n');
                     await enviarSeguro(destino, {
                         text: `🏆 *DAR CONQUISTA MANUAL*\nUse: *!darconquista @pessoa <id_ou_numero>* _(ou responda a msg)_\n\n${listaIds}`
@@ -4044,7 +5296,8 @@ async function iniciarBot() {
 
                 let conqAchada = null;
                 const numIdx = parseInt(buscaDc, 10);
-                const ativasDc = [...CONQUISTAS];
+                const _diaAtualDc = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+                const ativasDc = CONQUISTAS.filter(k => k.id !== 'natal_guri_2026' || _diaAtualDc === '2026-12-25');
                 if (!isNaN(numIdx) && String(numIdx) === buscaDc && ativasDc[numIdx - 1]) {
                     conqAchada = ativasDc[numIdx - 1];
                 } else {
@@ -4189,6 +5442,71 @@ async function iniciarBot() {
                 } else {
                     await enviarSeguro(destino, { text: `ℹ️ Essa pessoa já possui a conquista *${conqAchada.nome}*.` });
                 }
+                return;
+            }
+
+            if (cmd === '!setgruporanking' || cmd.startsWith('!setgruporanking ')) {
+                const argRk = texto.trim().split(/\s+/).slice(1).join(' ').trim();
+                const dRk = lerDados();
+                if (argRk.toLowerCase() === 'desativar' || argRk.toLowerCase() === 'remover' || argRk.toLowerCase() === 'padrao') {
+                    delete dRk.grupoRankingExtraId;
+                    salvarDados(dRk, true);
+                    await enviarSeguro(destino, { text: '✅ Envio espelhado do ranking no grupo secundário desativado!' });
+                    return;
+                }
+                let alvoRkG = '';
+                if (argRk.includes('@g.us')) alvoRkG = argRk;
+                else if (/^\d+$/.test(argRk)) {
+                    const gm = await sock.groupFetchAllParticipating();
+                    const esc = Object.values(gm || {})[parseInt(argRk, 10) - 1];
+                    if (esc) alvoRkG = esc.id;
+                } else if (ehGrupo) alvoRkG = chatId;
+                if (!alvoRkG) {
+                    await enviarSeguro(destino, { text: '⚠️ Mande *!setgruporanking* dentro do outro chat, ou use *!setgruporanking <nº>* (veja em *!grupos*).' });
+                    return;
+                }
+                dRk.grupoRankingExtraId = alvoRkG;
+                salvarDados(dRk, true);
+                let nomeRkG = alvoRkG;
+                try { const m = await sock.groupMetadata(alvoRkG); if (m?.subject) nomeRkG = m.subject; } catch (_) {}
+                await enviarSeguro(destino, { text: `✅ *📊 ESPELHO DO RANKING ATIVADO!*\nAs mensagens continuam contando no grupo principal, mas o *ranking de hora em hora* e as *mudanças de posição* agora também serão enviados em:\n📌 *${nomeRkG}*` });
+                return;
+            }
+
+            if (cmd === '!setgrupopato' || cmd.startsWith('!setgrupopato ') || cmd === '!setgruporesenha' || cmd.startsWith('!setgruporesenha ')) {
+                const ehPatoCmd = cmd.startsWith('!setgrupopato');
+                const argG = texto.trim().split(/\s+/).slice(1).join(' ').trim();
+                const dSet = lerDados();
+                if (argG.toLowerCase() === 'padrao' || argG.toLowerCase() === 'reset') {
+                    if (ehPatoCmd) delete dSet.grupoPatoId;
+                    else delete dSet.grupoResenhaId;
+                    salvarDados(dSet, true);
+                    await enviarSeguro(destino, { text: `✅ *${ehPatoCmd ? 'Pega o Pato' : 'Modo Resenha'}* voltou para o grupo principal padrão!` });
+                    return;
+                }
+                let novoChatAlvo = '';
+                if (argG.includes('@g.us')) {
+                    novoChatAlvo = argG;
+                } else if (/^\d+$/.test(argG)) {
+                    const gruposMapa = await sock.groupFetchAllParticipating();
+                    const listaG = Object.values(gruposMapa || {});
+                    const esc = listaG[parseInt(argG, 10) - 1];
+                    if (esc) novoChatAlvo = esc.id;
+                } else if (ehGrupo) {
+                    novoChatAlvo = chatId;
+                }
+                if (!novoChatAlvo) {
+                    await enviarSeguro(destino, { text: `⚠️ Mande *${ehPatoCmd ? '!setgrupopato' : '!setgruporesenha'}* dentro do chat desejado, ou passe o número da lista de *!grupos* (ex: *${ehPatoCmd ? '!setgrupopato 2' : '!setgruporesenha 2'}*).` });
+                    return;
+                }
+                if (ehPatoCmd) dSet.grupoPatoId = novoChatAlvo;
+                else dSet.grupoResenhaId = novoChatAlvo;
+                salvarDados(dSet, true);
+                let nomeNovoChat = novoChatAlvo;
+                try { const mG = await sock.groupMetadata(novoChatAlvo); if (mG?.subject) nomeNovoChat = mG.subject; } catch (_) {}
+                await enviarSeguro(destino, {
+                    text: `✅ *${ehPatoCmd ? '🦆 PEGA O PATO' : '🔥 MODO RESENHA'}* transferido para:\n📌 *${nomeNovoChat}* (${novoChatAlvo})\n\n_(Use *${ehPatoCmd ? '!setgrupopato padrao' : '!setgruporesenha padrao'}* para voltar ao principal)_ `
+                });
                 return;
             }
 
@@ -4556,7 +5874,8 @@ async function iniciarBot() {
 
                 if (!bloqueadoSpammer) {
                     const temBoostPessoal = usuarioTemBoost2xAtivo(participanteId);
-                    const multAtivo = (naHoraDourada || noUltimoAto || naRelampago || noModoResenha || temBoostPessoal) ? 2 : 1;
+                    const noDropNatal10x = Boolean(dados.dropNatal10xAte && Date.now() < dados.dropNatal10xAte && (!dados.dropNatalGrupoId || dados.dropNatalGrupoId === chatId));
+                    const multAtivo = noDropNatal10x ? (dados.dropNatalMult || 20) : ((naHoraDourada || noUltimoAto || naRelampago || noModoResenha || temBoostPessoal) ? 2 : 1);
                     rk.usuarios[participanteId].mensagens += multAtivo;
                     try { registrarMensagemGuriCoin(participanteId, nomeContato); } catch (_) {}
                     try {
@@ -4656,9 +5975,11 @@ async function iniciarBot() {
                             estadoResenha.falantes.clear();
                             estadoResenha.ultimoInicio = agoraMsC;
                             dados.modoResenhaUltimoInicio = agoraMsC;
+                            const _chatAvisoResenha = dados.grupoResenhaId || chatId;
                             dados.modoResenhaAte = agoraMsC + 5 * 60 * 1000;
+                            dados.modoResenhaGrupoId = _chatAvisoResenha;
                             salvarDados(dados, true);
-                            await enviarSeguro(chatId, {
+                            await enviarSeguro(_chatAvisoResenha, {
                                 text: '🔥💬 *MODO RESENHA ATIVADO (5 MINUTOS)!*\nA galera entrou no papo — todas as mensagens reais valem *2x no ranking* agora!\n_Próximo só daqui a 30 minutos._'
                             });
                         }
@@ -4700,16 +6021,16 @@ async function iniciarBot() {
                                 const cB = lerConquistas();
                                 if (darConquista(cB, top3Depois[0].id, 'derrubou_rei')) {
                                     salvarConquistas(cB, false);
-                                    await notificarNovasConquistas(chatId, top3Depois[0].id, ['derrubou_rei']);
+                                    await notificarNovasConquistas(dados.grupoRankingExtraId || chatId, top3Depois[0].id, ['derrubou_rei']);
                                 }
                             } catch (_) {}
-                            await enviarSeguro(chatId, {
+                            await enviarSeguro(dados.grupoRankingExtraId || chatId, {
                                 text: `👑⚔️ *DERRUBOU O REI!*\n\n*${top3Depois[0].nome}* destronou *${liderAntes.nome}*, assumiu o *1º LUGAR* e faturou a recompensa acumulada:\n🔥 *+${premioBountyMsgs} mensagens* de Bounty\n🪙 *+${premioBountyGc} GuriCoins* na carteira!\n\n_Agora a cabeça de ${top3Depois[0].nome} vale Bounty!_`,
                                 mentions: [top3Depois[0].id, liderAntes.id]
                             });
                         } else if (agoraMsC - (cooldownUltrapassagem.get('pos1') || 0) >= 120000) {
                             cooldownUltrapassagem.set('pos1', agoraMsC);
-                            await enviarSeguro(chatId, { text: `👑 *ULTRAPASSAGEM NO TOPO!* *${top3Depois[0].nome}* tomou o *1º lugar* de *${liderAntes.nome}*!` });
+                            const _txtTop1 = `👑 *ULTRAPASSAGEM NO TOPO!* *${top3Depois[0].nome}* tomou o *1º lugar* de *${liderAntes.nome}*!`; await enviarSeguro(dados.grupoRankingExtraId || chatId, { text: _txtTop1 });
                         }
                     } else {
                         // 2. Ultrapassagens no 2º e 3º lugar (Pódio)
@@ -4719,7 +6040,7 @@ async function iniciarBot() {
                                 const kUl = `pos${pIdx + 1}`;
                                 if (agoraMsC - (cooldownUltrapassagem.get(kUl) || 0) >= 120000) {
                                     cooldownUltrapassagem.set(kUl, agoraMsC);
-                                    await enviarSeguro(chatId, { text: `⚡ *BRIGA NO PÓDIO!* *${dep.nome}* tomou o *${pIdx + 1}º lugar* de *${ant.nome}*!` });
+                                    const _txtPod = `⚡ *BRIGA NO PÓDIO!* *${dep.nome}* tomou o *${pIdx + 1}º lugar* de *${ant.nome}*!`; await enviarSeguro(dados.grupoRankingExtraId || chatId, { text: _txtPod });
                                 }
                             }
                         }
@@ -4734,7 +6055,7 @@ async function iniciarBot() {
                                 if (diff > 0 && diff <= 10 && (agoraMsC - (cooldownUltrapassagem.get(kCola) || 0) >= 600000)) {
                                     cooldownUltrapassagem.set(kCola, agoraMsC);
                                     const extraBounty = pIdx === 1 && rk.bountyLiderId === alvoAcima.id ? ` (Bounty atual: *+${rk.bountyValor || 25} msgs* + *25 GC*)` : '';
-                                    await enviarSeguro(chatId, {
+                                    await enviarSeguro(dados.grupoRankingExtraId || chatId, {
                                         text: `🔥👀 *NA COLA!* *${perseguidor.nome}* está a apenas *${diff} msg(s)* de roubar o *${pIdx}º lugar* de *${alvoAcima.nome}*!${extraBounty}`
                                     });
                                 }
@@ -4748,7 +6069,7 @@ async function iniciarBot() {
                         if (entrouNoTop10 && decimoAntes && decimoAntes.id !== participanteId && decimoAntes.mensagens >= 15) {
                             if (agoraMsC - (cooldownUltrapassagem.get('top10_corte') || 0) >= 180000) {
                                 cooldownUltrapassagem.set('top10_corte', agoraMsC);
-                                await enviarSeguro(chatId, {
+                                await enviarSeguro(dados.grupoRankingExtraId || chatId, {
                                     text: `🚪💥 *ZONA DE CORTE DO TOP 10!* *${decimoDepois.nome}* entrou no *Top 10* e jogou *${decimoAntes.nome}* para 11º (Na Trave)!`
                                 });
                             }
@@ -4796,7 +6117,8 @@ async function iniciarBot() {
                                     : (conquistaPosIdx <= 2
                                         ? `🚨 *NOVO ${conquistaPosIdx + 1}º LUGAR!* *${quemSubiu.nome}* tomou a vaga do Top 3 de *${quemCaiu.nome}*!`
                                         : `⚡ *SUBIU NO TOP 10!* *${quemSubiu.nome}* assumiu o *${conquistaPosIdx + 1}º lugar* (passou *${quemCaiu.nome}*)!`);
-                                await enviarSeguro(chatId, {
+                                const _destUltrap = dados.grupoRankingExtraId || chatId;
+                                await enviarSeguro(_destUltrap, {
                                     image: bufU,
                                     mimetype: 'image/png',
                                     caption: `${destaqueU}\n\n${legU}`
@@ -4813,14 +6135,14 @@ async function iniciarBot() {
                             const difL = todosDep[0].mensagens - todosDep[1].mensagens;
                             if (difL > 0 && difL <= 10 && agoraMsC - (cooldownUltrapassagem.get('encostou_pos1') || 0) >= 600000) {
                                 cooldownUltrapassagem.set('encostou_pos1', agoraMsC);
-                                await enviarSeguro(chatId, { text: `🚨 *PRESSÃO NO TRONO!* *${todosDep[1].nome}* encostou — faltam só *${difL} msgs* pra derrubar *${todosDep[0].nome}* e roubar +25 msgs!` });
+                                await enviarSeguro(dados.grupoRankingExtraId || chatId, { text: `🚨 *PRESSÃO NO TRONO!* *${todosDep[1].nome}* encostou — faltam só *${difL} msgs* pra derrubar *${todosDep[0].nome}* e roubar +25 msgs!` });
                             }
                         }
                         if (todosDep[2] && todosDep[3] && todosDep[3].id === participanteId && todosDep[2].mensagens >= 20) {
                             const difP = todosDep[2].mensagens - todosDep[3].mensagens;
                             if (difP > 0 && difP <= 10 && agoraMsC - (cooldownUltrapassagem.get('encostou_pos3') || 0) >= 600000) {
                                 cooldownUltrapassagem.set('encostou_pos3', agoraMsC);
-                                await enviarSeguro(chatId, { text: `🔥 *PÓDIO AMEAÇADO!* *${todosDep[3].nome}* tá a apenas *${difP} msgs* de tomar o 3º lugar (3x no sorteio) de *${todosDep[2].nome}*!` });
+                                await enviarSeguro(dados.grupoRankingExtraId || chatId, { text: `🔥 *PÓDIO AMEAÇADO!* *${todosDep[3].nome}* tá a apenas *${difP} msgs* de tomar o 3º lugar (3x no sorteio) de *${todosDep[2].nome}*!` });
                             }
                         }
                     }
@@ -4828,11 +6150,12 @@ async function iniciarBot() {
                     salvarRanking(rk, false);
 
                     try {
+                        const _destConqAuto = dados.grupoRankingExtraId || chatId;
                         const extrasConq = { autorRespondido: autorRespReal, remetenteId: partNormC, novasAutor: [] };
                         const novas = verificarConquistasMensagem(participanteId, nomeContato, rk.usuarios[participanteId].mensagens, hora, extrasConq);
-                        await notificarNovasConquistas(chatId, participanteId, novas);
+                        await notificarNovasConquistas(_destConqAuto, participanteId, novas);
                         if (extrasConq.novasAutor.length > 0 && autorRespReal) {
-                            await notificarNovasConquistas(chatId, autorRespReal, extrasConq.novasAutor);
+                            await notificarNovasConquistas(_destConqAuto, autorRespReal, extrasConq.novasAutor);
                         }
                     } catch (e) {
                         registrarLog('ERRO', `Conquistas: ${e.message}`);

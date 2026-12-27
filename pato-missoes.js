@@ -113,6 +113,11 @@ function sortear4MissoesDoDia() {
 export function obterMissoesUsuarioHoje(db, jid, nome = '') {
     const { dataStr } = obterInfoTempoSP();
     if (!db.missoesUsuarios[jid] || db.missoesUsuarios[jid].data !== dataStr) {
+        if (db.missoesUsuarios[jid]) {
+            if (!Array.isArray(db.historicoMissoes)) db.historicoMissoes = [];
+            db.historicoMissoes.push(db.missoesUsuarios[jid]);
+            if (db.historicoMissoes.length > 500) db.historicoMissoes.shift();
+        }
         db.missoesUsuarios[jid] = {
             id: jid,
             nome: nome || 'Membro',
@@ -269,8 +274,14 @@ export async function tickPegaOPato({ sockGlobal, grupoId, enviarSeguro }) {
             db.patoAtivo = null;
             salvarPatoMissoes(db);
             await enviarSeguro(gFuga, {
-                text: '💨🦆 *O pato cansou de esperar e voou embora!* Fique ligado que a qualquer momento outro aparece...'
+                text: '💨🦆 *O pato cansou de esperar e voou embora!*'
             }).catch(() => {});
+            if (estadoChuvaPatos.ativa && estadoChuvaPatos.grupoId === gFuga) {
+                if (estadoChuvaPatos.timerProximo) clearTimeout(estadoChuvaPatos.timerProximo);
+                estadoChuvaPatos.timerProximo = setTimeout(() => {
+                    dispararProximoPatoChuva(enviarSeguro).catch(() => {});
+                }, 2500);
+            }
         }
         return;
     }
@@ -334,6 +345,70 @@ export async function registrarMensagemPatoMetaSecreta({ sockGlobal, grupoId, en
 
     salvarPatoMissoes(db);
     return false;
+}
+
+
+let estadoChuvaPatos = {
+    ativa: false,
+    grupoId: '',
+    restantes: 0,
+    total: 10,
+    timerProximo: null
+};
+
+async function dispararProximoPatoChuva(enviarSeguro) {
+    if (!estadoChuvaPatos.ativa || estadoChuvaPatos.restantes <= 0) {
+        if (estadoChuvaPatos.ativa && estadoChuvaPatos.grupoId) {
+            const gFim = estadoChuvaPatos.grupoId;
+            estadoChuvaPatos.ativa = false;
+            estadoChuvaPatos.grupoId = '';
+            await enviarSeguro(gFim, {
+                text: '🎄🦆 *FIM DA CHUVA DE 10 PATOS DE NATAL!* Todos os 10 patos passaram pelo grupo! Feliz Natal pra tropa! 🎅✨'
+            }).catch(() => {});
+        }
+        return;
+    }
+
+    const numeroAtual = estadoChuvaPatos.total - estadoChuvaPatos.restantes + 1;
+    estadoChuvaPatos.restantes -= 1;
+
+    const db = lerPatoMissoes();
+    const agoraCh = Date.now();
+    const pato = {
+        id: `pato_natal_${agoraCh}_${crypto.randomInt(100, 999)}`,
+        grupoId: estadoChuvaPatos.grupoId,
+        raridade: 'lendario',
+        titulo: '🎄👑🦆 *PATO LENDÁRIO SUPREMO ESPECIAL DE NATAL (PRÊMIOS 3X)!*',
+        msgsPremio: crypto.randomInt(121, 251) * 3,
+        coinsPremio: crypto.randomInt(30, 51) * 3,
+        criadoEm: agoraCh,
+        expiraEm: agoraCh + 4 * 60 * 1000
+    };
+    pato.ehChuvaNatal = true;
+    pato.numeroChuva = numeroAtual;
+    pato.totalChuva = estadoChuvaPatos.total;
+    db.patoAtivo = pato;
+    db.ultimoSpawnTs = Date.now();
+    salvarPatoMissoes(db);
+
+    await enviarSeguro(estadoChuvaPatos.grupoId, {
+        text: `🎄🦆 *CHUVA DE PATOS DE NATAL [${numeroAtual}/${estadoChuvaPatos.total}]!*\n${pato.titulo}\n\n🎯 Seja o *primeiro* a digitar *!pato* ou *!pegar*! _(Assim que pegarem, o próximo vem em 2,5s!)_`
+    }).catch(() => {});
+}
+
+export async function iniciarChuvaDePatos(grupoId, quantidade = 10, enviarSeguro) {
+    if (estadoChuvaPatos.timerProximo) {
+        clearTimeout(estadoChuvaPatos.timerProximo);
+        estadoChuvaPatos.timerProximo = null;
+    }
+    estadoChuvaPatos = {
+        ativa: true,
+        grupoId,
+        restantes: quantidade,
+        total: quantidade,
+        timerProximo: null
+    };
+    await dispararProximoPatoChuva(enviarSeguro);
 }
 
 export async function forcarSpawnPato(grupoId, enviarSeguro) {
@@ -417,6 +492,11 @@ export async function tentarCapturarPato({
         const c = lerConquistas();
         if (darConquista(c, participanteId, 'cacador_patos')) novasConqs.push('cacador_patos');
         if (pato.raridade === 'lendario' && darConquista(c, participanteId, 'pato_lendario')) novasConqs.push('pato_lendario');
+        if (pato.ehChuvaNatal) {
+            if (darConquista(c, participanteId, 'pegou_drop_natal')) novasConqs.push('pegou_drop_natal');
+            const _hojeP = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+            if (_hojeP === '2026-12-25' && darConquista(c, participanteId, 'natal_guri_2026')) novasConqs.push('natal_guri_2026');
+        }
         if (resMissao.fechouTodas4Agora && darConquista(c, participanteId, 'mestre_missoes')) novasConqs.push('mestre_missoes');
         if (novasConqs.length > 0) salvarConquistas(c, false);
     } catch (_) {}
@@ -430,6 +510,12 @@ export async function tentarCapturarPato({
 
     if (novasConqs.length > 0) {
         await notificarNovasConquistas(chatId, participanteId, novasConqs).catch(() => {});
+    }
+    if (estadoChuvaPatos.ativa && estadoChuvaPatos.grupoId === chatId) {
+        if (estadoChuvaPatos.timerProximo) clearTimeout(estadoChuvaPatos.timerProximo);
+        estadoChuvaPatos.timerProximo = setTimeout(() => {
+            dispararProximoPatoChuva(enviarSeguro).catch(() => {});
+        }, 2500);
     }
 }
 

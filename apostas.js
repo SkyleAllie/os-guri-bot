@@ -134,6 +134,11 @@ async function encerrarMesaBlackjack(mesa, chatId, enviarSeguro) {
                 u.totalGanho = (u.totalGanho || 0) + (premio - j.aposta);
                 resumo.push(`✨ @${j.id.split('@')[0]} (21 Natural): ${formatarMao(j.mao)} → *Venceu! (+${premio - j.aposta} GC)*`);
             }
+        } else if (j.mao.length >= 5 && ptsJ <= 21) {
+            const premio = Math.max(j.aposta + 1, Math.floor(j.aposta * 2.2));
+            u.coins += premio;
+            u.totalGanho = (u.totalGanho || 0) + (premio - j.aposta);
+            resumo.push(`🃏⚡ @${j.id.split('@')[0]} (5 Cartas • ${ptsJ} pts): ${formatarMao(j.mao)} → *Charlie! (+${premio - j.aposta} GC)*`);
         } else if (dealerEstourou || ptsJ > ptsDealer) {
             const premio = j.aposta * 2;
             u.coins += premio;
@@ -549,6 +554,10 @@ export async function processarComandosApostas({
             await enviarSeguro(chatId, { text: '🤡 Você não pode apostar contra si mesmo! Use *!bj <valor>* para jogar Blackjack.' });
             return true;
         }
+        if (!ehPptAmistoso && aposta > 1000) {
+            await enviarSeguro(chatId, { text: '⚠️ O limite máximo por duelo PvP é de *1.000 GuriCoins*!' });
+            return true;
+        }
         if (!ehPptAmistoso && eu.coins < aposta) {
             await enviarSeguro(chatId, { text: `❌ Saldo insuficiente! Você tem *${eu.coins} GuriCoins*.` });
             return true;
@@ -746,4 +755,64 @@ export async function processarJogadaPptPrivado({ senderJid, senderAltJid, texto
         mentions: [duelo.p1Id, duelo.p2Id, winId]
     });
     return true;
+}
+
+
+export function obterPartidasAtivas() {
+    const ativas = [];
+    for (const [chatId, m] of mesasBlackjackGrupo.entries()) {
+        ativas.push({
+            tipo: 'Blackjack',
+            chatId,
+            jogadores: (m.jogadores || []).map(j => j.id)
+        });
+    }
+    for (const [chave, d] of desafiosPvp.entries()) {
+        const chatId = chave.split('_')[0];
+        ativas.push({
+            tipo: d.modalidade === 'ppt' ? 'Pedra, Papel ou Tesoura' : 'Aposta PvP',
+            chatId,
+            jogadores: [d.desafianteId, d.desafiadoId].filter(Boolean)
+        });
+    }
+    for (const [jid, dp] of duelosPptAtivos.entries()) {
+        if (dp && dp.chatId && !ativas.some(a => a.tipo === 'PPT em andamento' && a.chatId === dp.chatId)) {
+            ativas.push({
+                tipo: 'PPT em andamento',
+                chatId: dp.chatId,
+                jogadores: [dp.p1?.id, dp.p2?.id].filter(Boolean)
+            });
+        }
+    }
+    return ativas;
+}
+
+export function reembolsarPartidasAtivas() {
+    let totalReembolsado = 0;
+    const db = lerEconomia();
+    for (const [chatId, m] of mesasBlackjackGrupo.entries()) {
+        if (m.timerLobby) clearTimeout(m.timerLobby);
+        for (const j of (m.jogadores || [])) {
+            const u = garantirUsuarioEco(db, j.id, j.nome);
+            u.coins += Number(j.aposta) || 0;
+            totalReembolsado++;
+        }
+    }
+    mesasBlackjackGrupo.clear();
+    for (const [, dp] of duelosPptAtivos.entries()) {
+        if (dp && dp.aposta > 0 && !dp.reembolsado) {
+            dp.reembolsado = true;
+            for (const p of [dp.p1, dp.p2]) {
+                if (p && p.id) {
+                    const u = garantirUsuarioEco(db, p.id, p.nome);
+                    u.coins += Number(dp.aposta) || 0;
+                    totalReembolsado++;
+                }
+            }
+        }
+    }
+    duelosPptAtivos.clear();
+    desafiosPvp.clear();
+    if (totalReembolsado > 0) salvarEconomia(db);
+    return totalReembolsado;
 }

@@ -171,6 +171,8 @@ export function garantirUsuarioEco(db, jid, nome = '') {
             id: jid,
             nome: nome || 'Membro',
             coins: 0,
+            banco: 0,
+            ultimoRendimentoBanco: '',
             totalGanho: 0,
             msgsProgresso: 0,
             ultimoMsgTs: 0,
@@ -188,7 +190,17 @@ export function garantirUsuarioEco(db, jid, nome = '') {
     if (nome && nome !== 'Membro') u.nome = nome;
     if (!u.inventario) u.inventario = {};
     if (typeof u.coins !== 'number') u.coins = 0;
+    if (typeof u.banco !== 'number') u.banco = 0;
     if (typeof u.msgsProgresso !== 'number') u.msgsProgresso = 0;
+    const hojeB = hojeBrasilia();
+    if (u.banco >= 20 && u.ultimoRendimentoBanco !== hojeB) {
+        if (u.ultimoRendimentoBanco) {
+            const rend = Math.min(20, Math.max(1, Math.floor(u.banco * 0.01)));
+            u.banco += rend;
+            u.totalGanho = (u.totalGanho || 0) + rend;
+        }
+        u.ultimoRendimentoBanco = hojeB;
+    }
     return u;
 }
 
@@ -225,6 +237,71 @@ export function usuarioTemBoost2xAtivo(jid) {
     return Boolean(u && u.boost2xAte && Date.now() < u.boost2xAte);
 }
 
+
+const MAPA_CORES_PERFIL = {
+    vermelho: '#ef4444',
+    azul: '#38bdf8',
+    verde: '#22c55e',
+    esmeralda: '#10b981',
+    roxo: '#a855f7',
+    rosa: '#f43f5e',
+    dourado: '#fbbf24',
+    amarelo: '#facc15',
+    ciano: '#22d3ee',
+    laranja: '#fb923c',
+    branco: '#f8fafc',
+    neon: '#39ff14'
+};
+
+export function resolverCorPerfil(entrada) {
+    const low = String(entrada || '').trim().toLowerCase();
+    if (!low) return null;
+    if (['padrao', 'padrão', 'reset', 'limpar', 'default'].includes(low)) return 'PADRAO';
+    if (MAPA_CORES_PERFIL[low]) return MAPA_CORES_PERFIL[low];
+    if (/^#[0-9a-f]{6}$/i.test(low)) return low;
+    if (/^[0-9a-f]{6}$/i.test(low)) return '#' + low;
+    return null;
+}
+
+export function obterCustomizacaoPerfilEco(jid, rawJid = "") {
+    const db = lerEconomia();
+    const candidatos = [jid, rawJid].filter(Boolean);
+    let u = null;
+    for (const c of candidatos) { if (db.usuarios?.[c]) { u = db.usuarios[c]; break; } }
+    if (!u) {
+        const nums = candidatos.map(c => String(c).split("@")[0].split(":")[0].replace(/\D/g, "")).filter(Boolean);
+        u = Object.values(db.usuarios || {}).find(x => { const xNum = String(x?.id || "").split("@")[0].split(":")[0].replace(/\D/g, ""); return xNum && nums.includes(xNum); });
+    }
+    let fundoPath = "";
+    for (const arq of [u?.fundoArquivo, ...candidatos.map(c => String(c).split("@")[0].split(":")[0].replace(/\D/g, "") + ".jpg")].filter(Boolean)) {
+        const full = arq.includes("/") ? arq : `./perfis-bg/${arq}`;
+        if (fs.existsSync(full)) { fundoPath = full; break; }
+    }
+    let stickerPath = "";
+    for (const arq of [u?.stickerArquivo, ...candidatos.map(c => String(c).split("@")[0].split(":")[0].replace(/\D/g, "") + ".png")].filter(Boolean)) {
+        const full = arq.includes("/") ? arq : `./perfis-stickers/${arq}`;
+        if (fs.existsSync(full)) { stickerPath = full; break; }
+    }
+    const stickersLista = Array.isArray(u?.stickersLista) ? u.stickersLista.map(s => ({
+        arquivo: s.arquivo && !s.arquivo.includes("/") ? `./perfis-stickers/${s.arquivo}` : s.arquivo,
+        x: s.x, y: s.y, w: s.w, h: s.h, size: s.size, rot: s.rot || 0
+    })) : [];
+    return {
+        coins: Number(u?.coins) || 0,
+        tagVip: u?.tagPersonalizada || u?.tagVip || "",
+        fonte: u?.fontePerfil || "moderna",
+        corTexto: u?.corPerfilTexto || "", corNome: u?.corPerfilNome || "",
+        corBarra: u?.corPerfilBarra || "", corBorda: u?.corPerfilBorda || "", corTag: u?.corPerfilTag || "",
+        opacidadeFundo: typeof u?.opacidadeFundo === "number" ? u.opacidadeFundo : 0.25,
+        tema: u?.temaPerfil || "padrao", layout: u?.layoutPerfil || "classico",
+        bio: u?.bioPerfil || "", moldura: u?.molduraPerfil || "quadrada",
+        vitrineConquistas: Array.isArray(u?.vitrineConquistas) ? u.vitrineConquistas : [],
+        fundoPath, stickerPath, stickersLista,
+        stickerX: typeof u?.stickerX === "number" ? u.stickerX : null,
+        stickerY: typeof u?.stickerY === "number" ? u.stickerY : null,
+        stickerSize: Number(u?.stickerSize) || 96
+    };
+}
 export function obterTagUsuarioEco(jid) {
     const db = lerEconomia();
     const u = db.usuarios?.[jid];
@@ -276,8 +353,9 @@ export async function tickCobrancaAgiota({ sockGlobal, grupoId, lerRanking, salv
         // Prazo máximo de 48h estourado -> Calote!
         if (agora >= d.vencimentoTs) {
             const valorCalote = d.saldo;
-            const confiscadoCarteira = u.coins || 0;
+            const confiscadoCarteira = (u.coins || 0) + (u.banco || 0);
             u.coins = 0;
+            u.banco = 0;
             u.boost2xAte = 0;
             u.escudoAte = 0;
 
@@ -335,6 +413,7 @@ export async function processarComandosEconomia({
 
     const comandosEco = [
         '!saldo', '!carteira', '!gc', '!coins', '!guricoins',
+        '!banco', '!cofre', '!depositar', '!guardar', '!sacar', '!retirar',
         '!daily', '!diario',
         '!ricacos', '!topcoins', '!topgc',
         '!pix', '!transferir', '!pagar',
@@ -342,7 +421,7 @@ export async function processarComandosEconomia({
         '!loja', '!shop', '!lojinha',
         '!comprar', '!buy',
         '!inventario', '!inv', '!mochila',
-        '!settag', '!tag', '!titulo',
+        '!settag', '!setcor', '!setcortag', '!tag', '!titulo',
         '!eco', '!economia',
         '!addgc', '!darcoins', '!tirargc', '!removercoins', '!setgc',
         '!emprestimo', '!emprestar', '!agiota', '!divida', '!pagardivida', '!quitar'
@@ -364,7 +443,8 @@ export async function processarComandosEconomia({
             '',
             '💰 *GURICOINS & CARTEIRA*',
             '• *!daily* / *!diario* — Resgata moedas diárias (+ bônus de streak)',
-            '• *!saldo* / *!carteira* — Vê seu saldo, streak e efeitos ativos',
+            '• *!saldo* / *!carteira* — Vê saldo da carteira e do banco',
+            '• *!banco* / *!depositar <valor>* / *!sacar <valor>* — Cofre protegido contra roubo (+1%/dia)',
             '• *!ricacos* — Top 10 mais ricos em GuriCoins',
             '• *!pix @pessoa <valor>* — Transfere GuriCoins para alguém',
             '• *!roubar @pessoa* — Tenta roubar moedas (cuidado com o Escudo!)',
@@ -380,6 +460,8 @@ export async function processarComandosEconomia({
             '• *!comprar <número>* — Compra um item da loja',
             '• *!inventario* — Mostra seus itens comprados e ativos',
             '• *!settag <texto>* — Define sua Tag VIP no !perfil (após comprar item 3)',
+            '• *!setcor <cor>* / *!setcortag <cor>* — Cor das letras e da Tag no !perfil',
+            '• *!setfundo* / *!setconquistas <n1 n2...>* — Fundo e vitrine do !perfil',
             '',
             '🎲 *JOGOS JUSTOS (SOLO, MULTIPLAYER & PVP)*',
             '• *!bj <valor>* — Mesa de Blackjack (*!entrar*, *!iniciar*, *!cancelar*, *!hit*, *!stand*, *!double*)',
@@ -403,7 +485,7 @@ export async function processarComandosEconomia({
             return true;
         }
         const ctx = extrairContextInfo(msg);
-        const rawAlvo = ctx?.mentionedJid?.[0] || ctx?.participant;
+        const rawAlvo = ctx?.mentionedJid?.[0] || ctx?.participant || participanteId;
         const valorStr = partes.find(p => /^\d+$/.test(p));
         const valor = valorStr ? parseInt(valorStr, 10) : -1;
         if (!rawAlvo || valor < 0) {
@@ -519,6 +601,76 @@ export async function processarComandosEconomia({
         return true;
     }
 
+    // Banco dos Guri (!banco, !depositar, !sacar)
+    if (['!banco', '!cofre'].includes(base)) {
+        salvarEconomia(db);
+        const rendHoje = (eu.banco || 0) >= 20 ? Math.min(20, Math.max(1, Math.floor(eu.banco * 0.01))) : 0;
+        const txtBanco = [
+            `🏦 *BANCO DOS GURI — COFRE DE ${eu.nome.toUpperCase()}* 🪙`,
+            '',
+            `🔒 *Guardado no Banco:* *${eu.banco || 0} GuriCoins*`,
+            `👛 *Na Carteira (exposto a roubo):* *${eu.coins} GuriCoins*`,
+            `💰 *Patrimônio Total:* *${(eu.coins || 0) + (eu.banco || 0)} GuriCoins*`,
+            `📈 *Rendimento de poupança:* +1% ao dia${rendHoje > 0 ? ` (~+${rendHoje} GC/dia)` : ' (mín. 20 GC no cofre)'}`,
+            '',
+            '👉 *!depositar <valor|all>* — Guarda no cofre (100% imune a !roubar)',
+            '👉 *!sacar <valor|all>* — Retira para a carteira'
+        ].join('\n');
+        await enviarSeguro(chatId, { text: txtBanco });
+        return true;
+    }
+
+    if (['!depositar', '!guardar'].includes(base)) {
+        const divDep = atualizarDividaUsuario(eu, agora);
+        if (divDep && divDep.saldo > 0) {
+            await enviarSeguro(chatId, { text: `🦈 *BLOQUEADO PELO AGIOTA!*\nVocê não pode esconder GuriCoins no banco enquanto deve *${divDep.saldo} GC*! Use *!quitar* primeiro.` });
+            return true;
+        }
+        const arg = (partes[1] || '').toLowerCase();
+        const valor = ['all', 'tudo'].includes(arg)
+            ? eu.coins
+            : (['metade', 'half'].includes(arg) ? Math.floor(eu.coins / 2) : (/^\d+$/.test(arg) ? parseInt(arg, 10) : 0));
+        if (valor <= 0) {
+            await enviarSeguro(chatId, { text: '🏦 Use *!depositar <valor>* ou *!depositar all* para guardar suas GuriCoins no cofre!' });
+            return true;
+        }
+        if (eu.coins < valor) {
+            await enviarSeguro(chatId, { text: `❌ Você só tem *${eu.coins} GuriCoins* na carteira para depositar!` });
+            return true;
+        }
+        eu.coins -= valor;
+        eu.banco = (eu.banco || 0) + valor;
+        if (!eu.ultimoRendimentoBanco) eu.ultimoRendimentoBanco = hojeBrasilia();
+        salvarEconomia(db);
+        await enviarSeguro(chatId, {
+            text: `🏦✅ *DEPÓSITO REALIZADO!*\n\n🔒 *Guardado agora:* *+${valor} GuriCoins*\n🏦 *Total no Banco:* *${eu.banco} GC* _(protegido contra !roubar)_\n👛 *Restante na Carteira:* *${eu.coins} GC*`
+        });
+        return true;
+    }
+
+    if (['!sacar', '!retirar'].includes(base)) {
+        const arg = (partes[1] || '').toLowerCase();
+        const saldoBanco = eu.banco || 0;
+        const valor = ['all', 'tudo'].includes(arg)
+            ? saldoBanco
+            : (['metade', 'half'].includes(arg) ? Math.floor(saldoBanco / 2) : (/^\d+$/.test(arg) ? parseInt(arg, 10) : 0));
+        if (valor <= 0) {
+            await enviarSeguro(chatId, { text: '🏦 Use *!sacar <valor>* ou *!sacar all* para retirar suas GuriCoins do banco!' });
+            return true;
+        }
+        if (saldoBanco < valor) {
+            await enviarSeguro(chatId, { text: `❌ Você só tem *${saldoBanco} GuriCoins* guardados no banco!` });
+            return true;
+        }
+        eu.banco = saldoBanco - valor;
+        eu.coins += valor;
+        salvarEconomia(db);
+        await enviarSeguro(chatId, {
+            text: `💸✅ *SAQUE REALIZADO!*\n\n👛 *Retirado para a carteira:* *+${valor} GuriCoins*\n🏦 *Restante no Banco:* *${eu.banco} GC*\n💰 *Carteira atual:* *${eu.coins} GC*`
+        });
+        return true;
+    }
+
     // 1) !saldo / !carteira / !gc
     if (['!saldo', '!carteira', '!gc', '!coins', '!guricoins'].includes(base)) {
         const ctx = extrairContextInfo(msg);
@@ -542,7 +694,8 @@ export async function processarComandosEconomia({
         const faltaMsgs = 10 - (alvo.msgsProgresso || 0);
 
         let txt = `🪙 *CARTEIRA DE ${alvo.nome.toUpperCase()}*\n\n`;
-        txt += `💰 *Saldo:* *${alvo.coins} GuriCoins*\n`;
+        txt += `👛 *Carteira:* *${alvo.coins} GuriCoins*\n`;
+        txt += `🏦 *Banco (Cofre):* *${alvo.banco || 0} GuriCoins* _(Total: *${(alvo.coins || 0) + (alvo.banco || 0)} GC*)_\n`;
         txt += `💬 *Próxima moeda:* faltam *${faltaMsgs} msg(s)* contabilizadas\n`;
         txt += `🔥 *Streak Daily:* ${alvo.streakDaily || 0} dia(s)\n`;
         txt += `🎒 *Coleção:* ${totalItens} item(ns) no !inventario\n`;
@@ -602,8 +755,8 @@ export async function processarComandosEconomia({
     // 3) !ricacos / !topcoins
     if (['!ricacos', '!topcoins', '!topgc'].includes(base)) {
         const lista = Object.values(db.usuarios || {})
-            .filter(u => (u.coins || 0) > 0)
-            .sort((a, b) => (b.coins || 0) - (a.coins || 0))
+            .filter(u => ((u.coins || 0) + (u.banco || 0)) > 0)
+            .sort((a, b) => ((b.coins || 0) + (b.banco || 0)) - ((a.coins || 0) + (a.banco || 0)))
             .slice(0, 10);
 
         if (lista.length === 0) {
@@ -615,7 +768,8 @@ export async function processarComandosEconomia({
         let txt = '🏦 *TOP 10 RICAÇOS — GURICOINS* 🪙\n\n';
         lista.forEach((u, i) => {
             const tag = (u.tagDesbloqueada && u.tagPersonalizada) ? ` [${u.tagPersonalizada}]` : '';
-            txt += `${medalhas[i]} *${u.nome}*${tag} — *${u.coins} GC*\n`;
+            const totalPat = (u.coins || 0) + (u.banco || 0);
+            txt += `${medalhas[i]} *${u.nome}*${tag} — *${totalPat} GC* _(👛 ${u.coins} | 🏦 ${u.banco || 0})_\n`;
         });
         txt += '\n_Ganhe 1 GC a cada 10 msgs contabilizadas ou no !daily._';
         await enviarSeguro(chatId, { text: txt });
@@ -860,5 +1014,53 @@ export async function processarComandosEconomia({
         return true;
     }
 
+    if (["!aplicarperfil", "!usarperfil", "!presetperfil"].includes(cmd)) {
+        const rawP = String(textoOriginal || cmd || "").trim().split(/\s+/);
+        const cod = (rawP[1] || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const arqPreset = `./perfis-presets/${cod}.json`;
+        if (!cod || !fs.existsSync(arqPreset)) {
+            await enviarSeguro(chatId, { text: "⚠️ Código inválido ou não encontrado! Gere um código no site */perfil* primeiro." });
+            return true;
+        }
+        try {
+            const pData = JSON.parse(fs.readFileSync(arqPreset, "utf8"));
+            const numU = String(participanteId).split("@")[0].split(":")[0].replace(/\D/g, "") || "user";
+            if (pData.layout) eu.layoutPerfil = pData.layout;
+            if (pData.tema) eu.temaPerfil = pData.tema;
+            if (pData.moldura) eu.molduraPerfil = pData.moldura;
+            if (typeof pData.bio === "string") eu.bioPerfil = pData.bio.slice(0, 55);
+            if (typeof pData.cor === "string") eu.corPerfilTexto = pData.cor;
+            if (typeof pData.corNome === "string") eu.corPerfilNome = pData.corNome;
+            if (typeof pData.corBarra === "string") eu.corPerfilBarra = pData.corBarra;
+            if (typeof pData.corBorda === "string") eu.corPerfilBorda = pData.corBorda;
+            if (typeof pData.opacidade === "number") eu.opacidadeFundo = pData.opacidade;
+            if (typeof pData.bgZoom === "number") eu.bgZoom = pData.bgZoom;
+            if (typeof pData.bgOffX === "number") eu.bgOffX = pData.bgOffX;
+            if (typeof pData.bgOffY === "number") eu.bgOffY = pData.bgOffY;
+            if (Array.isArray(pData.conquistas)) eu.vitrineConquistas = pData.conquistas.slice(0, 8);
+            if (Array.isArray(pData.stickers)) {
+                if (!fs.existsSync("./perfis-stickers")) fs.mkdirSync("./perfis-stickers", { recursive: true });
+                const novaLista = [];
+                pData.stickers.slice(0, 6).forEach((sItem, i) => {
+                    if (sItem && sItem.base64 && sItem.base64.includes(",")) {
+                        const arq = `./perfis-stickers/${numU}_${i}.png`;
+                        fs.writeFileSync(arq, Buffer.from(sItem.base64.split(",")[1], "base64"));
+                        novaLista.push({ arquivo: arq, x: Number(sItem.x) || 680, y: Number(sItem.y) || 280, w: Number(sItem.w || sItem.size) || 100, h: Number(sItem.h || sItem.size) || 100, rot: Number(sItem.rot) || 0 });
+                    }
+                });
+                eu.stickersLista = novaLista;
+            }
+            if (pData.bgBase64 && pData.bgBase64.includes(",")) {
+                if (!fs.existsSync("./perfis-bg")) fs.mkdirSync("./perfis-bg", { recursive: true });
+                fs.writeFileSync(`./perfis-bg/${numU}.jpg`, Buffer.from(pData.bgBase64.split(",")[1], "base64"));
+                eu.fundoArquivo = `${numU}.jpg`;
+            }
+            salvarEconomia(db);
+            await enviarSeguro(chatId, { text: "✅ *Visual completo aplicado no seu !perfil!* Mande *!perfil* agora para ver! 🔥" });
+        } catch (eP) {
+            await enviarSeguro(chatId, { text: "⚠️ Erro ao aplicar preset: " + eP.message });
+        }
+        return true;
+    }
     return false;
 }

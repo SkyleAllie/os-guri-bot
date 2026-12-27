@@ -1,354 +1,410 @@
 import { resolverJidReal } from './jid.js';
-import { createCanvas, Image } from '@napi-rs/canvas';
+import { createCanvas, Image, loadImage } from '@napi-rs/canvas';
+
 const BADGES = {
-primeira_msg: { lbl: '1A', cor: '#38bdf8' },
-'100_msgs': { lbl: '100', cor: '#22d3ee' },
-'500_msgs': { lbl: '500', cor: '#a855f7' },
-'1000_msgs': { lbl: '1K', cor: '#f59e0b' },
-tagarela_2000: { lbl: '2K', cor: '#f43f5e' },
-top3: { lbl: 'T3', cor: '#d97706' },
-top1: { lbl: 'T1', cor: '#fbbf24' },
-sortudo: { lbl: 'WIN', cor: '#10b981' },
-participante: { lbl: 'TIK', cor: '#60a5fa' },
-madrugador: { lbl: 'LUA', cor: '#818cf8' },
-ativo_7dias: { lbl: '7D', cor: '#34d399' },
-seq_3dias: { lbl: '3D', cor: '#fb923c' },
-adv: { lbl: 'ADV', cor: '#ef4444' },
-artista_fig: { lbl: 'FIG', cor: '#e879f9' },
-velocista: { lbl: 'VLC', cor: '#facc15' },
-sobrevivente: { lbl: '2/3', cor: '#f43f5e' },
-na_trave: { lbl: '11o', cor: '#fb923c' },
-derrubou_rei: { lbl: 'REI', cor: '#fbbf24' },
-endoidou_prof: { lbl: 'PRO', cor: '#38bdf8' },
-gameplay_clt: { lbl: 'CLT', cor: '#10b981' },
-cacador_patos: { lbl: 'PAT', cor: '#facc15' },
-pato_lendario: { lbl: 'REI', cor: '#f59e0b' },
-mestre_missoes: { lbl: '4/4', cor: '#a855f7' }
+    primeira_msg:     { sym: '💬', cor: '#38bdf8' },
+    '100_msgs':       { sym: '⚡', cor: '#22d3ee' },
+    '500_msgs':       { sym: '🔥', cor: '#a855f7' },
+    '1000_msgs':      { sym: '💎', cor: '#f59e0b' },
+    tagarela_2000:    { sym: '👑', cor: '#f43f5e' },
+    top3:             { sym: '🥉', cor: '#d97706' },
+    top1:             { sym: '🏆', cor: '#fbbf24' },
+    sortudo:          { sym: '🍀', cor: '#10b981' },
+    participante:     { sym: '🎟️', cor: '#60a5fa' },
+    madrugador:       { sym: '🌙', cor: '#818cf8' },
+    ativo_7dias:      { sym: '📅', cor: '#34d399' },
+    seq_3dias:        { sym: '☄️', cor: '#fb923c' },
+    adv:              { sym: '⚠️', cor: '#ef4444' },
+    artista_fig:      { sym: '🎨', cor: '#e879f9' },
+    velocista:        { sym: '🚀', cor: '#facc15' },
+    sobrevivente:     { sym: '🛡️', cor: '#f43f5e' },
+    na_trave:         { sym: '🎯', cor: '#fb923c' },
+    derrubou_rei:     { sym: '⚔️', cor: '#fbbf24' },
+    endoidou_prof:    { sym: '🧠', cor: '#38bdf8' },
+    gameplay_clt:     { sym: '💼', cor: '#10b981' },
+    cacador_patos:    { sym: '🦆', cor: '#facc15' },
+    pato_lendario:    { sym: '🌟', cor: '#f59e0b' },
+    mestre_missoes:   { sym: '📜', cor: '#a855f7' },
+    natal_guri_2026:  { sym: '🎄', cor: '#ef4444' },
+    pegou_drop_natal: { sym: '🎁', cor: '#fbbf24' }
 };
+
+export const TEMAS_GURI = {
+    padrao:   { bg1: '#0f172a', bg2: '#1e1b4b', textMain: '#ffffff', textSub: '#e2e8f0', textMuted: '#cbd5e1', accent: '#38bdf8', secondary: '#818cf8', light: false },
+    souzones: { bg1: '#7f1d1d', bg2: '#0c2d48', textMain: '#ffffff', textSub: '#f1f5f9', textMuted: '#bae6fd', accent: '#ef4444', secondary: '#38bdf8', light: false },
+    guinas:   { bg1: '#064e3b', bg2: '#14532d', textMain: '#ffffff', textSub: '#dcfce7', textMuted: '#86efac', accent: '#22c55e', secondary: '#a3e635', light: false },
+    core:     { bg1: '#1e1b4b', bg2: '#4c1d95', textMain: '#ffffff', textSub: '#ede9fe', textMuted: '#c4b5fd', accent: '#22d3ee', secondary: '#c084fc', light: false },
+    gabs:     { bg1: '#1e3a8a', bg2: '#1d4ed8', textMain: '#ffffff', textSub: '#dbeafe', textMuted: '#93c5fd', accent: '#f97316', secondary: '#38bdf8', light: false },
+    juh:      { bg1: '#2e1065', bg2: '#831843', textMain: '#fff1f2', textSub: '#fce7f3', textMuted: '#f9a8d4', accent: '#ec4899', secondary: '#c084fc', light: false },
+    matei:    { bg1: '#7c2d12', bg2: '#86198f', textMain: '#fffbeb', textSub: '#fef3c7', textMuted: '#f5d0fe', accent: '#f59e0b', secondary: '#e879f9', light: false },
+    fuji:     { bg1: '#f8fafc', bg2: '#cbd5e1', textMain: '#0f172a', textSub: '#1e293b', textMuted: '#334155', accent: '#0d9488', secondary: '#d97706', light: true },
+    razor:    { bg1: '#18181b', bg2: '#7c2d12', textMain: '#ffffff', textSub: '#ffedd5', textMuted: '#fdba74', accent: '#f97316', secondary: '#ef4444', light: false }
+};
+
 function comTimeout(p, ms) {
-return Promise.race([
-p,
-new Promise((_, r) => setTimeout(() => r(new Error('timeout')), ms))
-]);
+    return Promise.race([p, new Promise((_, r) => setTimeout(() => r(new Error('timeout')), ms))]);
 }
+
 async function baixarFoto(sock, jid) {
-if (!sock || !jid) return null;
-try {
-const url = await comTimeout(sock.profilePictureUrl(jid, 'image'), 4000);
-if (!url) return null;
-const ctrl = new AbortController();
-const t = setTimeout(() => ctrl.abort(), 4000);
-try {
-const r = await fetch(url, { signal: ctrl.signal });
-if (!r.ok) return null;
-return Buffer.from(await r.arrayBuffer());
-} finally { clearTimeout(t); }
-} catch (_) { return null; }
+    if (!sock || !jid) return null;
+    try {
+        const url = await comTimeout(sock.profilePictureUrl(jid, 'image'), 4000);
+        if (!url) return null;
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 4000);
+        try {
+            const r = await fetch(url, { signal: ctrl.signal });
+            if (!r.ok) return null;
+            return Buffer.from(await r.arrayBuffer());
+        } finally { clearTimeout(t); }
+    } catch (_) { return null; }
 }
+
 async function resolverPessoa(sock, chatId, alvo, partId, msg, rk, conq) {
-const pegarLocal = (id) => {
-if (!id) return '';
-const n1 = rk.usuarios && rk.usuarios[id] && rk.usuarios[id].nome;
-if (n1 && n1 !== 'Participante') return n1;
-const n2 = conq.usuarios && conq.usuarios[id] && conq.usuarios[id].nome;
-if (n2 && n2 !== 'Participante') return n2;
-return '';
-};
-let nome = pegarLocal(alvo);
-let jidFoto = alvo;
-if (!nome && sock && chatId.endsWith('@g.us')) {
-try {
-const meta = await comTimeout(sock.groupMetadata(chatId), 3000);
-const parts = (meta && meta.participants) || [];
-const p = parts.find(x => x.id === alvo || x.lid === alvo);
-if (p) {
-const ph = p.phoneNumber || (p.id && p.id.endsWith('@s.whatsapp.net') ? p.id : '');
-if (ph) { jidFoto = ph; nome = pegarLocal(ph); }
-if (!nome) nome = p.notify || p.name || '';
-}
-} catch (_) {}
-}
-if (!nome && alvo === partId && msg.pushName) nome = msg.pushName;
-if (!nome) nome = String(alvo || 'Membro').split('@')[0];
-return { nome: String(nome).trim().slice(0, 22) || 'Membro', jidFoto };
-}
-function drawCover(ctx, img, W, H) {
-const iw = img.width || W;
-const ih = img.height || H;
-const scale = Math.max(W / iw, H / ih);
-const dw = iw * scale;
-const dh = ih * scale;
-ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
-}
-function desenharFundo(ctx, W, H, bgBuf, posRk) {
-let usouBg = false;
-if (bgBuf) {
-try {
-const img = new Image();
-img.src = bgBuf;
-drawCover(ctx, img, W, H);
-const sc = ctx.createLinearGradient(0, 0, W, H);
-sc.addColorStop(0, 'rgba(8, 12, 24, 0.60)');
-sc.addColorStop(1, 'rgba(12, 18, 34, 0.78)');
-ctx.fillStyle = sc;
-ctx.fillRect(0, 0, W, H);
-usouBg = true;
-} catch (_) {}
-}
-if (!usouBg) {
-const g = ctx.createLinearGradient(0, 0, W, H);
-if (posRk === 1) {
-g.addColorStop(0, '#422006');
-g.addColorStop(0.55, '#78350f');
-g.addColorStop(1, '#1c1917');
-} else {
-g.addColorStop(0, '#0c2d48');
-g.addColorStop(0.55, '#1e1b4b');
-g.addColorStop(1, '#090d1a');
-}
-ctx.fillStyle = g;
-ctx.fillRect(0, 0, W, H);
-}
-const polys = [
-[[220, 0], [520, 0], [340, 260]],
-[[520, 0], [860, 0], [720, 220]],
-[[340, 260], [720, 220], [580, 480]],
-[[640, 240], [860, 140], [860, 480]]
-];
-polys.forEach((pts, i) => {
-ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.025)';
-ctx.beginPath();
-ctx.moveTo(pts[0][0], pts[0][1]);
-ctx.lineTo(pts[1][0], pts[1][1]);
-ctx.lineTo(pts[2][0], pts[2][1]);
-ctx.closePath();
-ctx.fill();
-});
+    const pegarLocal = (id) => {
+        if (!id) return '';
+        const n1 = rk.usuarios && rk.usuarios[id] && rk.usuarios[id].nome;
+        if (n1 && n1 !== 'Participante') return n1;
+        const n2 = conq.usuarios && conq.usuarios[id] && conq.usuarios[id].nome;
+        if (n2 && n2 !== 'Participante') return n2;
+        return '';
+    };
+    let nome = pegarLocal(alvo);
+    let jidFoto = alvo;
+    if (!nome && sock && chatId.endsWith('@g.us')) {
+        try {
+            const meta = await comTimeout(sock.groupMetadata(chatId), 3000);
+            const parts = (meta && meta.participants) || [];
+            const p = parts.find(x => x.id === alvo || x.lid === alvo);
+            if (p) {
+                const ph = p.phoneNumber || (p.id && p.id.endsWith('@s.whatsapp.net') ? p.id : '');
+                if (ph) { jidFoto = ph; nome = pegarLocal(ph); }
+                if (!nome) nome = p.notify || p.name || '';
+            }
+        } catch (_) {}
+    }
+    if ((!nome || /^\d+$/.test(nome)) && alvo === partId && msg.pushName) nome = msg.pushName;
+    if (!nome) nome = String(alvo || 'Membro').split('@')[0];
+    return { nome: String(nome).trim().slice(0, 22) || 'Membro', jidFoto };
 }
 
-export function gerarCardPerfil(st) {
-    const W = 860, H = 480;
-    const cv = createCanvas(W, H);
-    const ctx = cv.getContext('2d');
-    const accent = st.posRk === 1 ? '#fbbf24'
-        : st.posRk === 2 ? '#e2e8f0'
-        : st.posRk === 3 ? '#f59e0b' : '#38bdf8';
+function drawCover(ctx, img, x, y, w, h, zoom = 1, offX = 0, offY = 0) {
+    const iw = img.width || w;
+    const ih = img.height || h;
+    const z = Math.max(0.5, Math.min(3, Number(zoom) || 1));
+    const scale = Math.max(w / iw, h / ih) * z;
+    const dw = iw * scale;
+    const dh = ih * scale;
+    const dx = x + (w - dw) / 2 + (Number(offX) || 0);
+    const dy = y + (h - dh) / 2 + (Number(offY) || 0);
+    ctx.drawImage(img, dx, dy, dw, dh);
+}
 
-    ctx.save();
+function pathMoldura(ctx, x, y, s, tipo) {
     ctx.beginPath();
-    ctx.roundRect(0, 0, W, H, 28);
-    ctx.clip();
+    if (tipo === 'redonda' || tipo === 'neon') {
+        ctx.arc(x + s / 2, y + s / 2, s / 2, 0, Math.PI * 2);
+    } else if (tipo === 'hex') {
+        const cx = x + s / 2, cy = y + s / 2, r = s / 2;
+        for (let i = 0; i < 6; i++) {
+            const ang = (Math.PI / 3) * i - Math.PI / 2;
+            const px = cx + r * Math.cos(ang);
+            const py = cy + r * Math.sin(ang);
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+    } else {
+        ctx.roundRect(x, y, s, s, 26);
+    }
+}
 
-    desenharFundo(ctx, W, H, st.bgBuf, st.posRk);
-
-    ctx.fillStyle = 'rgba(8, 12, 22, 0.62)';
-    ctx.fillRect(0, 0, 224, H);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
-    ctx.fillRect(224, 0, 2, H);
-
-    const avX = 34, avY = 42, avS = 156;
+function desenharAvatar(ctx, st, x, y, s, corBorda) {
     ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(avX, avY, avS, avS, 28);
+    pathMoldura(ctx, x, y, s, st.moldura);
     ctx.clip();
     let okFoto = false;
     if (st.avatarBuf) {
         try {
             const img = new Image();
             img.src = st.avatarBuf;
-            ctx.drawImage(img, avX, avY, avS, avS);
+            ctx.drawImage(img, x, y, s, s);
             okFoto = true;
         } catch (_) {}
     }
     if (!okFoto) {
-        const ag = ctx.createLinearGradient(avX, avY, avX + avS, avY + avS);
+        const ag = ctx.createLinearGradient(x, y, x + s, y + s);
         ag.addColorStop(0, '#1e293b');
         ag.addColorStop(1, '#334155');
         ctx.fillStyle = ag;
-        ctx.fillRect(avX, avY, avS, avS);
-        ctx.fillStyle = accent;
-        ctx.font = 'bold 72px sans-serif';
+        ctx.fillRect(x, y, s, s);
+        ctx.fillStyle = corBorda;
+        ctx.font = `bold ${Math.round(s * 0.44)}px sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillText((st.nome[0] || '?').toUpperCase(), avX + avS / 2, avY + 104);
+        ctx.fillText((st.nome[0] || '?').toUpperCase(), x + s / 2, y + s * 0.65);
     }
     ctx.restore();
 
-    ctx.beginPath();
-    ctx.roundRect(avX, avY, avS, avS, 28);
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = accent;
+    ctx.save();
+    if (st.moldura === 'neon') {
+        ctx.shadowColor = corBorda;
+        ctx.shadowBlur = 18;
+    }
+    pathMoldura(ctx, x, y, s, st.moldura);
+    ctx.lineWidth = st.moldura === 'neon' ? 5 : 4;
+    ctx.strokeStyle = corBorda;
     ctx.stroke();
+    ctx.restore();
+}
 
-    ctx.fillStyle = st.posRk === 1 ? 'rgba(251, 191, 36, 0.25)' : 'rgba(99, 102, 241, 0.35)';
-    ctx.beginPath();
-    ctx.roundRect(34, 214, 156, 42, 14);
-    ctx.fill();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = st.posRk === 1 ? 'rgba(251, 191, 36, 0.6)' : 'rgba(129, 140, 248, 0.55)';
-    ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 18px sans-serif';
-    ctx.fillText(st.mensagens + ' msgs sem.', 112, 242);
+function setTextShadow(ctx, light) {
+    if (light) {
+        ctx.shadowColor = 'rgba(255, 255, 255, 0.75)';
+        ctx.shadowBlur = 6;
+    } else {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+        ctx.shadowBlur = 10;
+    }
+}
 
-    const corAdv = st.advs >= 2 ? '#fb7185' : st.advs === 1 ? '#fbbf24' : '#34d399';
-    const sideStats = [
-        { lbl: 'MENSAGENS', val: String(st.mensagens), cor: '#f8fafc', y: 294 },
-        { lbl: 'DIAS ATIVOS', val: st.diasAtivos + ' dia(s)', cor: '#38bdf8', y: 356 },
-        { lbl: 'ADVERTENCIAS', val: st.advs + ' / 3', cor: corAdv, y: 418 }
-    ];
-    sideStats.forEach(s => {
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = 'bold 11px sans-serif';
-        ctx.fillText(s.lbl, 112, s.y);
-        ctx.fillStyle = s.cor;
-        ctx.font = 'bold 24px sans-serif';
-        ctx.fillText(s.val, 112, s.y + 28);
-    });
+export function gerarCardPerfil(st) {
+    const W = 860, H = 500;
+    const cv = createCanvas(W, H);
+    const ctx = cv.getContext('2d');
+    const temaKey = TEMAS_GURI[st.tema] ? st.tema : 'padrao';
+    const tCfg = TEMAS_GURI[temaKey];
 
-    ctx.fillStyle = 'rgba(8, 12, 22, 0.52)';
-    ctx.beginPath();
-    ctx.roundRect(252, 36, 112, 34, 12);
-    ctx.fill();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = accent;
-    ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = accent;
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillText('LVL ' + st.lvl, 308, 59);
+    const accent = st.corTexto || tCfg.accent;
+    const corNome = st.corNome || tCfg.textMain;
+    const corBarra = st.corBarra || accent;
+    const corBorda = st.corBorda || accent;
+    const opacidade = typeof st.opacidadeFundo === 'number' ? st.opacidadeFundo : 0.28;
+    const layout = ['limpo', 'classico', 'banner', 'arcade', 'revista', 'minimal'].includes(st.layout) ? st.layout : 'limpo';
 
-    ctx.shadowColor = 'rgba(0,0,0,0.65)';
-    ctx.shadowBlur = 8;
-    ctx.textAlign = 'right';
-    ctx.fillStyle = accent;
-    ctx.font = 'bold 46px sans-serif';
-    ctx.fillText(st.posRk > 0 ? '#' + st.posRk : '#—', 826, 70);
-
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 38px sans-serif';
-    ctx.fillText(st.nome, 252, 120, 500);
-    ctx.shadowBlur = 0;
-
-    ctx.fillStyle = accent;
-    ctx.font = 'bold 18px sans-serif';
-    const proxTxt = st.proxNome ? '  •  Proximo: ' + st.proxNome : '  •  Patente maxima!';
-    ctx.fillText(st.patenteNome + proxTxt, 252, 152, 570);
-
-    const bx = 252, by = 178, bw = 574, bh = 42;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-    ctx.beginPath();
-    ctx.roundRect(bx, by, bw, bh, 14);
-    ctx.fill();
-
-    const pct = Math.max(0.04, Math.min(1, st.progresso));
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(bx, by, bw, bh, 14);
+    ctx.roundRect(0, 0, W, H, 28);
     ctx.clip();
-    const bgBar = ctx.createLinearGradient(bx, by, bx + bw, by);
-    if (st.posRk === 1) {
-        bgBar.addColorStop(0, '#f59e0b');
-        bgBar.addColorStop(1, '#fde047');
-    } else {
-        bgBar.addColorStop(0, '#38bdf8');
-        bgBar.addColorStop(0.55, '#818cf8');
-        bgBar.addColorStop(1, '#c084fc');
+
+    // 1. FUNDO FULL-BLEED + ESCURECIMENTO UNIFORME REAL
+    const gBase = ctx.createLinearGradient(0, 0, W, H);
+    gBase.addColorStop(0, tCfg.bg1);
+    gBase.addColorStop(1, tCfg.bg2);
+    ctx.fillStyle = gBase;
+    ctx.fillRect(0, 0, W, H);
+
+    const alpha = Math.max(0, Math.min(0.85, opacidade));
+    if (st.bgBuf) {
+        try {
+            const img = new Image();
+            img.src = st.bgBuf;
+            if (layout === 'banner') {
+                ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, 195); ctx.clip();
+                drawCover(ctx, img, 0, 0, W, 195, st.bgZoom, st.bgOffX, st.bgOffY);
+                if (alpha > 0.01) { ctx.fillStyle = `rgba(0,0,0,${alpha})`; ctx.fillRect(0, 0, W, 195); }
+                ctx.restore();
+            } else {
+                drawCover(ctx, img, 0, 0, W, H, st.bgZoom, st.bgOffX, st.bgOffY);
+                if (alpha > 0.01) {
+                    ctx.fillStyle = tCfg.light ? `rgba(255,255,255,${alpha})` : `rgba(5,8,16,${alpha})`;
+                    ctx.fillRect(0, 0, W, H);
+                }
+            }
+        } catch (_) {}
+    } else if (alpha > 0.01 && !tCfg.light) {
+        ctx.fillStyle = `rgba(0,0,0,${alpha * 0.65})`;
+        ctx.fillRect(0, 0, W, H);
     }
-    ctx.fillStyle = bgBar;
-    ctx.fillRect(bx, by, Math.round(bw * pct), bh);
-    ctx.restore();
 
-    ctx.beginPath();
-    ctx.roundRect(bx, by, bw, bh, 14);
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
-    ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.shadowColor = 'rgba(0,0,0,0.7)';
-    ctx.shadowBlur = 4;
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 17px sans-serif';
-    ctx.fillText(st.barLabel, bx + bw / 2, by + 27);
-    ctx.shadowBlur = 0;
-
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = 'bold 14px sans-serif';
-    ctx.fillText('Total acumulado: ' + st.msgsTotal + ' msgs', 252, 246);
-    if (st.tagVip) {
-        ctx.fillStyle = '#fbbf24';
-        ctx.font = 'bold 14px sans-serif';
-        ctx.fillText('🏷️ ' + st.tagVip, 252, 266);
-    }
-    ctx.textAlign = 'right';
-    ctx.fillStyle = st.ofensiva >= 3 ? '#fbbf24' : '#e2e8f0';
-    ctx.fillText('Ofensiva: ' + st.ofensiva + ' dia(s)', 826, 246);
-
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-    ctx.fillRect(252, 264, 574, 1.5);
-
-    ctx.fillStyle = 'rgba(8, 12, 22, 0.56)';
-    ctx.beginPath();
-    ctx.roundRect(252, 282, 574, 96, 18);
-    ctx.fill();
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.fillText('CONQUISTAS DESBLOQUEADAS', 270, 306);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#fbbf24';
-    ctx.font = 'bold 13px sans-serif';
-    ctx.fillText(st.conqIds.length + ' / ' + st.maxConq, 808, 306);
-
-    const maxSlots = 8;
-    for (let i = 0; i < maxSlots; i++) {
-        const cx = 294 + i * 68;
-        const cy = 345;
-        const id = st.conqIds[i];
-        if (id) {
-            const info = BADGES[id] || { lbl: 'OK', cor: accent };
-            ctx.fillStyle = info.cor;
+    const renderSelos = (sx, sy, step = 38) => {
+        const lista = (st.conqIds || []).slice(0, 8);
+        ctx.save();
+        ctx.shadowBlur = 0;
+        lista.forEach((id, idx) => {
+            const b = BADGES[id] || { sym: '🏅', cor: accent };
+            const bx = sx + idx * step;
+            ctx.fillStyle = b.cor;
             ctx.beginPath();
-            ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+            ctx.roundRect(bx, sy - 16, 30, 30, 9);
             ctx.fill();
-            ctx.lineWidth = 2.5;
-            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = 'rgba(255,255,255,0.85)';
             ctx.stroke();
             ctx.textAlign = 'center';
-            ctx.fillStyle = '#0f172a';
-            ctx.font = 'bold 12px sans-serif';
-            ctx.fillText(info.lbl, cx, cy + 4);
-        } else {
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-            ctx.beginPath();
-            ctx.arc(cx, cy, 18, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.textBaseline = 'middle';
+            ctx.font = '17px sans-serif';
+            ctx.fillText(b.sym, bx + 15, sy);
+        });
+        ctx.restore();
+    };
+
+    const renderBarraECoins = (bx, by, bw) => {
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = tCfg.light ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.22)';
+        ctx.beginPath(); ctx.roundRect(bx, by, bw, 34, 10); ctx.fill();
+        const pct = Math.max(0.06, Math.min(1, st.progresso));
+        ctx.fillStyle = corBarra;
+        ctx.beginPath(); ctx.roundRect(bx, by, Math.round(bw * pct), 34, 10); ctx.fill();
+        ctx.fillStyle = '#ffffff'; ctx.font = 'bold 15px sans-serif'; ctx.textAlign = 'left';
+        ctx.fillText('xp  •  ' + st.barLabel, bx + 14, by + 22, bw - 24);
+
+        const px = bx + bw + 14;
+        ctx.fillStyle = tCfg.light ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.22)';
+        ctx.beginPath(); ctx.roundRect(px, by, 160, 34, 10); ctx.fill();
+        ctx.fillStyle = corNome; ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(`🪙 ${st.coins} GC`, px + 80, by + 22, 148);
+        ctx.restore();
+    };
+
+    setTextShadow(ctx, tCfg.light);
+    const bioFinal = st.bio || (st.inscrito ? `Inscrito no sorteio (${st.pesoSorteio || 1}x tickets)` : 'Personalize seu perfil no site /perfil!');
+    const subLinha = st.tagVip ? `${st.tagVip}  •  ${st.patenteNome}` : st.patenteNome;
+
+    if (layout === 'arcade') {
+        // LAYOUT ARCADE (Avatar gigante à direita + ficha limpa à esquerda)
+        desenharAvatar(ctx, st, 575, 56, 235, corBorda);
+        ctx.textAlign = 'center'; ctx.fillStyle = corNome; ctx.font = 'bold 26px sans-serif';
+        ctx.fillText(`lvl ${st.lvl}  •  ${st.posRk > 0 ? '#' + st.posRk : '#—'}`, 692, 326);
+
+        ctx.textAlign = 'left'; ctx.fillStyle = corNome; ctx.font = 'bold 38px sans-serif';
+        ctx.fillText(st.nome, 36, 68, 510);
+        ctx.fillStyle = tCfg.textSub; ctx.font = 'bold 18px sans-serif';
+        ctx.fillText(subLinha, 36, 98, 510);
+        renderSelos(36, 134);
+        renderBarraECoins(36, 174, 340);
+
+        ctx.textAlign = 'left'; ctx.fillStyle = corNome; ctx.font = 'bold 18px sans-serif';
+        ctx.fillText(`💬 Mensagens: ${st.mensagens} sem (${st.msgsTotal} total)`, 36, 250);
+        ctx.fillText(`🔥 Ofensiva: ${st.ofensiva}d  •  📅 ${st.diasAtivos}d ativos`, 36, 282);
+        ctx.fillText(`💭 Sobre mim`, 36, 330);
+        ctx.fillStyle = tCfg.textSub; ctx.font = '16px sans-serif';
+        ctx.fillText(bioFinal, 36, 358, 510);
+    } else if (layout === 'revista') {
+        // LAYOUT REVISTA (Cabeçalho editorial limpo + foto grande à esquerda)
+        ctx.save(); ctx.shadowBlur = 0;
+        ctx.fillStyle = corBarra; ctx.fillRect(0, 0, W, 56);
+        ctx.fillStyle = '#090d16'; ctx.textAlign = 'left'; ctx.font = 'bold 22px sans-serif';
+        ctx.fillText(`OS GURI  •  LVL ${st.lvl}`, 34, 36);
+        ctx.textAlign = 'right';
+        ctx.fillText(st.posRk > 0 ? 'RANK #' + st.posRk : 'RANK #—', W - 34, 36);
+        ctx.restore();
+
+        desenharAvatar(ctx, st, 36, 84, 210, corBorda);
+        const rx = 274;
+        ctx.textAlign = 'left'; ctx.fillStyle = corNome; ctx.font = 'bold 40px sans-serif';
+        ctx.fillText(st.nome, rx, 126, 550);
+        ctx.fillStyle = tCfg.textSub; ctx.font = 'bold 18px sans-serif';
+        ctx.fillText(subLinha, rx, 156, 550);
+        renderSelos(rx, 192);
+        renderBarraECoins(rx, 232, 370);
+
+        ctx.textAlign = 'left'; ctx.fillStyle = corNome; ctx.font = 'bold 18px sans-serif';
+        ctx.fillText(`💬 ${st.mensagens} sem (${st.msgsTotal} total)   •   🔥 ${st.ofensiva}d   •   📅 ${st.diasAtivos}d`, rx, 306, 550);
+        ctx.fillText(`💭 Sobre mim`, rx, 352);
+        ctx.fillStyle = tCfg.textSub; ctx.font = '16px sans-serif';
+        ctx.fillText(bioFinal, rx, 380, 550);
+    } else if (layout === 'minimal') {
+        // LAYOUT MINIMALISTA (Centralizado, super limpo, sem poluição)
+        ctx.textAlign = 'left'; ctx.fillStyle = corNome; ctx.font = 'bold 30px sans-serif';
+        ctx.fillText(`lvl ${st.lvl}`, 36, 52);
+        ctx.textAlign = 'right'; ctx.fillText(st.posRk > 0 ? '#' + st.posRk : '#—', W - 36, 52);
+
+        desenharAvatar(ctx, st, W / 2 - 64, 46, 128, corBorda);
+        ctx.textAlign = 'center'; ctx.fillStyle = corNome; ctx.font = 'bold 34px sans-serif';
+        ctx.fillText(st.nome, W / 2, 212, 680);
+        ctx.fillStyle = tCfg.textSub; ctx.font = 'bold 17px sans-serif';
+        ctx.fillText(`${subLinha}  •  🪙 ${st.coins} GC  •  💬 ${st.msgsTotal} msgs`, W / 2, 240, 740);
+
+        const listaM = (st.conqIds || []).slice(0, 8);
+        if (listaM.length > 0) {
+            const totalW = listaM.length * 38 - 8;
+            renderSelos(W / 2 - totalW / 2, 276);
         }
+
+        ctx.save(); ctx.shadowBlur = 0;
+        const bx = W / 2 - 220;
+        ctx.fillStyle = tCfg.light ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.22)';
+        ctx.beginPath(); ctx.roundRect(bx, 314, 440, 28, 14); ctx.fill();
+        ctx.fillStyle = corBarra;
+        ctx.beginPath(); ctx.roundRect(bx, 314, Math.round(440 * Math.max(0.06, Math.min(1, st.progresso))), 28, 14); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(`xp  •  ${st.barLabel}`, W / 2, 333);
+        ctx.restore();
+
+        ctx.textAlign = 'center'; ctx.fillStyle = tCfg.textSub; ctx.font = 'italic 16px sans-serif';
+        ctx.fillText(`“${bioFinal}”`, W / 2, 382, 700);
+    } else {
+        // LAYOUT LIMPO & BANNER TOPO
+        ctx.textAlign = 'left'; ctx.fillStyle = corNome; ctx.font = 'bold 34px sans-serif';
+        ctx.fillText(`lvl ${st.lvl}`, 36, 56);
+        ctx.textAlign = 'right'; ctx.font = 'bold 36px sans-serif';
+        ctx.fillText(st.posRk > 0 ? '#' + st.posRk : '#—', W - 36, 56);
+
+        const isBanner = layout === 'banner';
+        const avX = isBanner ? 44 : 36, avY = isBanner ? 118 : 88, avS = isBanner ? 136 : 124;
+        desenharAvatar(ctx, st, avX, avY, avS, corBorda);
+
+        const infoX = avX + avS + 22;
+        const selosY = isBanner ? 218 : 112;
+        renderSelos(infoX, selosY);
+
+        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = corNome; ctx.font = 'bold 34px sans-serif';
+        ctx.fillText(st.nome, infoX, selosY + 46, 480);
+        ctx.fillStyle = tCfg.textSub; ctx.font = 'bold 18px sans-serif';
+        ctx.fillText(subLinha, infoX, selosY + 74, 480);
+
+        const barY = isBanner ? 314 : 236;
+        renderBarraECoins(36, barY, 350);
+
+        const statY = barY + 66;
+        ctx.textAlign = 'left'; ctx.fillStyle = corNome; ctx.font = 'bold 19px sans-serif';
+        ctx.fillText(`💬 Mensagens`, 36, statY);
+        ctx.fillText(`🔥 Ofensiva / Dias`, 36, statY + 32);
+        ctx.textAlign = 'right';
+        ctx.fillText(`${st.mensagens} sem  (${st.msgsTotal} total)`, 550, statY);
+        ctx.fillText(`${st.ofensiva}d seq  •  ${st.diasAtivos}d ativos`, 550, statY + 32);
+
+        const aboutY = statY + 72;
+        ctx.textAlign = 'left'; ctx.fillStyle = corNome; ctx.font = 'bold 19px sans-serif';
+        ctx.fillText(`💭 Sobre mim`, 36, aboutY);
+        ctx.fillStyle = tCfg.textSub; ctx.font = '16px sans-serif';
+        ctx.fillText(bioFinal, 36, aboutY + 28, 520);
     }
 
-    ctx.fillStyle = 'rgba(8, 12, 22, 0.56)';
-    ctx.beginPath();
-    ctx.roundRect(252, 398, 574, 46, 14);
-    ctx.fill();
-    ctx.fillStyle = st.inscrito ? '#34d399' : '#64748b';
-    ctx.beginPath();
-    ctx.arc(276, 421, 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 15px sans-serif';
-    ctx.fillText(st.sorteioTexto, 294, 426, 514);
+    // 7. MÚLTIPLOS STICKERS / ADESIVOS LIVRES (posicionados pelo usuário!)
+    const stickers = Array.isArray(st.stickersBuffers) ? st.stickersBuffers : [];
+    stickers.forEach(stk => {
+        if (!stk || !stk.buf) return;
+        try {
+            let img = stk.imgDecoded;
+            if (!img) { img = new Image(); img.src = stk.buf; }
+            const sw = Math.max(28, Math.min(420, Number(stk.w || stk.size) || 100));
+            const sh = Math.max(28, Math.min(420, Number(stk.h || stk.size) || 100));
+            const sx = Math.max(-50, Math.min(W - 20, Number(stk.x) || 650));
+            const sy = Math.max(-50, Math.min(H - 20, Number(stk.y) || 260));
+            const rot = ((Number(stk.rot) || 0) * Math.PI) / 180;
+            const iw = img.width || sw;
+            const ih = img.height || sh;
+            ctx.save();
+            ctx.translate(sx + sw / 2, sy + sh / 2);
+            ctx.rotate(rot);
+            ctx.scale(sw / iw, sh / ih);
+            ctx.shadowColor = 'rgba(0,0,0,0.65)';
+            ctx.shadowBlur = 12;
+            ctx.drawImage(img, -iw / 2, -ih / 2, iw, ih);
+            ctx.restore();
+        } catch (_) {}
+    });
 
     ctx.restore();
 
+    // Borda externa fina e elegante
     ctx.beginPath();
     ctx.roundRect(1, 1, W - 2, H - 2, 28);
     ctx.lineWidth = 2.5;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.strokeStyle = corBorda;
     ctx.stroke();
 
     return cv.toBuffer('image/png');
@@ -358,16 +414,18 @@ export async function executarPerfil(msg, chatId, partId, deps) {
     const ctxInfo = deps.extrairContextInfo(msg);
     const mencao = ctxInfo && ctxInfo.mentionedJid && ctxInfo.mentionedJid[0];
     const rawAlvo = mencao || (ctxInfo && ctxInfo.participant) || partId;
- const alvo = await resolverJidReal(deps.sock, chatId, rawAlvo);
+    const alvo = await resolverJidReal(deps.sock, chatId, rawAlvo);
+
+    const customEco = typeof deps.obterCustomizacaoPerfilEco === 'function'
+        ? deps.obterCustomizacaoPerfilEco(alvo, rawAlvo)
+        : {};
 
     const rk = deps.lerRanking();
     const conq = deps.lerConquistas();
-    const seg = deps.lerSeguranca();
     const dados = deps.lerDados();
     const xpDb = deps.carregarXp(deps.lerRanking);
 
-    const ordenados = Object.values(rk.usuarios || {})
-        .sort((a, b) => (b.mensagens || 0) - (a.mensagens || 0));
+    const ordenados = Object.values(rk.usuarios || {}).sort((a, b) => (b.mensagens || 0) - (a.mensagens || 0));
     const posRk = ordenados.findIndex(u => u.id === alvo) + 1;
     const regRk = rk.usuarios && rk.usuarios[alvo];
     const uXp = xpDb.usuarios && xpDb.usuarios[alvo];
@@ -381,51 +439,108 @@ export async function executarPerfil(msg, chatId, partId, deps) {
     const pat = deps.obterPatente(msgsTotal);
     const lvl = Math.max(1, deps.PATENTES.findIndex(p => p.nome === pat.atual.nome) + 1);
     let progresso = 1;
-    let barLabel = 'MAX • ' + msgsTotal + ' msgs';
+    let barLabel = `${msgsTotal} msgs (MAX)`;
     if (pat.proxima) {
         const span = Math.max(1, pat.proxima.min - pat.atual.min);
         const feito = Math.max(0, msgsTotal - pat.atual.min);
         progresso = feito / span;
-        const pct = Math.min(100, Math.round(progresso * 100));
-        barLabel = msgsTotal + ' / ' + pat.proxima.min + ' msgs  (' + pct + '%)';
+        barLabel = `${msgsTotal} / ${pat.proxima.min}`;
     }
 
-    const conqIds = (conq.usuarios && conq.usuarios[alvo] && conq.usuarios[alvo].conquistas) || [];
-    const diasAtivos = (conq.dias && conq.dias[alvo] && conq.dias[alvo].length) || 0;
-    const rawAdv = seg.advertencias && seg.advertencias[chatId + '_' + alvo];
-    const advs = typeof rawAdv === 'number' ? rawAdv : Number((rawAdv && rawAdv.qtd) || 0);
-    const maxConqAtivas = deps.CONQUISTAS.filter(k => !k.desativada).length;
+    const numLimpoAlvo = String(alvo || "").split("@")[0].split(":")[0].replace(/\D/g, "");
+    const numLimpoRaw = String(rawAlvo || "").split("@")[0].split(":")[0].replace(/\D/g, "");
+    const regsConq = Object.entries(conq.usuarios || {}).filter(([k]) => {
+        if (k === alvo || k === rawAlvo) return true;
+        const kn = String(k).split("@")[0].split(":")[0].replace(/\D/g, "");
+        return kn && (kn === numLimpoAlvo || kn === numLimpoRaw);
+    }).map(([, v]) => v);
+    const todasConqUser = Array.from(new Set(regsConq.flatMap(r => Array.isArray(r?.conquistas) ? r.conquistas : [])));
 
+    const vitrineResolvida = (customEco.vitrineConquistas || []).map(token => {
+        if (/^\d+$/.test(String(token))) {
+            const cObj = deps.CONQUISTAS[parseInt(token, 10) - 1];
+            return cObj ? cObj.id : '';
+        }
+        return token;
+    }).filter(id => id && todasConqUser.includes(id));
+
+    const conqIds = vitrineResolvida.length > 0 ? vitrineResolvida : todasConqUser;
+    const diasEntry = Object.entries(conq.dias || {}).find(([k]) => {
+        if (k === alvo || k === rawAlvo) return true;
+        const kn = String(k).split("@")[0].split(":")[0].replace(/\D/g, "");
+        return kn && (kn === numLimpoAlvo || kn === numLimpoRaw);
+    });
+    const diasAtivos = (diasEntry && Array.isArray(diasEntry[1]) && diasEntry[1].length) || 0;
     const listaS = deps.calcularParticipantesComPeso(dados);
     const regS = listaS.find(p => p.id === alvo);
-    const tagVip = typeof deps.obterTagUsuarioEco === 'function' ? deps.obterTagUsuarioEco(alvo) : '';
-    const sorteioTexto = regS
-        ? 'Sorteio: Inscrito (' + regS.peso + 'x tickets • ' + regS.mensagens + ' msgs na rodada)'
-        : 'Sorteio: Nao inscrito no ciclo atual';
 
     try {
         const info = await resolverPessoa(deps.sock, chatId, alvo, partId, msg, rk, conq);
         const avatarBuf = await baixarFoto(deps.sock, info.jidFoto);
-        const bgBuf = deps.obterBufferRankingBg();
+
+        const temaAtual = customEco.tema || 'padrao';
+        const temaBgPath = `./temas-bg/${temaAtual}.jpg`;
+        let bgBuf = null;
+        if (customEco.fundoPath && deps.fsSync && deps.fsSync.existsSync(customEco.fundoPath)) {
+            bgBuf = deps.fsSync.readFileSync(customEco.fundoPath);
+        } else if (deps.fsSync && deps.fsSync.existsSync(temaBgPath)) {
+            bgBuf = deps.fsSync.readFileSync(temaBgPath);
+        } else {
+            bgBuf = deps.obterBufferRankingBg();
+        }
+
+        // Carrega todos os stickers salvos do usuário (suporta múltiplos stickers + sticker único legado)
+        const stickersBuffers = [];
+        if (Array.isArray(customEco.stickersLista)) {
+            for (const item of customEco.stickersLista) {
+                if (item && item.arquivo && deps.fsSync && deps.fsSync.existsSync(item.arquivo)) {
+                    const bufS = deps.fsSync.readFileSync(item.arquivo);
+                    const imgDecoded = await loadImage(bufS).catch(() => null);
+                    stickersBuffers.push({
+                        buf: bufS, imgDecoded,
+                        x: item.x, y: item.y, w: item.w || item.size, h: item.h || item.size, rot: item.rot || 0
+                    });
+                }
+            }
+        }
+        if (stickersBuffers.length === 0 && customEco.stickerPath && deps.fsSync && deps.fsSync.existsSync(customEco.stickerPath)) {
+            stickersBuffers.push({
+                buf: deps.fsSync.readFileSync(customEco.stickerPath),
+                x: typeof customEco.stickerX === 'number' ? customEco.stickerX : 680,
+                y: typeof customEco.stickerY === 'number' ? customEco.stickerY : 280,
+                size: Number(customEco.stickerSize) || 105
+            });
+        }
+
         const imgBuf = gerarCardPerfil({
             nome: info.nome, posRk, lvl,
             patenteNome: pat.atual.nome,
-            proxNome: pat.proxima ? pat.proxima.nome : '',
-            msgsTotal, ofensiva, progresso, barLabel, tagVip,
+            msgsTotal, ofensiva, progresso, barLabel,
+            coins: Number(customEco.coins) || 0,
+            tagVip: customEco.tagVip || '',
+            corTexto: customEco.corTexto || '',
+            corNome: customEco.corNome || '',
+            corBarra: customEco.corBarra || '',
+            corBorda: customEco.corBorda || '',
+            opacidadeFundo: typeof customEco.opacidadeFundo === 'number' ? customEco.opacidadeFundo : 0.28,
+            tema: temaAtual,
+            layout: customEco.layout || 'limpo',
+            bio: customEco.bio || '',
+            moldura: customEco.moldura || 'quadrada',
             mensagens: msgsSemana,
-            diasAtivos, advs, conqIds,
-            maxConq: Math.max(maxConqAtivas, conqIds.length),
-            inscrito: Boolean(regS), sorteioTexto,
-            avatarBuf, bgBuf
+            diasAtivos, conqIds,
+            inscrito: Boolean(regS),
+            pesoSorteio: regS ? regS.peso : 1,
+            avatarBuf, bgBuf, bgZoom: Number(customEco.bgZoom) || 1, bgOffX: Number(customEco.bgOffX) || 0, bgOffY: Number(customEco.bgOffY) || 0, stickersBuffers
         });
         await deps.enviarSeguro(chatId, {
             image: imgBuf,
             mimetype: 'image/png',
-            caption: '🪪 PERFIL DE @' + alvo.split('@')[0] + ' • ' + pat.atual.nome,
+            caption: '🪪 *PERFIL DE @' + alvo.split('@')[0] + '* • ' + pat.atual.nome + '\n_Personalize o seu no Estúdio Web com *!editarperfil* (ou *!customperfil*)_',
             mentions: [rawAlvo]
         });
     } catch (e) {
-        deps.registrarLog('ERRO', 'Erro no !perfil v2: ' + e.message);
+        deps.registrarLog('ERRO', 'Erro no !perfil v6: ' + e.message);
         await deps.enviarSeguro(chatId, { text: 'Erro ao gerar !perfil: ' + e.message });
     }
 }
