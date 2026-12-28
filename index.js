@@ -376,7 +376,8 @@ export const CONQUISTAS = [
     { id: 'fnaf_facil', nome: '🐻 Vigia Noturno', desc: 'Venceu o Quiz de FNAF no modo Fácil' },
     { id: 'fnaf_normal', nome: '🍕 Especialista da Fazbear', desc: 'Venceu o Quiz de FNAF no modo Normal' },
     { id: 'fnaf_dificil', nome: '🟣 Mestre da Lore (Afton)', desc: 'Venceu o Quiz de FNAF no modo Difícil' },
-    { id: 'fnaf_maratona', nome: '👑 Sobrevivente da Noite 6', desc: 'Venceu a Maratona de 10 perguntas do Quiz de FNAF' }
+    { id: 'fnaf_maratona', nome: '👑 Sobrevivente da Noite 6', desc: 'Venceu a Maratona de 10 perguntas do Quiz de FNAF' },
+    { id: 'fnaf_infinito', nome: '♾️ Sobrevivente Infinito', desc: 'Venceu uma sessão do Modo Infinito do Quiz da Lore de FNAF' }
 ];
 
 const RANKING_CORES_PADRAO = {
