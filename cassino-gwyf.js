@@ -1,7 +1,29 @@
 import crypto from 'crypto';
 import { lerEconomia, salvarEconomia, garantirUsuarioEco, obterBuffsUsuarioEco } from './economia.js';
 
-const MAX_LUCRO_CASSINO = 25000;
+const LIMITES_JOGO_GWYF = {
+    plinko: 500, pinko: 500,
+    slots: 600, cacaniquel: 600,
+    crash: 800, foguetinho: 800,
+    minas: 1000, mines: 1000,
+    torre: 1000, dragontower: 1000,
+    corrida: 1200, duckrace: 1200, corridapatos: 1200,
+    hilo: 1200,
+    dados: 2500, craps: 2500, streetcraps: 2500,
+    roda: 1000, wheel: 1000, moneywheel: 1000,
+    pinguim: 1000, penguin: 1000, keno: 1000,
+    baccarat: 1500, poker: 1000, '1ppoker': 1000
+};
+function obterLimiteJogoGwyf(baseCmd) {
+    const k = String(baseCmd || '').replace(/^!/, '').toLowerCase();
+    return LIMITES_JOGO_GWYF[k] || 1000;
+}
+const MAX_LUCRO_CASSINO = 15000;
+function houseEdgeGwyf(aposta, multAlvo = 2, maxRef = 1000) {
+    const fatorValor = Math.min(0.22, (Math.max(0, aposta) / Math.max(100, maxRef)) * 0.22);
+    const fatorMult = Math.min(0.20, Math.max(0, (multAlvo - 1.3) * 0.03));
+    return Math.min(0.42, 0.07 + fatorValor + fatorMult);
+}
 function limitarLucro(aposta, retornoBruto) {
     if (retornoBruto <= aposta) return retornoBruto;
     return Math.min(retornoBruto, aposta + MAX_LUCRO_CASSINO);
@@ -11,13 +33,14 @@ const jogosMinasAtivos = new Map();
 const jogosTorreAtivos = new Map();
 const jogosHiloAtivos = new Map();
 
-function parseApostaGwyf(arg, saldoAtual) {
+function parseApostaGwyf(arg, saldoAtual, maxJogo = 1000) {
     if (!arg) return 0;
     const low = String(arg).toLowerCase();
-    if (['tudo', 'all', 'allin'].includes(low)) return saldoAtual;
-    if (['metade', 'half'].includes(low)) return Math.floor(saldoAtual / 2);
-    if (/^\d+$/.test(low)) return parseInt(low, 10);
-    return 0;
+    let val = 0;
+    if (['tudo', 'all', 'allin'].includes(low)) val = saldoAtual;
+    else if (['metade', 'half'].includes(low)) val = Math.floor(saldoAtual / 2);
+    else if (/^\d+$/.test(low)) val = parseInt(low, 10);
+    return val > 0 ? Math.min(maxJogo, val) : 0;
 }
 
 function aplicarBonusGabs(jid, lucroBase) {
@@ -116,7 +139,7 @@ export async function processarComandosGwyf({
     // =========================================================================
     if (global._gwyfParte2Ativa) {
         if (['!roda', '!wheel'].includes(base)) {
-            const aposta = parseApostaGwyf(partes[1], eu.coins);
+            const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
             if (aposta < 1 || eu.coins < aposta) {
                 await enviarSeguro(chatId, { text: '🎡 Use: *!bet roda <valor>* (prêmios: *0x, 0.5x, 1.2x, 2x, 3x, 5x*)' });
                 return true;
@@ -134,7 +157,7 @@ export async function processarComandosGwyf({
             return true;
         }
         if (['!moneywheel'].includes(base)) {
-            const aposta = parseApostaGwyf(partes[1], eu.coins);
+            const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
             const cor = (partes[2] || '').toLowerCase();
             const mults = { azul: 2, verde: 3, roxo: 5, ouro: 10 };
             if (aposta < 1 || !mults[cor] || eu.coins < aposta) {
@@ -159,7 +182,7 @@ export async function processarComandosGwyf({
             return true;
         }
         if (['!pinguim', '!penguin'].includes(base)) {
-            const aposta = parseApostaGwyf(partes[1], eu.coins);
+            const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
             const passos = partes[2] ? Math.min(6, Math.max(1, parseInt(partes[2], 10) || 1)) : 2;
             if (aposta < 1 || eu.coins < aposta) {
                 await enviarSeguro(chatId, { text: '🐧 Use: *!bet pinguim <valor> <passos 1-6>* (cada passo no gelo aumenta o risco e o multiplicador!)' });
@@ -186,7 +209,7 @@ export async function processarComandosGwyf({
             return true;
         }
         if (['!keno'].includes(base)) {
-            const aposta = parseApostaGwyf(partes[1], eu.coins);
+            const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
             const nums = partes.slice(2, 5).map(n => parseInt(n, 10)).filter(n => n >= 1 && n <= 10);
             if (aposta < 1 || nums.length < 1 || eu.coins < aposta) {
                 await enviarSeguro(chatId, { text: '💎 Use: *!bet keno <valor> <n1> [n2] [n3]* (escolha até 3 números de 1 a 10!)' });
@@ -208,7 +231,7 @@ export async function processarComandosGwyf({
             return true;
         }
         if (['!baccarat'].includes(base)) {
-            const aposta = parseApostaGwyf(partes[1], eu.coins);
+            const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
             const lado = (partes[2] || 'jogador').toLowerCase();
             if (aposta < 1 || !['jogador', 'banca', 'empate'].includes(lado) || eu.coins < aposta) {
                 await enviarSeguro(chatId, { text: '🎴 Use: *!bet baccarat <valor> <jogador|banca|empate>* (corrida até 9 pontos!)' });
@@ -234,7 +257,7 @@ export async function processarComandosGwyf({
             return true;
         }
         if (['!poker', '!1ppoker'].includes(base)) {
-            const aposta = parseApostaGwyf(partes[1], eu.coins);
+            const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
             if (aposta < 1 || eu.coins < aposta) {
                 await enviarSeguro(chatId, { text: '♠️ Use: *!bet poker <valor>* (1P Poker: Par *1.5x*, Dois Pares *2.5x*, Trinca *4x*, Quadra *10x*)' });
                 return true;
@@ -301,7 +324,7 @@ export async function processarComandosGwyf({
             await enviarSeguro(chatId, { text: '🚀 Seu foguete já está voando! Digite *!parar* agora para sacar!' });
             return true;
         }
-        const aposta = parseApostaGwyf(partes[1], eu.coins);
+        const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
         if (aposta < 1 || eu.coins < aposta) {
             await enviarSeguro(chatId, { text: '🚀 Use: *!bet crash <valor>* (ex: *!crash 50*). Digite *!parar* antes de explodir!' });
             return true;
@@ -329,7 +352,9 @@ export async function processarComandosGwyf({
             if (!ativo) { clearInterval(jogo.timer); return; }
             const proxMult = degraus[ativo.step] || (ativo.multAtual + 2.0);
             ativo.step += 1;
-            if (proxMult >= ativo.pontoExplosao) {
+            const riscoCrashPasso = houseEdgeGwyf(ativo.aposta, proxMult) * 0.55;
+            if (proxMult >= ativo.pontoExplosao || Math.random() < riscoCrashPasso) {
+                if (proxMult < ativo.pontoExplosao) ativo.pontoExplosao = proxMult;
                 jogosCrashAtivos.delete(chaveUser);
                 clearInterval(ativo.timer);
                 await enviarSeguro(chatId, {
@@ -415,7 +440,7 @@ export async function processarComandosGwyf({
             await enviarSeguro(chatId, { text: `💣 Campo Minado ativo (*${jAt.mult.toFixed(2)}x*):\n\n${renderTabuleiroMinas(jAt)}\n\n👉 *!abrir <1-9>* ou *!sacar*!` });
             return true;
         }
-        const aposta = parseApostaGwyf(partes[1], eu.coins);
+        const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
         const qtdMinas = partes[2] && /^\d+$/.test(partes[2]) ? Math.min(5, Math.max(1, parseInt(partes[2], 10))) : 2;
         if (aposta < 1 || eu.coins < aposta) {
             await enviarSeguro(chatId, { text: '💣 Use: *!bet minas <valor> [minas 1-5]* (ex: *!minas 50 2*). Abra casas com *!abrir 1-9* e saque com *!sacar*!' });
@@ -443,6 +468,8 @@ export async function processarComandosGwyf({
             return true;
         }
         if (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) { jMinas.minas.add(casa); }
+        const riscoMinaExtra = houseEdgeGwyf(jMinas.aposta, jMinas.mult + 0.5) * 0.5;
+        if (!jMinas.minas.has(casa) && jMinas.abertas.size >= 1 && Math.random() < riscoMinaExtra) { jMinas.minas.add(casa); }
         if (jMinas.minas.has(casa)) {
             jogosMinasAtivos.delete(chaveUser);
             await enviarSeguro(chatId, {
@@ -478,7 +505,7 @@ export async function processarComandosGwyf({
 
     // 3. CORRIDA DE PATOS (!corrida <valor> <1-4>)
     if (['!corrida', '!duckrace', '!corridapatos'].includes(base)) {
-        const aposta = parseApostaGwyf(partes[1], eu.coins);
+        const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
         const patoEscolhido = partes[2] && /^[1-4]$/.test(partes[2]) ? parseInt(partes[2], 10) : 0;
         if (aposta < 1 || !patoEscolhido || eu.coins < aposta) {
             await enviarSeguro(chatId, {
@@ -496,6 +523,9 @@ export async function processarComandosGwyf({
             const dist = n === vencedorPato ? 10 : crypto.randomInt(4, 9);
             return `*#${n}* ${'─'.repeat(dist)}🦆${'─'.repeat(10 - dist)}🏁${n === patoEscolhido ? ' 👈' : ''}`;
         });
+        if (vencedorPato === patoEscolhido && Math.random() < houseEdgeGwyf(aposta, 3.0)) {
+            vencedorPato = (patoEscolhido % 4) + 1;
+        }
         if (vencedorPato === patoEscolhido) {
             const premioBruto = Math.max(aposta + 1, limitarLucro(aposta, Math.floor(aposta * 3.0)));
             const lucroBase = premioBruto - aposta;
@@ -519,7 +549,7 @@ export async function processarComandosGwyf({
 
     // 4. SLOTS (!slots <valor>)
     if (['!slots', '!cacaniquel'].includes(base)) {
-        const aposta = parseApostaGwyf(partes[1], eu.coins);
+        const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
         if (aposta < 1 || eu.coins < aposta) {
             await enviarSeguro(chatId, { text: '🎰 Use: *!bet slots <valor>* (👁️ 0.5x | ☥ 1.5x | 🪲 2.5x | 🪷 3.5x | 7️⃣ 10x)' });
             return true;
@@ -565,7 +595,7 @@ export async function processarComandosGwyf({
 
     // 5. PLINKO (!plinko <valor>) — Pirâmide binomial real e balanceada
     if (['!plinko', '!pinko'].includes(base)) {
-        const aposta = parseApostaGwyf(partes[1], eu.coins);
+        const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
         if (aposta < 1 || eu.coins < aposta) {
             await enviarSeguro(chatId, { text: '🔮 Use: *!bet plinko <valor>* (Canaletas: *8x | 3.5x | 1.8x | 0.8x | 0.3x | 0.8x | 1.8x | 3.5x | 8x*)' });
             return true;
@@ -580,6 +610,9 @@ export async function processarComandosGwyf({
             caminho.push(foiDireita ? '↘️' : '↙️');
         }
         const canaletas = [8.0, 3.5, 1.8, 0.8, 0.3, 0.8, 1.8, 3.5, 8.0];
+        if ((direitas <= 1 || direitas >= 7) && Math.random() < houseEdgeGwyf(aposta, canaletas[direitas])) {
+            direitas = direitas < 4 ? direitas + 1 : direitas - 1;
+        }
         const mult = (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) ? 0.3 : canaletas[direitas];
         const retornoBruto = Math.floor(aposta * mult);
         const retorno = limitarLucro(aposta, retornoBruto);
@@ -601,7 +634,7 @@ export async function processarComandosGwyf({
             await enviarSeguro(chatId, { text: '🐉 Você já está na Torre do Dragão! Use *!subir <1-3>* ou *!sacar*!' });
             return true;
         }
-        const aposta = parseApostaGwyf(partes[1], eu.coins);
+        const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
         if (aposta < 1 || eu.coins < aposta) {
             await enviarSeguro(chatId, { text: '🐉 Use: *!bet torre <valor>*. Suba portas *1, 2 ou 3* com *!subir <1-3>*!' });
             return true;
@@ -624,7 +657,8 @@ export async function processarComandosGwyf({
             await enviarSeguro(chatId, { text: '⚠️ Escolha a porta *1, 2 ou 3*! Ex: *!subir 2*' });
             return true;
         }
-        if ((typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) || porta === crypto.randomInt(1, 4)) {
+        const riscoTorreExtra = houseEdgeGwyf(jTorre.aposta, jTorre.mult + 0.7) * 0.5;
+        if ((typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) || porta === crypto.randomInt(1, 4) || Math.random() < riscoTorreExtra) {
             jogosTorreAtivos.delete(chaveUser);
             await enviarSeguro(chatId, { text: `👁️🔥 *OLHO DO DRAGÃO NA PORTA ${porta}!* ${tag} perdeu *-${jTorre.aposta} GC*!`, mentions: [participanteId] });
             return true;
@@ -649,7 +683,7 @@ export async function processarComandosGwyf({
 
     // 7. STREET CRAPS (!dados <valor>)
     if (['!dados', '!craps', '!streetcraps'].includes(base)) {
-        const aposta = parseApostaGwyf(partes[1], eu.coins);
+        const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
         if (aposta < 1 || eu.coins < aposta) {
             await enviarSeguro(chatId, { text: '🎲 Use: *!bet dados <valor>* (7 ou 11 ganha 2x na hora; 2, 3, 12 perde; outro número vira seu Ponto!)' });
             return true;
@@ -695,7 +729,7 @@ export async function processarComandosGwyf({
             await enviarSeguro(chatId, { text: `🃏 Carta atual: *[${jH.cartaAtual.label}]* (*${jH.mult.toFixed(2)}x*) • *!maior*, *!menor* ou *!sacar*!` });
             return true;
         }
-        const aposta = parseApostaGwyf(partes[1], eu.coins);
+        const aposta = parseApostaGwyf(partes[1], eu.coins, obterLimiteJogoGwyf(base));
         if (aposta < 1 || eu.coins < aposta) {
             await enviarSeguro(chatId, { text: '🃏 Use: *!bet hilo <valor>*. Depois escolha *!maior* ou *!menor*!' });
             return true;
@@ -725,6 +759,11 @@ export async function processarComandosGwyf({
             return true;
         }
         let acertou = base === '!maior' ? (nova.v > ant.v) : (nova.v < ant.v);
+        if (acertou && Math.random() < houseEdgeGwyf(jH.aposta, jH.mult * 1.45) * 0.6) {
+            acertou = false;
+            nova.v = base === '!maior' ? Math.max(2, ant.v - 1) : Math.min(14, ant.v + 1);
+            nova.label = `${nova.v}♠️`;
+        }
         if (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) {
             acertou = false;
             nova.v = base === '!maior' ? Math.max(2, ant.v - 1) : Math.min(14, ant.v + 1);

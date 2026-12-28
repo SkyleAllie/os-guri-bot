@@ -24,6 +24,7 @@ import { executarQc } from './qc.js';
 import { executarTribunal, processarComandoTribunal, processarPvTribunal } from './tribunal.js';
 
 import { executarQi } from './qi.js';
+import { iniciarBackupUltraAutomatico, criarSnapshotCompleto, listarSnapshots, restaurarSnapshot } from './backup-auto.js';
 import { registrarRotasPainel, processarComandoCustom } from './painel-api.js';
 
 
@@ -1834,45 +1835,7 @@ const schedulerInterval = setInterval(async () => {
             }
         }
 
-        // Programacao automatica de toda segunda-feira: entrega conquistas e reseta os dois rankings
-        try {
-            const { diaSemana: diaSeg, dataStr: dataSeg } = obterHoraSPPartes();
-            const rkSeg = lerRanking();
-            if (diaSeg === 1 && rkSeg.ultimaSegundaResetada !== dataSeg) {
-                const chatSeg = rkSeg.grupoId || dados.grupoId;
-                const cSeg = lerConquistas();
-                const entregues = [];
-
-                const listaMsgsSeg = Object.values(rkSeg.usuarios || {}).sort((a, b) => (b.mensagens || 0) - (a.mensagens || 0));
-                if (listaMsgsSeg[0] && listaMsgsSeg[0].mensagens > 0) {
-                    if (darConquista(cSeg, listaMsgsSeg[0].id, 'top1')) entregues.push({ id: listaMsgsSeg[0].id, conq: 'top1' });
-                }
-                listaMsgsSeg.slice(0, 3).forEach(u => {
-                    if (u.mensagens > 0 && darConquista(cSeg, u.id, 'top3')) entregues.push({ id: u.id, conq: 'top3' });
-                });
-
-                if (listaMsgsSeg[10] && listaMsgsSeg[10].mensagens > 0) {
-                    if (darConquista(cSeg, listaMsgsSeg[10].id, 'na_trave')) entregues.push({ id: listaMsgsSeg[10].id, conq: 'na_trave' });
-                }
-                rkSeg.usuarios = {};
-                rkSeg.madrugada = {};
-                rkSeg.repliesRecebidos = {};
-                rkSeg.posicoesAnteriores = {};
-                rkSeg.bountyLiderId = '';
-                rkSeg.rankingsFechados = false;
-                rkSeg.ultimaSegundaResetada = dataSeg;
-                salvarRanking(rkSeg, true);
-                if (chatSeg && sockGlobal) {
-                    for (const item of entregues) {
-                        await notificarNovasConquistas(chatSeg, item.id, [item.conq]);
-                    }
-                    await enviarSeguro(chatSeg, {
-                        text: '🔄 *SEGUNDA-FEIRA: RANKING SEMANAL RESETADO!*\n\nAs conquistas da semana (Top 1, Top 3 e 🥅 Na Trave!) foram entregues e o ranking de mensagens recomeçou do zero!'
-                    });
-                }
-                registrarLog('RANKING', `Reset automatico de segunda-feira executado (${dataSeg})`);
-            }
-        } catch (e) { registrarLog('ERRO', 'Reset segunda-feira: ' + e.message); }
+        // Reset automatico de segunda-feira desativado (agora 100% manual via !resetrankings)
         if (dados.horaDouradaAte && agoraMs > dados.horaDouradaAte) {
             dados.horaDouradaAte = 0;
             salvarDados(dados, true);
@@ -2067,6 +2030,7 @@ global.usuarioAmaldicoado = function(jid) {
     } catch (_) { return false; }
 };
 
+iniciarBackupUltraAutomatico();
 const app = express();
 app.use(express.json({ limit: '50mb' }));
 
@@ -3625,7 +3589,7 @@ async function iniciarBot() {
  return;
  }
  if (ehGrupo && autorizado && cmd === '!fecharsemana') {
-            const avM = fecharSemana(lerRanking, true);
+            const avM = /* fechamento semanal automatico desativado */ (() => {})(lerRanking, true);
             await enviarSeguro(chatId, avM || { text: 'Ninguem pontuou ainda nesta semana.' });
             return;
         }

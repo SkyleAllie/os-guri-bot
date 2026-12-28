@@ -1,6 +1,12 @@
 import crypto from 'crypto';
 import { lerEconomia, salvarEconomia, garantirUsuarioEco } from './economia.js';
 
+const LIMITES_APOSTAS_INDIVIDUAIS = {
+    roleta: 1500, roulette: 1500,
+    bj: 2500, blackjack: 2500, '21': 2500,
+    rinha: 2500, galo: 2500,
+    pvp: 5000
+};
 const mesasBlackjackGrupo = new Map(); // chave: chatId -> objeto da mesa multiplayer/solo
 const desafiosPvp = new Map();         // chave: chatId_desafiadoId
 const duelosPptAtivos = new Map();     // chave: jidJogador -> dueloObj
@@ -227,6 +233,8 @@ export async function processarComandosApostas({
 }) {
     let partes = textoOriginal.trim().split(/\s+/);
     let base = partes[0].toLowerCase();
+    const _kLim = base.replace(/^!/, '');
+    global._limiteJogoAtual = LIMITES_APOSTAS_INDIVIDUAIS[_kLim] || (['!apostar', '!bet', '!duelo', '!coinflip', '!cf', '!ppt'].includes(base) ? LIMITES_APOSTAS_INDIVIDUAIS.pvp : 2500);
     if (base === '!bet' && partes[1]) {
         const subA = partes[1].toLowerCase();
         const subsApostas = ['bj', 'blackjack', '21', 'roleta', 'roulette', 'rinha', 'galo', 'treinargalo', 'nomegalo', 'ppt', 'coinflip', 'cf', 'duelo'];
@@ -650,6 +658,24 @@ export async function processarComandosApostas({
         // Sorteia número real da roleta europeia (0 a 36)
         let numeroSorteado = crypto.randomInt(0, 37);
         const VERMELHOS_CHK = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
+        const edgeRoleta = calcularHouseEdge(aposta, tipoAposta === 'numero' ? 14 : 2);
+        const corInicial = numeroSorteado === 0 ? 'verde' : (VERMELHOS_CHK.has(numeroSorteado) ? 'vermelho' : 'preto');
+        const acertariaInicial = (tipoAposta === 'cor' && corInicial === alvoCor) || (tipoAposta === 'numero' && numeroSorteado === alvoNum);
+        if (acertariaInicial && Math.random() < edgeRoleta) {
+            for (let rTry = 0; rTry < 25; rTry++) {
+                const candR = crypto.randomInt(0, 37);
+                const corCandR = candR === 0 ? 'verde' : (VERMELHOS_CHK.has(candR) ? 'vermelho' : 'preto');
+                if ((tipoAposta === 'cor' && corCandR !== alvoCor) || (tipoAposta === 'numero' && candR !== alvoNum)) {
+                    numeroSorteado = candR;
+                    break;
+                }
+            }
+        }
+        if (resLuta.g1Venceu && Math.random() < calcularHouseEdge(aposta, 2)) {
+            resLuta.g1Venceu = false;
+            resLuta.hp1 = 0;
+            resLuta.hp2 = Math.max(10, resLuta.hp2);
+        }
         if (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) {
             for (let t = 0; t < 50; t++) {
                 const cand = crypto.randomInt(0, 37);
@@ -971,7 +997,7 @@ export async function processarComandosApostas({
                 '• *!dados <valor>* — Street Craps (*2x*)',
                 '• *!hilo <valor>* — Carta *!maior* ou *!menor* (*!sacar*)' + extraParte2,
                 '',
-                `🪙 *Seu saldo:* *${eu.coins} GuriCoins* (sem limite máximo de aposta!)`
+                `🪙 *Seu saldo:* *${eu.coins} GuriCoins* (limites por jogo: Plinko *500* • Slots *600* • Crash *800* • Minas/Torre *1k* • Roleta *1.5k* • BJ/Rinha/Dados *2.5k* • PvP *5k*)`
             ].join('\n');
             await enviarSeguro(chatId, { text: painelBet });
             return true;
