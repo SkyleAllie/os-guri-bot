@@ -1977,7 +1977,7 @@ function monitorarCloudflaredAuto() {
         const logPath = path.join(process.cwd(), 'cloudflared.log');
         if (!fs.existsSync(logPath)) return;
         const conteudo = fs.readFileSync(logPath, 'utf8');
-        const matches = conteudo.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/g);
+        const matches = conteudo.match(/https:\/\/[a-z0-9.-]+\.(?:trycloudflare\.com|lhr\.life|localhost\.run)/g);
         const urlAtual = matches && matches.length > 0 ? matches[matches.length - 1] : '';
         if (urlAtual && urlAtual !== _ultimaUrlCf) {
             _ultimaUrlCf = urlAtual;

@@ -34,10 +34,15 @@ function registrarRecordeFnafInfinito(jid, nome, pontosSessao) {
 const ARQ_FNAF_EXTRAS = './fnaf-extras.json';
 function lerFnafExtras() {
     try {
-        if (!fs.existsSync(ARQ_FNAF_EXTRAS)) return [];
-        const arr = JSON.parse(fs.readFileSync(ARQ_FNAF_EXTRAS, 'utf8'));
-        return Array.isArray(arr) ? arr : [];
-    } catch (_) { return []; }
+        if (!fs.existsSync(ARQ_FNAF_EXTRAS)) return { facil: [], normal: [], dificil: [] };
+        const raw = JSON.parse(fs.readFileSync(ARQ_FNAF_EXTRAS, 'utf8'));
+        if (Array.isArray(raw)) return { facil: [], normal: raw, dificil: [] };
+        return {
+            facil: Array.isArray(raw?.facil) ? raw.facil : [],
+            normal: Array.isArray(raw?.normal) ? raw.normal : [],
+            dificil: Array.isArray(raw?.dificil) ? raw.dificil : []
+        };
+    } catch (_) { return { facil: [], normal: [], dificil: [] }; }
 }
 function salvarFnafExtras(lista) {
     try { fs.writeFileSync(ARQ_FNAF_EXTRAS, JSON.stringify(lista, null, 2)); } catch (_) {}
@@ -146,32 +151,35 @@ const PERGUNTAS_FNAF = {
 };
 
 const CONFIG_MODOS = {
-    facil:    { titulo: '🟢 FÁCIL (LORE)',    gc: 50,  msgs: 20, qtd: 10, tempo: 240, conq: 'fnaf_facil' },
-    normal:   { titulo: '🟡 NORMAL (LORE)',   gc: 100, msgs: 40, qtd: 10, tempo: 270, conq: 'fnaf_normal' },
-    dificil:  { titulo: '🔴 DIFÍCIL (LORE)',  gc: 220, msgs: 70, qtd: 10, tempo: 300, conq: 'fnaf_dificil' },
-    maratona: { titulo: '👑 MARATONA DA LORE (15 PERGUNTAS)', gc: 300, msgs: 90, qtd: 15, tempo: 420, conq: 'fnaf_maratona' },
-    infinito: { titulo: '♾️ MODO INFINITO (LORE)', gc: 15, msgs: 5, qtd: 9999, tempo: 120, conq: 'fnaf_infinito', infinito: true }
+    facil:    { titulo: '🟢 FÁCIL (LORE)',    gc: 25,  msgs: 15, qtd: 10, tempo: 240, conq: 'fnaf_facil' },
+    normal:   { titulo: '🟡 NORMAL (LORE)',   gc: 50,  msgs: 25, qtd: 10, tempo: 270, conq: 'fnaf_normal' },
+    dificil:  { titulo: '🔴 DIFÍCIL (LORE)',  gc: 100, msgs: 45, qtd: 10, tempo: 300, conq: 'fnaf_dificil' },
+    maratona: { titulo: '👑 MARATONA DA LORE (15 PERGUNTAS)', gc: 140, msgs: 60, qtd: 15, tempo: 420, conq: 'fnaf_maratona' },
+    infinito: { titulo: '♾️ MODO INFINITO (LORE)', gc: 8, msgs: 3, qtd: 9999, tempo: 120, conq: 'fnaf_infinito', infinito: true }
 };
 
 
-function obterPoolUnificadoFnaf() {
-    const todas = [
-        ...PERGUNTAS_FNAF.lore_classica,
-        ...PERGUNTAS_FNAF.lore_avancada,
-        ...PERGUNTAS_FNAF.lore_livros_e_jogos,
-        ...lerFnafExtras()
-    ];
-    const unicas = [];
-    const vistas = new Set();
-    for (const item of todas) {
-        if (!item || !item.q) continue;
-        const chave = item.q.trim().toLowerCase();
-        if (!vistas.has(chave)) {
-            vistas.add(chave);
-            unicas.push(item);
+function obterPoolsPorNivelFnaf() {
+    const ext = lerFnafExtras();
+    const dedup = (lista) => {
+        const out = [];
+        const seen = new Set();
+        for (const it of lista) {
+            if (!it || !it.q) continue;
+            const k = it.q.trim().toLowerCase();
+            if (!seen.has(k)) { seen.add(k); out.push(it); }
         }
-    }
-    return unicas;
+        return out;
+    };
+    const facil = dedup([...PERGUNTAS_FNAF.lore_classica, ...ext.facil]);
+    const normal = dedup([...PERGUNTAS_FNAF.lore_livros_e_jogos, ...ext.normal]);
+    const dificil = dedup([...PERGUNTAS_FNAF.lore_avancada, ...ext.dificil]);
+    const todos = dedup([...facil, ...normal, ...dificil]);
+    return { facil, normal, dificil, todos };
+}
+
+function obterPoolUnificadoFnaf() {
+    return obterPoolsPorNivelFnaf().todos;
 }
 
 function embaralharArray(arr) {
@@ -183,23 +191,12 @@ function embaralharArray(arr) {
     return copia;
 }
 
-function embaralharAlternativas(qObj) {
-    const pares = qObj.opts.map((texto, idx) => ({ texto, correta: idx === qObj.ans }));
-    for (let i = pares.length - 1; i > 0; i--) {
-        const j = crypto.randomInt(0, i + 1);
-        [pares[i], pares[j]] = [pares[j], pares[i]];
-    }
-    return {
-        q: qObj.q,
-        opts: pares.map(p => p.texto),
-        ans: pares.findIndex(p => p.correta)
-    };
-}
-
 function sortearPerguntas(chatId, modo, qtd = 10) {
-    const pool = obterPoolUnificadoFnaf();
-    if (!historicoPerguntasFnaf.has(chatId)) historicoPerguntasFnaf.set(chatId, new Set());
-    const usadas = historicoPerguntasFnaf.get(chatId);
+    const pools = obterPoolsPorNivelFnaf();
+    const pool = ['facil', 'normal', 'dificil'].includes(modo) ? pools[modo] : pools.todos;
+    const chaveHist = `${chatId}_${modo}`;
+    if (!historicoPerguntasFnaf.has(chaveHist)) historicoPerguntasFnaf.set(chaveHist, new Set());
+    const usadas = historicoPerguntasFnaf.get(chaveHist);
 
     let disponiveis = pool.filter(item => !usadas.has(item.q.trim().toLowerCase()));
     if (disponiveis.length === 0 || (modo !== 'infinito' && disponiveis.length < qtd)) {
@@ -260,8 +257,8 @@ async function finalizarQuizFnaf(chatId, deps, motivoTempo = false) {
     }
     const vencedor = rankingJogadores[0];
     const db = lerEconomia();
-    const premioGc = p.cfg.infinito ? Math.max(15, vencedor.pontos * p.cfg.gc) : p.cfg.gc;
-    const premioMsgs = p.cfg.infinito ? Math.max(5, vencedor.pontos * p.cfg.msgs) : p.cfg.msgs;
+    const premioGc = p.cfg.infinito ? Math.min(200, Math.max(8, vencedor.pontos * p.cfg.gc)) : p.cfg.gc;
+    const premioMsgs = p.cfg.infinito ? Math.min(75, Math.max(3, vencedor.pontos * p.cfg.msgs)) : p.cfg.msgs;
     const uEco = garantirUsuarioEco(db, vencedor.id, vencedor.nome);
     uEco.coins += premioGc;
     uEco.totalGanho = (uEco.totalGanho || 0) + premioGc;
