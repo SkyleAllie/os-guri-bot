@@ -2002,6 +2002,47 @@ async function reiniciarComAvisoSeJogando(origem = 'sistema') {
 }
 
 try { global._gwyfParte2Ativa = Boolean(lerDados().gwyfParte2Ativa); } catch (_) { global._gwyfParte2Ativa = false; }
+
+let _ultimaUrlCf = '';
+let _falhasCfSeguidas = 0;
+function monitorarCloudflaredAuto() {
+    try {
+        const logPath = path.join(process.cwd(), 'cloudflared.log');
+        if (!fs.existsSync(logPath)) return;
+        const conteudo = fs.readFileSync(logPath, 'utf8');
+        const matches = conteudo.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/g);
+        const urlAtual = matches && matches.length > 0 ? matches[matches.length - 1] : '';
+        if (urlAtual && urlAtual !== _ultimaUrlCf) {
+            _ultimaUrlCf = urlAtual;
+            global._urlCloudflaredAtual = urlAtual;
+            try {
+                const cfgPath = path.join(process.cwd(), 'bot-config.json');
+                const cfg = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : {};
+                cfg.urlPainelPublico = urlAtual;
+                fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
+            } catch (_) {}
+            registrarLog('TUNEL', 'Novo link Cloudflare detectado automaticamente: ' + urlAtual);
+        }
+        if (urlAtual) {
+            fetch(urlAtual + '/perfil', { signal: AbortSignal.timeout(5000) })
+                .then(r => {
+                    if (r.ok) _falhasCfSeguidas = 0;
+                    else _falhasCfSeguidas++;
+                })
+                .catch(() => {
+                    _falhasCfSeguidas++;
+                    if (_falhasCfSeguidas >= 3) {
+                        _falhasCfSeguidas = 0;
+                        exec('pm2 restart cloudflared || pm2 start cloudflared --name cloudflared --output ~/meu-bot/cloudflared.log --error ~/meu-bot/cloudflared.log -- tunnel --url http://localhost:3000', () => {});
+                    }
+                });
+        }
+    } catch (_) {}
+}
+setTimeout(monitorarCloudflaredAuto, 3000);
+const _cfWatcherInt = setInterval(monitorarCloudflaredAuto, 15000);
+if (_cfWatcherInt.unref) _cfWatcherInt.unref();
+
 const app = express();
 app.use(express.json({ limit: '50mb' }));
 
