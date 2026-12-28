@@ -164,6 +164,10 @@ async function encerrarMesaBlackjack(mesa, chatId, enviarSeguro) {
         mesa.dealer.push(mesa.baralho.pop());
     }
 
+    const temAmaldicoadoMesa = mesa.jogadores.some(j => j.status !== 'estourou' && typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(j.id));
+    if (temAmaldicoadoMesa) {
+        mesa.dealer = [{ v: 'A', n: '♠️' }, { v: 'K', n: '♠️' }];
+    }
     const ptsDealer = calcularPontosMao(mesa.dealer);
     const dealerEstourou = ptsDealer > 21;
 
@@ -178,6 +182,8 @@ async function encerrarMesaBlackjack(mesa, chatId, enviarSeguro) {
 
         if (j.status === 'estourou' || ptsJ > 21) {
             resumo.push(`💥 @${j.id.split('@')[0]} (${ptsJ} pts): ${formatarMao(j.mao)} → *Estourou (- ${j.aposta} GC)*`);
+        } else if (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(j.id)) {
+            resumo.push(`💀 @${j.id.split('@')[0]} (${ptsJ} pts): ${formatarMao(j.mao)} → *Perdeu (- ${j.aposta} GC)*`);
         } else if (j.status === 'blackjack') {
             if (ptsDealer === 21 && mesa.dealer.length === 2) {
                 u.coins += j.aposta;
@@ -642,7 +648,18 @@ export async function processarComandosApostas({
         eu.coins -= aposta;
 
         // Sorteia número real da roleta europeia (0 a 36)
-        const numeroSorteado = crypto.randomInt(0, 37);
+        let numeroSorteado = crypto.randomInt(0, 37);
+        const VERMELHOS_CHK = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
+        if (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) {
+            for (let t = 0; t < 50; t++) {
+                const cand = crypto.randomInt(0, 37);
+                const corCand = cand === 0 ? 'verde' : (VERMELHOS_CHK.has(cand) ? 'vermelho' : 'preto');
+                if ((tipoAposta === 'cor' && corCand !== alvoCor) || (tipoAposta === 'numero' && cand !== alvoNum)) {
+                    numeroSorteado = cand;
+                    break;
+                }
+            }
+        }
         const VERMELHOS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
         const corSorteada = numeroSorteado === 0 ? 'verde' : (VERMELHOS.has(numeroSorteado) ? 'vermelho' : 'preto');
         const emojiCor = corSorteada === 'verde' ? '🟢' : (corSorteada === 'vermelho' ? '🔴' : '⚫');
@@ -870,6 +887,11 @@ export async function processarComandosApostas({
 
         eu.coins -= aposta;
         const resLuta = simularLutaGalos(meuGalo, galoBanca);
+        if (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) {
+            resLuta.g1Venceu = false;
+            resLuta.hp1 = 0;
+            resLuta.hp2 = Math.max(15, resLuta.hp2);
+        }
 
         if (resLuta.g1Venceu) {
             const premio = aposta * 2;
@@ -1029,6 +1051,10 @@ export async function processarComandosApostas({
             const g1 = garantirGaloUsuario(p1, p1.nome);
             const g2 = garantirGaloUsuario(p2, p2.nome);
             const resLuta = simularLutaGalos(g1, g2);
+            if (typeof global.usuarioAmaldicoado === 'function') {
+                if (global.usuarioAmaldicoado(p1.id) && !global.usuarioAmaldicoado(p2.id)) resLuta.g1Venceu = false;
+                else if (global.usuarioAmaldicoado(p2.id) && !global.usuarioAmaldicoado(p1.id)) resLuta.g1Venceu = true;
+            }
             const vencedor = resLuta.g1Venceu ? p1 : p2;
             const perdedor = resLuta.g1Venceu ? p2 : p1;
             const gVenc = resLuta.g1Venceu ? g1 : g2;

@@ -288,9 +288,10 @@ export async function processarComandosGwyf({
             return true;
         }
         const r = Math.random();
-        const pontoExplosao = r < 0.15
+        const _amald = typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId);
+        const pontoExplosao = _amald ? 1.01 : (r < 0.15
             ? Number((1.00 + Math.random() * 0.15).toFixed(2))
-            : Number(Math.min(15.0, (1.18 / (1 - Math.random() * 0.88))).toFixed(2));
+            : Number(Math.min(15.0, (1.18 / (1 - Math.random() * 0.88))).toFixed(2)));
 
         eu.coins -= aposta;
         salvarEconomia(db);
@@ -422,6 +423,7 @@ export async function processarComandosGwyf({
             await enviarSeguro(chatId, { text: '⚠️ Escolha uma casa fechada de *1 a 9*! Ex: *!abrir 5*' });
             return true;
         }
+        if (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) { jMinas.minas.add(casa); }
         if (jMinas.minas.has(casa)) {
             jogosMinasAtivos.delete(chaveUser);
             await enviarSeguro(chatId, {
@@ -466,7 +468,10 @@ export async function processarComandosGwyf({
             return true;
         }
         eu.coins -= aposta;
-        const vencedorPato = crypto.randomInt(1, 5);
+        let vencedorPato = crypto.randomInt(1, 5);
+        if (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) {
+            while (vencedorPato === patoEscolhido) vencedorPato = crypto.randomInt(1, 5);
+        }
         const nomesPatos = ['Pato Amarelo (YARL!)', 'Pato de Sapucaia', 'Pato Agiota', 'Pato Lendário'];
         const pistas = [1, 2, 3, 4].map(n => {
             const dist = n === vencedorPato ? 10 : crypto.randomInt(4, 9);
@@ -512,7 +517,10 @@ export async function processarComandosGwyf({
             for (const s of simbolos) { if (r < s.peso) return s; r -= s.peso; }
             return simbolos[0];
         };
-        const r1 = girar(), r2 = girar(), r3 = girar();
+        let r1 = girar(), r2 = girar(), r3 = girar();
+        if (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) {
+            r1 = { sym: '👁️', mult: 0.5 }; r2 = { sym: '☥', mult: 1.5 }; r3 = { sym: '🪲', mult: 2.5 };
+        }
         eu.coins -= aposta;
         let multTotal = 0;
         if (r1.sym === r2.sym && r2.sym === r3.sym) multTotal = r1.mult * 2;
@@ -552,7 +560,7 @@ export async function processarComandosGwyf({
             caminho.push(dir < 0 ? '↙️' : '↘️');
         }
         const canaletas = [15, 5, 2, 1.2, 0.4, 1.2, 2, 5, 15];
-        const mult = canaletas[pos];
+        const mult = (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) ? 0.4 : canaletas[pos];
         const retorno = Math.floor(aposta * mult);
         const lucro = retorno - aposta;
         const gabs = aplicarBonusGabs(participanteId, lucro);
@@ -595,7 +603,7 @@ export async function processarComandosGwyf({
             await enviarSeguro(chatId, { text: '⚠️ Escolha a porta *1, 2 ou 3*! Ex: *!subir 2*' });
             return true;
         }
-        if (porta === crypto.randomInt(1, 4)) {
+        if ((typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) || porta === crypto.randomInt(1, 4)) {
             jogosTorreAtivos.delete(chaveUser);
             await enviarSeguro(chatId, { text: `👁️🔥 *OLHO DO DRAGÃO NA PORTA ${porta}!* ${tag} perdeu *-${jTorre.aposta} GC*!`, mentions: [participanteId] });
             return true;
@@ -627,7 +635,10 @@ export async function processarComandosGwyf({
         }
         eu.coins -= aposta;
         const rolar = () => { const d1 = crypto.randomInt(1, 7), d2 = crypto.randomInt(1, 7); return { d1, d2, soma: d1 + d2 }; };
-        const l1 = rolar();
+        let l1 = rolar();
+        if (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) {
+            l1 = { d1: 1, d2: 1, soma: 2 };
+        }
         const hist = [`🎲 *1º Lance:* [${l1.d1}]+[${l1.d2}] = *${l1.soma}*`];
         let venceu = false;
         if (l1.soma === 7 || l1.soma === 11) { venceu = true; hist.push('✨ *Natural! Vitória imediata!*'); }
@@ -692,7 +703,12 @@ export async function processarComandosGwyf({
             await enviarSeguro(chatId, { text: `🤝 *Empate!* Saiu *[${nova.label}]*. Escolha: *!maior*, *!menor* ou *!sacar*!` });
             return true;
         }
-        const acertou = base === '!maior' ? (nova.v > ant.v) : (nova.v < ant.v);
+        let acertou = base === '!maior' ? (nova.v > ant.v) : (nova.v < ant.v);
+        if (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) {
+            acertou = false;
+            nova.v = base === '!maior' ? Math.max(2, ant.v - 1) : Math.min(14, ant.v + 1);
+            nova.label = `${nova.v}♠️`;
+        }
         if (!acertou) {
             jogosHiloAtivos.delete(chaveUser);
             await enviarSeguro(chatId, { text: `💀🃏 *ERROU NO HILO!* Saiu *[${nova.label}]* (anterior: *[${ant.label}]*). ${tag} perdeu *-${jH.aposta} GC*!`, mentions: [participanteId] });

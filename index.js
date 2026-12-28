@@ -375,7 +375,8 @@ export const CONQUISTAS = [
     { id: 'elon_mosca', nome: '🚀 Elon Mosca', desc: 'Assumiu o 1º lugar dos mais ricos em GuriCoins da Central' },
     { id: 'fnaf_facil', nome: '🐻 Vigia Noturno', desc: 'Venceu o Quiz de FNAF no modo Fácil' },
     { id: 'fnaf_normal', nome: '🍕 Especialista da Fazbear', desc: 'Venceu o Quiz de FNAF no modo Normal' },
-    { id: 'fnaf_dificil', nome: '🟣 Mestre da Lore (Afton)', desc: 'Venceu o Quiz de FNAF no modo Difícil' }
+    { id: 'fnaf_dificil', nome: '🟣 Mestre da Lore (Afton)', desc: 'Venceu o Quiz de FNAF no modo Difícil' },
+    { id: 'fnaf_maratona', nome: '👑 Sobrevivente da Noite 6', desc: 'Venceu a Maratona de 10 perguntas do Quiz de FNAF' }
 ];
 
 const RANKING_CORES_PADRAO = {
@@ -2042,6 +2043,26 @@ function monitorarCloudflaredAuto() {
 setTimeout(monitorarCloudflaredAuto, 3000);
 const _cfWatcherInt = setInterval(monitorarCloudflaredAuto, 15000);
 if (_cfWatcherInt.unref) _cfWatcherInt.unref();
+
+
+global.usuarioAmaldicoado = function(jid) {
+    try {
+        if (!jid) return false;
+        const seg = lerSeguranca();
+        if (!seg.amaldicoados) return false;
+        const num = String(jid).split('@')[0].split(':')[0].replace(/\D/g, '');
+        const reg = seg.amaldicoados[jid] || (num ? seg.amaldicoados[num] : null);
+        if (!reg) return false;
+        const ate = Number(reg.ate || 0);
+        if (ate > 0 && Date.now() >= ate) {
+            delete seg.amaldicoados[jid];
+            if (num) delete seg.amaldicoados[num];
+            salvarSeguranca(seg);
+            return false;
+        }
+        return true;
+    } catch (_) { return false; }
+};
 
 const app = express();
 app.use(express.json({ limit: '50mb' }));
@@ -4502,7 +4523,7 @@ async function iniciarBot() {
                     "• *!forcarpato* / *!forcarpatolendario* / *!abrirbau*",
                     "• *!dropnatal* / *!megadropnatal* — Eventos especiais",
                     "• *!addgc* / *!tirargc* / *!setgc @pessoa <valor>*",
-                    "• *!rehab @pessoa* / *!liberaraposta @pessoa* — Bloqueia/libera apostas",
+                    "• *!rehab @pessoa* / *!liberaraposta @pessoa* — Bloqueia/libera apostas\n• *!amaldicoar @pessoa [min]* / *!desamaldicoar @pessoa* / *!amaldicoados* — Maldição 100% derrota",
                     "• *!darconquista* / *!tirarconquista @pessoa <id>* / *!resetconquistas [@pessoa|all]*",
                     "",
                     "🎲 *SORTEIOS & PAINEL WEB*",
@@ -4524,6 +4545,85 @@ async function iniciarBot() {
                     "• *!update* / *!reiniciar* / *!statusbot* / *!status* / *!logs* / *!atualizar* / *!backup [salvar|ultimo|limpar]*"
                 ].join("\n");
                 await enviarSeguro(destino, { text: menuTexto });
+                return;
+            }
+
+            if (cmd === '!amaldicoar' || cmd.startsWith('!amaldicoar ') || cmd === '!maldicao' || cmd.startsWith('!maldicao ')) {
+                const ctxM = extrairContextInfo(msg);
+                const rawAlvo = ctxM?.mentionedJid?.[0] || ctxM?.participant;
+                const partesM = texto.trim().split(/\s+/).slice(1);
+                const numMinStr = partesM.find(p => /^\d{1,5}$/.test(p));
+                const numTelStr = partesM.find(p => /^\d{10,15}$/.test(p));
+                const alvoId = rawAlvo
+                    ? await resolverJidReal(sock, chatId, rawAlvo).catch(() => rawAlvo)
+                    : (numTelStr ? `${numTelStr}@s.whatsapp.net` : '');
+
+                if (!alvoId) {
+                    await enviarSeguro(destino, { text: '🧿 Use: *!amaldicoar @usuario [minutos]* (ex: *!amaldicoar @fulano 30* ou sem minutos para durar até tirar).' });
+                    return;
+                }
+                const minutos = numMinStr ? Math.max(1, parseInt(numMinStr, 10)) : 0;
+                const seg = lerSeguranca();
+                if (!seg.amaldicoados) seg.amaldicoados = {};
+                const numLimpo = String(alvoId).split('@')[0].split(':')[0].replace(/\D/g, '');
+                const payload = {
+                    ate: minutos > 0 ? Date.now() + minutos * 60000 : 0,
+                    por: participanteId,
+                    em: Date.now()
+                };
+                seg.amaldicoados[alvoId] = payload;
+                if (numLimpo) seg.amaldicoados[numLimpo] = payload;
+                salvarSeguranca(seg);
+
+                const tempoTxt = minutos > 0 ? `por *${minutos} minuto(s)*` : '*por tempo indeterminado*';
+                await enviarSeguro(destino, {
+                    text: `🧿💀 *MALDIÇÃO APLICADA EM SILÊNCIO!*\n\n🎯 *Alvo:* @${alvoId.split('@')[0]}\n⏳ *Duração:* ${tempoTxt}\n🎰 _Vai perder 100% de qualquer jogo de aposta que tentar jogar!_`,
+                    mentions: [alvoId]
+                });
+                return;
+            }
+
+            if (cmd === '!desamaldicoar' || cmd.startsWith('!desamaldicoar ') || cmd === '!tirarmaldicao' || cmd.startsWith('!tirarmaldicao ')) {
+                const ctxM = extrairContextInfo(msg);
+                const rawAlvo = ctxM?.mentionedJid?.[0] || ctxM?.participant;
+                const numTelStr = texto.trim().split(/\s+/).slice(1).find(p => /^\d{10,15}$/.test(p));
+                const alvoId = rawAlvo
+                    ? await resolverJidReal(sock, chatId, rawAlvo).catch(() => rawAlvo)
+                    : (numTelStr ? `${numTelStr}@s.whatsapp.net` : '');
+                if (!alvoId) {
+                    await enviarSeguro(destino, { text: '✨ Use: *!desamaldicoar @usuario*' });
+                    return;
+                }
+                const seg = lerSeguranca();
+                if (seg.amaldicoados) {
+                    const numLimpo = String(alvoId).split('@')[0].split(':')[0].replace(/\D/g, '');
+                    delete seg.amaldicoados[alvoId];
+                    if (numLimpo) delete seg.amaldicoados[numLimpo];
+                    salvarSeguranca(seg);
+                }
+                await enviarSeguro(destino, {
+                    text: `✨🧿 *MALDIÇÃO REMOVIDA!* @${alvoId.split('@')[0]} voltou a ter sorte normal nos jogos.`,
+                    mentions: [alvoId]
+                });
+                return;
+            }
+
+            if (cmd === '!amaldicoados' || cmd === '!maldicoes') {
+                const seg = lerSeguranca();
+                const chaves = Object.keys(seg.amaldicoados || {}).filter(k => k.includes('@'));
+                if (chaves.length === 0) {
+                    await enviarSeguro(destino, { text: '🧿 Ninguém está amaldiçoado no momento.' });
+                    return;
+                }
+                const linhas = chaves.map(id => {
+                    const reg = seg.amaldicoados[id];
+                    const t = reg?.ate > 0 ? `(restam ${Math.max(1, Math.ceil((reg.ate - Date.now()) / 60000))} min)` : '(permanente)';
+                    return `• @${id.split('@')[0]} ${t}`;
+                });
+                await enviarSeguro(destino, {
+                    text: `🧿💀 *LISTA DE AMALDIÇOADOS:*\n\n${linhas.join('\n')}`,
+                    mentions: chaves
+                });
                 return;
             }
 
