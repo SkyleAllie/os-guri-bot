@@ -1,0 +1,12 @@
+[
+  { "nome": "!menu", "msg": "!menu", "tipo": "publico" },
+  { "nome": "!ranking", "msg": "!ranking", "tipo": "publico" },
+  { "nome": "!conquistas", "msg": "!conquistas", "tipo": "publico" },
+  { "nome": "!meuticket", "msg": "!meuticket", "tipo": "publico" },
+  { "nome": "!participantes", "msg": "!participantes", "tipo": "publico" },
+  { "nome": "Filtro Link Proibido", "msg": "entra aqui xvideos.com teste", "tipo": "filtro" },
+  { "nome": "Link Liberado (YouTube)", "msg": "veja isso https://youtube.com/watch?v=teste", "tipo": "filtro" },
+  { "nome": "Filtro NSFW", "msg": "conteúdo gore explícito", "tipo": "filtro" },
+  { "nome": "!statusbot", "msg": "!statusbot", "tipo": "admin" },
+  { "nome": "!ping", "msg": "!ping", "tipo": "admin" }
+]
