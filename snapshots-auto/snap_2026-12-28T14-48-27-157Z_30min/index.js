@@ -24,6 +24,7 @@ import { executarQc } from './qc.js';
 import { executarTribunal, processarComandoTribunal, processarPvTribunal } from './tribunal.js';
 
 import { executarQi } from './qi.js';
+import { iniciarBackupUltraAutomatico, criarSnapshotCompleto, listarSnapshots, restaurarSnapshot } from './backup-auto.js';
 import { registrarRotasPainel, processarComandoCustom } from './painel-api.js';
 
 
@@ -2029,6 +2030,7 @@ global.usuarioAmaldicoado = function(jid) {
     } catch (_) { return false; }
 };
 
+iniciarBackupUltraAutomatico();
 const app = express();
 app.use(express.json({ limit: '50mb' }));
 
