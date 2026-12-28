@@ -153,6 +153,7 @@ const CONFIG_MODOS = {
     infinito: { titulo: '♾️ MODO INFINITO (LORE)', gc: 15, msgs: 5, qtd: 9999, tempo: 120, conq: 'fnaf_infinito', infinito: true }
 };
 
+
 function obterPoolUnificadoFnaf() {
     const todas = [
         ...PERGUNTAS_FNAF.lore_classica,
@@ -163,12 +164,23 @@ function obterPoolUnificadoFnaf() {
     const unicas = [];
     const vistas = new Set();
     for (const item of todas) {
-        if (item && item.q && !vistas.has(item.q)) {
-            vistas.add(item.q);
+        if (!item || !item.q) continue;
+        const chave = item.q.trim().toLowerCase();
+        if (!vistas.has(chave)) {
+            vistas.add(chave);
             unicas.push(item);
         }
     }
     return unicas;
+}
+
+function embaralharArray(arr) {
+    const copia = [...arr];
+    for (let i = copia.length - 1; i > 0; i--) {
+        const j = crypto.randomInt(0, i + 1);
+        [copia[i], copia[j]] = [copia[j], copia[i]];
+    }
+    return copia;
 }
 
 function embaralharAlternativas(qObj) {
@@ -186,24 +198,19 @@ function embaralharAlternativas(qObj) {
 
 function sortearPerguntas(chatId, modo, qtd = 10) {
     const pool = obterPoolUnificadoFnaf();
-
     if (!historicoPerguntasFnaf.has(chatId)) historicoPerguntasFnaf.set(chatId, new Set());
     const usadas = historicoPerguntasFnaf.get(chatId);
 
-    let disponiveis = pool.filter(item => !usadas.has(item.q));
-    if (disponiveis.length < qtd) {
+    let disponiveis = pool.filter(item => !usadas.has(item.q.trim().toLowerCase()));
+    if (disponiveis.length === 0 || (modo !== 'infinito' && disponiveis.length < qtd)) {
         usadas.clear();
         disponiveis = [...pool];
     }
 
-    for (let i = disponiveis.length - 1; i > 0; i--) {
-        const j = crypto.randomInt(0, i + 1);
-        [disponiveis[i], disponiveis[j]] = [disponiveis[j], disponiveis[i]];
-    }
-
-    const qtdReal = modo === 'infinito' ? disponiveis.length : qtd;
-    const escolhidas = disponiveis.slice(0, qtdReal);
-    escolhidas.forEach(item => usadas.add(item.q));
+    const embaralhadas = embaralharArray(disponiveis);
+    const qtdReal = modo === 'infinito' ? embaralhadas.length : Math.min(qtd, embaralhadas.length);
+    const escolhidas = embaralhadas.slice(0, qtdReal);
+    escolhidas.forEach(item => usadas.add(item.q.trim().toLowerCase()));
     return escolhidas.map(embaralharAlternativas);
 }
 
