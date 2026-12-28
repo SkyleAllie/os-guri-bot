@@ -377,7 +377,9 @@ export const CONQUISTAS = [
     { id: 'fnaf_normal', nome: '🍕 Especialista da Fazbear', desc: 'Venceu o Quiz de FNAF no modo Normal' },
     { id: 'fnaf_dificil', nome: '🟣 Mestre da Lore (Afton)', desc: 'Venceu o Quiz de FNAF no modo Difícil' },
     { id: 'fnaf_maratona', nome: '👑 Sobrevivente da Noite 6', desc: 'Venceu a Maratona de 10 perguntas do Quiz de FNAF' },
-    { id: 'fnaf_infinito', nome: '♾️ Sobrevivente Infinito', desc: 'Venceu uma sessão do Modo Infinito do Quiz da Lore de FNAF' }
+    { id: 'fnaf_infinito', nome: '♾️ Sobrevivente Infinito', desc: 'Venceu uma sessão do Modo Infinito do Quiz da Lore de FNAF' },
+    { id: 'fnaf_inf_top3', nome: '🥉 Guarda da Noite Infinita', desc: 'Entrou no Top 3 do Ranking do FNAF Infinito' },
+    { id: 'fnaf_inf_top1', nome: '👑 Lenda da Fazbear (Top 1 Infinito)', desc: 'Assumiu o 1º lugar do Ranking do FNAF Infinito' }
 ];
 
 const RANKING_CORES_PADRAO = {

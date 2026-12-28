@@ -2,6 +2,35 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { lerEconomia, salvarEconomia, garantirUsuarioEco } from './economia.js';
 
+
+const ARQ_FNAF_RECORDES = './fnaf-recordes.json';
+function lerFnafRecordes() {
+    try {
+        if (!fs.existsSync(ARQ_FNAF_RECORDES)) return {};
+        const obj = JSON.parse(fs.readFileSync(ARQ_FNAF_RECORDES, 'utf8'));
+        return obj && typeof obj === 'object' ? obj : {};
+    } catch (_) { return {}; }
+}
+function salvarFnafRecordes(obj) {
+    try { fs.writeFileSync(ARQ_FNAF_RECORDES, JSON.stringify(obj, null, 2)); } catch (_) {}
+}
+function registrarRecordeFnafInfinito(jid, nome, pontosSessao) {
+    if (!jid || pontosSessao <= 0) return false;
+    const rec = lerFnafRecordes();
+    if (!rec[jid]) rec[jid] = { id: jid, nome: nome || 'Jogador', recorde: 0, totalAcertos: 0, partidas: 0 };
+    if (nome) rec[jid].nome = nome;
+    rec[jid].totalAcertos = (rec[jid].totalAcertos || 0) + pontosSessao;
+    rec[jid].partidas = (rec[jid].partidas || 0) + 1;
+    let bateu = false;
+    if (pontosSessao > (rec[jid].recorde || 0)) {
+        rec[jid].recorde = pontosSessao;
+        rec[jid].em = Date.now();
+        bateu = true;
+    }
+    salvarFnafRecordes(rec);
+    return bateu;
+}
+
 const ARQ_FNAF_EXTRAS = './fnaf-extras.json';
 function lerFnafExtras() {
     try {
@@ -211,6 +240,17 @@ async function finalizarQuizFnaf(chatId, deps, motivoTempo = false) {
         return;
     }
 
+    let avisoNovoRecorde = '';
+    if (p.cfg.infinito) {
+        for (const j of rankingJogadores) {
+            if (j.pontos > 0) {
+                const bateu = registrarRecordeFnafInfinito(j.id, j.nome, j.pontos);
+                if (bateu && j.id === rankingJogadores[0].id) {
+                    avisoNovoRecorde = `\n🔥 *NOVO RECORDE PESSOAL NO INFINITO:* *${j.pontos} acertos!* 🔥`;
+                }
+            }
+        }
+    }
     const vencedor = rankingJogadores[0];
     const db = lerEconomia();
     const premioGc = p.cfg.infinito ? Math.max(15, vencedor.pontos * p.cfg.gc) : p.cfg.gc;
@@ -231,10 +271,34 @@ async function finalizarQuizFnaf(chatId, deps, motivoTempo = false) {
 
     try {
         const c = deps.lerConquistas();
+        let salvouC = false;
         if (deps.darConquista(c, vencedor.id, p.cfg.conq)) {
-            deps.salvarConquistas(c, false);
+            salvouC = true;
             await deps.notificarNovasConquistas(chatId, vencedor.id, [p.cfg.conq]);
         }
+        if (p.cfg.infinito) {
+            const recAtual = lerFnafRecordes();
+            const top3Rec = Object.values(recAtual)
+                .filter(u => (u.recorde || 0) > 0)
+                .sort((a, b) => (b.recorde - a.recorde) || (b.totalAcertos - a.totalAcertos))
+                .slice(0, 3);
+            for (let idxR = 0; idxR < top3Rec.length; idxR++) {
+                const uTop = top3Rec[idxR];
+                const novasTop = [];
+                if (deps.darConquista(c, uTop.id, 'fnaf_inf_top3')) {
+                    novasTop.push('fnaf_inf_top3');
+                    salvouC = true;
+                }
+                if (idxR === 0 && deps.darConquista(c, uTop.id, 'fnaf_inf_top1')) {
+                    novasTop.push('fnaf_inf_top1');
+                    salvouC = true;
+                }
+                if (novasTop.length > 0) {
+                    await deps.notificarNovasConquistas(chatId, uTop.id, novasTop);
+                }
+            }
+        }
+        if (salvouC) deps.salvarConquistas(c, false);
     } catch (_) {}
 
     const linhasPlacar = rankingJogadores.map((j, i) => `${i === 0 ? '🥇' : (i === 1 ? '🥈' : (i === 2 ? '🥉' : '•'))} *${j.nome}* — *${j.pontos}* acerto(s)`).join('\n');
@@ -247,7 +311,7 @@ async function finalizarQuizFnaf(chatId, deps, motivoTempo = false) {
             linhasPlacar,
             '━━━━━━━━━━━━━━━━━━━━━━',
             `🎉 *Vencedor:* @${vencedor.id.split('@')[0]}`,
-            `🎁 *Prêmio:* *+${premioGc} GuriCoins* e *+${premioMsgs} mensagens* no ranking!`
+            `🎁 *Prêmio:* *+${premioGc} GuriCoins* e *+${premioMsgs} mensagens* no ranking!${avisoNovoRecorde}`
         ].join('\n'),
         mentions: [vencedor.id]
     });
@@ -325,19 +389,47 @@ export async function processarComandosFnaf(params) {
             return true;
         }
         p.aguardandoProxima = true;
-        await deps.enviarSeguro(chatId, { text: `${puloMsg}\n⏳ _Próxima pergunta em 3.5 segundos..._` });
+        await deps.enviarSeguro(chatId, { text: `${puloMsg}\n⏳ _Próxima pergunta em 6 segundos..._` });
         p.timerTransicao = setTimeout(async () => {
             const atual = partidasFnafAtivas.get(chatId);
             if (!atual) return;
             atual.aguardandoProxima = false;
             atual.respondidaAtual = false;
             await deps.enviarSeguro(chatId, { text: formatarPerguntaAtual(atual) }).catch(() => {});
-        }, 3500);
+        }, 6000);
         return true;
     }
 
     if (base === '!fnaf' || base === '!quizfnaf') {
         const arg = (partes[1] || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+
+        if (['top', 'ranking', 'recordes', 'recorde', 'placar'].includes(arg)) {
+            const rec = lerFnafRecordes();
+            const lista = Object.values(rec)
+                .filter(u => (u.recorde || 0) > 0)
+                .sort((a, b) => (b.recorde - a.recorde) || (b.totalAcertos - a.totalAcertos))
+                .slice(0, 10);
+            if (lista.length === 0) {
+                await deps.enviarSeguro(chatId, { text: '♾️🐻 Ainda ninguém registrou recorde no *!fnaf infinito*! Jogue uma partida para inaugurar o ranking!' });
+                return true;
+            }
+            const medalhas = ['🥇', '🥈', '🥉'];
+            const linhas = lista.map((u, i) => {
+                const pos = medalhas[i] || `*${i + 1}º*`;
+                return `${pos} *${u.nome}* — Recorde: *${u.recorde} acertos* _(Total: ${u.totalAcertos})_`;
+            });
+            await deps.enviarSeguro(chatId, {
+                text: [
+                    '♾️🏆 *RANKING DO FNAF INFINITO (TOP 10)* 🏆♾️',
+                    '━━━━━━━━━━━━━━━━━━━━━━',
+                    linhas.join('\n'),
+                    '━━━━━━━━━━━━━━━━━━━━━━',
+                    '👉 Jogue com *!fnaf infinito* e encerre com *!fnaf parar* para salvar seu recorde!'
+                ].join('\n')
+            });
+            return true;
+        }
 
         if (arg === 'parar' || arg === 'cancelar' || arg === 'fechar') {
             const p = partidasFnafAtivas.get(chatId);
@@ -472,7 +564,7 @@ export async function processarComandosFnaf(params) {
 
             p.aguardandoProxima = true;
             await deps.enviarSeguro(chatId, {
-                text: `${acertouMsg}\n⏳ _Próxima pergunta em 3.5 segundos..._`,
+                text: `${acertouMsg}\n⏳ _Próxima pergunta em 6 segundos..._`,
                 mentions: [participanteId]
             });
 
@@ -484,7 +576,7 @@ export async function processarComandosFnaf(params) {
                 await deps.enviarSeguro(chatId, {
                     text: formatarPerguntaAtual(atual)
                 }).catch(() => {});
-            }, 3500);
+            }, 6000);
             return true;
         } else {
             p.errosAtual.add(chaveTentativa);
