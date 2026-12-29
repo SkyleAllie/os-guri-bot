@@ -380,7 +380,19 @@ export const CONQUISTAS = [
     { id: 'fnaf_maratona', nome: '👑 Sobrevivente da Noite 6', desc: 'Venceu a Maratona de 10 perguntas do Quiz de FNAF' },
     { id: 'fnaf_infinito', nome: '♾️ Sobrevivente Infinito', desc: 'Venceu uma sessão do Modo Infinito do Quiz da Lore de FNAF' },
     { id: 'fnaf_inf_top3', nome: '🥉 Guarda da Noite Infinita', desc: 'Entrou no Top 3 do Ranking do FNAF Infinito' },
-    { id: 'fnaf_inf_top1', nome: '👑 Lenda da Fazbear (Top 1 Infinito)', desc: 'Assumiu o 1º lugar do Ranking do FNAF Infinito' }
+    { id: 'fnaf_inf_top1', nome: '👑 Lenda da Fazbear (Top 1 Infinito)', desc: 'Assumiu o 1º lugar do Ranking do FNAF Infinito' },
+    { id: 'fnaf_streak_20', nome: '🧠🟣 Teórico do Core', desc: 'Acertou 20 perguntas seguidas sem errar no !fnaf infinito' },
+    { id: 'fnaf_10_vitorias', nome: '📼👻 Sobrevivente das 6 AM', desc: 'Venceu 10 partidas do Quiz de FNAF' },
+    { id: 'fnaf_100_acertos', nome: '🍕🔪 Colecionador de Remnant', desc: 'Alcançou 100 acertos acumulados no !fnaf top' },
+    { id: 'cassino_falido', nome: '💀💸 Falido Oficial', desc: 'Zerou a carteira e o banco apostando no cassino' },
+    { id: 'agiota_vip', nome: '🦈🏦 Cliente VIP do Agiota', desc: 'Quitou um empréstimo com o Agiota' },
+    { id: 'rinha_5_seguidas', nome: '🐓👑 Galo de Briga Imbatível', desc: 'Venceu 5 rinhas seguidas no !rinha' },
+    { id: 'sniper_patos', nome: '🦆🔫 Sniper de Patos', desc: 'Capturou 3 patos no mesmo dia' },
+    { id: 'pix_generoso', nome: '🎁🤝 Mão Aberta', desc: 'Fez um !pix de 500 GC ou mais para outro membro' },
+    { id: 'secreta_its_me', nome: '👁️🖤 IT\'S ME', desc: '??? (Mistério absoluto da Fazbear)', secreta: true, ultraSecreta: true },
+    { id: 'secreta_1987', nome: '🐻📞 A Mordida de 87', desc: '??? (Mistério absoluto da Fazbear)', secreta: true, ultraSecreta: true },
+    { id: 'secreta_plinko_8x', nome: '🔮🍀 Mão Santa do Plinko', desc: '??? (Mistério absoluto do Cassino)', secreta: true, ultraSecreta: true },
+    { id: 'secreta_crash_101', nome: '🚀💥 Explodiu na Cara', desc: '??? (Mistério absoluto do Cassino)', secreta: true, ultraSecreta: true }
 ];
 
 const RANKING_CORES_PADRAO = {
@@ -1977,7 +1989,7 @@ function monitorarCloudflaredAuto() {
         const logPath = path.join(process.cwd(), 'cloudflared.log');
         if (!fs.existsSync(logPath)) return;
         const conteudo = fs.readFileSync(logPath, 'utf8');
-        const matches = conteudo.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/g);
+        const matches = conteudo.match(/https:\/\/[a-z0-9.-]+\.(?:trycloudflare\.com|lhr\.life|localhost\.run)/g);
         const urlAtual = matches && matches.length > 0 ? matches[matches.length - 1] : '';
         if (urlAtual && urlAtual !== _ultimaUrlCf) {
             _ultimaUrlCf = urlAtual;
@@ -2031,6 +2043,22 @@ global.usuarioAmaldicoado = function(jid) {
 };
 
 iniciarBackupUltraAutomatico();
+
+global.concederConquistaExterna = async function(chatId, userId, conqId) {
+    try {
+        if (!userId || !conqId) return false;
+        const c = lerConquistas();
+        if (darConquista(c, userId, conqId)) {
+            salvarConquistas(c, true);
+            if (chatId && sockGlobal) {
+                await notificarNovasConquistas(chatId, userId, [conqId]);
+            }
+            return true;
+        }
+    } catch (_) {}
+    return false;
+};
+
 const app = express();
 app.use(express.json({ limit: '50mb' }));
 
@@ -2921,6 +2949,18 @@ async function iniciarBot() {
             ? (msg.key.participantAlt || msg.key.participant)
             : (msg.key.remoteJidAlt || chatId);
         const nomeContato = msg.pushName || 'Participante';
+        if (ehGrupo && participanteId && texto) {
+            const _txtSecFn = texto.trim().toUpperCase().replace(/[’‘]/g, "'");
+            if (_txtSecFn === "IT'S ME" || _txtSecFn === "ITS ME" || _txtSecFn === "1987") {
+                try {
+                    const _ativasFn = obterPartidasFnafAtivas();
+                    if (_ativasFn.some(p => p.chatId === chatId)) {
+                        const _idSecFn = _txtSecFn === "1987" ? 'secreta_1987' : 'secreta_its_me';
+                        global.concederConquistaExterna(chatId, participanteId, _idSecFn).catch(() => {});
+                    }
+                } catch (_) {}
+            }
+        }
         /* BLOQUEIO_APOSTAS_REHAB */
         if (participanteId && texto.trim().startsWith('!')) {
             try {
@@ -3639,7 +3679,7 @@ async function iniciarBot() {
                     if (k.secreta && !jaDesbloqueadas.includes(k.id)) {
                         return `${i + 1}. 🔒 *???* — _Conquista secreta_`;
                     }
-                    return `${i + 1}. ${k.nome} — ${k.desc}${k.secreta ? ' _(secreta)_' : ''}`;
+                    return `${i + 1}. ${k.nome} — ${k.ultraSecreta ? '🔒 _Segredo permanente (não revelado)_' : k.desc}${k.secreta ? ' _(secreta)_' : ''}`;
                 }).join('\n');
                 await enviarSeguro(chatId, { text: `🏆 *CONQUISTAS DISPONÍVEIS* (${CONQUISTAS.filter(k => !k.desativada).length})\n\n${linhas}\n\n_Use !conquistas para ver as suas._` });
                 return;
@@ -5432,6 +5472,55 @@ async function iniciarBot() {
                     registrarLog('ERRO', `Falha ao gerar imagem do ranking teste: ${e.message}`);
                     await enviarSeguro(destino, { text: `⚠️ Falha ao gerar imagem: ${e.message}` });
                 }
+                return;
+            }
+
+            if (cmd === '!dariza' || cmd.startsWith('!dariza ')) {
+                const ctxIz = extrairContextInfo(msg);
+                const rawIz = ctxIz?.mentionedJid?.[0] || ctxIz?.participant;
+                if (!rawIz) {
+                    await enviarSeguro(destino, { text: '👑🐻 Use: *!dariza @Iza* (ou responda uma mensagem dela) para entregar a conquista exclusiva *Sobrevivente do Modo 50/20 (681)*!' });
+                    return;
+                }
+                const alvoIz = await resolverJidReal(sock, chatId, rawIz).catch(() => rawIz);
+                const cIz = lerConquistas();
+                darConquista(cIz, alvoIz, 'iza_681_lenda');
+                darConquista(cIz, alvoIz, 'fnaf_infinito');
+                darConquista(cIz, alvoIz, 'fnaf_inf_top3');
+                darConquista(cIz, alvoIz, 'fnaf_inf_top1');
+                darConquista(cIz, alvoIz, 'fnaf_100_acertos');
+                salvarConquistas(cIz, true);
+
+                try {
+                    const recFile = './fnaf-recordes.json';
+                    const recObj = fs.existsSync(recFile) ? JSON.parse(fs.readFileSync(recFile, 'utf8')) : {};
+                    recObj[alvoIz] = {
+                        id: alvoIz,
+                        nome: 'Iza (Sobrevivente 50/20)',
+                        recorde: 681,
+                        totalAcertos: Math.max(681, Number(recObj[alvoIz]?.totalAcertos || 0)),
+                        partidas: Math.max(1, Number(recObj[alvoIz]?.partidas || 0)),
+                        vitorias: Math.max(1, Number(recObj[alvoIz]?.vitorias || 0)),
+                        em: Date.now()
+                    };
+                    fs.writeFileSync(recFile, JSON.stringify(recObj, null, 2));
+                } catch (_) {}
+
+                await enviarSeguro(chatId, {
+                    text: [
+                        '👑🐻🚨 *CONQUISTA MÍTICA ÚNICA DESBLOQUEADA!* 🚨🐻👑',
+                        '━━━━━━━━━━━━━━━━━━━━━━',
+                        `🏆 *Portadora:* @${alvoIz.split('@')[0]}`,
+                        '🎖️ *Conquista:* *Sobrevivente do Modo 50/20 (681)*',
+                        '📼 *Feito Histórico:* *681 perguntas sobrevividas no Modo Infinito*',
+                        '',
+                        '✨ *PASSIVAS MÍTICAS ATIVADAS PARA SEMPRE:*',
+                        '• 💬 *2x Mensagens* permanentes no Ranking!',
+                        '• 🪙 *2x GuriCoins* permanentes!',
+                        '• 👑🐻 *Título Dourado Exclusivo* no *!perfil*!'
+                    ].join('\n'),
+                    mentions: [alvoIz]
+                });
                 return;
             }
 

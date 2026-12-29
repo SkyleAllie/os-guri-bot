@@ -191,6 +191,19 @@ function embaralharArray(arr) {
     return copia;
 }
 
+function embaralharAlternativas(qObj) {
+    const pares = qObj.opts.map((texto, idx) => ({ texto, correta: idx === qObj.ans }));
+    for (let i = pares.length - 1; i > 0; i--) {
+        const j = crypto.randomInt(0, i + 1);
+        [pares[i], pares[j]] = [pares[j], pares[i]];
+    }
+    return {
+        q: qObj.q,
+        opts: pares.map(p => p.texto),
+        ans: pares.findIndex(p => p.correta)
+    };
+}
+
 function sortearPerguntas(chatId, modo, qtd = 10) {
     const pools = obterPoolsPorNivelFnaf();
     const pool = ['facil', 'normal', 'dificil'].includes(modo) ? pools[modo] : pools.todos;
@@ -301,6 +314,18 @@ async function finalizarQuizFnaf(chatId, deps, motivoTempo = false) {
                     await deps.notificarNovasConquistas(chatId, uTop.id, novasTop);
                 }
             }
+        }
+        const recVenc = lerFnafRecordes();
+        if (!recVenc[vencedor.id]) recVenc[vencedor.id] = { id: vencedor.id, nome: vencedor.nome, recorde: 0, totalAcertos: 0, partidas: 0, vitorias: 0 };
+        recVenc[vencedor.id].vitorias = (recVenc[vencedor.id].vitorias || 0) + 1;
+        salvarFnafRecordes(recVenc);
+        if (recVenc[vencedor.id].vitorias >= 10 && deps.darConquista(c, vencedor.id, 'fnaf_10_vitorias')) {
+            salvouC = true;
+            await deps.notificarNovasConquistas(chatId, vencedor.id, ['fnaf_10_vitorias']);
+        }
+        if ((recVenc[vencedor.id].totalAcertos || 0) >= 100 && deps.darConquista(c, vencedor.id, 'fnaf_100_acertos')) {
+            salvouC = true;
+            await deps.notificarNovasConquistas(chatId, vencedor.id, ['fnaf_100_acertos']);
         }
         if (salvouC) deps.salvarConquistas(c, false);
     } catch (_) {}
@@ -459,18 +484,21 @@ export async function processarComandosFnaf(params) {
 
         const modoFinal = arg === 'endless' ? 'infinito' : arg;
         if (!['facil', 'normal', 'dificil', 'maratona', 'infinito'].includes(modoFinal)) {
+            const pNiveis = obterPoolsPorNivelFnaf();
             await deps.enviarSeguro(chatId, {
                 text: [
-                    `🐻📖 *QUIZ DA LORE DE FNAF (${obterPoolUnificadoFnaf().length} PERGUNTAS!)* 🍕`,
+                    `🐻📖 *QUIZ DA LORE DE FNAF (${pNiveis.todos.length} PERGUNTAS!)* 🍕`,
                     '━━━━━━━━━━━━━━━━━━━━━━',
-                    '• 100% focado na **história, livros, teorias e segredos da lore**!',
-                    '• Multiplayer livre (*!a*, *!b*, *!c*, *!d*) • Delay de 3.5s • Sem repetição!',
+                    `🟢 *Fácil:* ${pNiveis.facil.length} • 🟡 *Normal:* ${pNiveis.normal.length} • 🔴 *Difícil:* ${pNiveis.dificil.length}`,
+                    '• Multiplayer livre (*!a*, *!b*, *!c*, *!d*) • Delay de 6s • Sem repetição!',
                     '',
                     '🎮 *Escolha o modo para começar:*',
-                    '• *!fnaf facil* 🟢 — 10 perguntas • *+50 GC* + *+20 msgs*',
-                    '• *!fnaf normal* 🟡 — 10 perguntas • *+100 GC* + *+40 msgs*',
-                    '• *!fnaf dificil* 🔴 — 10 perguntas • *+220 GC* + *+70 msgs*',
-                    '• *!fnaf maratona* 👑 — 15 perguntas • *+300 GC* + *+90 msgs*\n• *!fnaf infinito* ♾️ — Sem fim até *!fnaf parar* (*+15 GC* + *+5 msgs* por acerto!)'
+                    '• *!fnaf facil* 🟢 — 10 perguntas • *+25 GC* + *+15 msgs*',
+                    '• *!fnaf normal* 🟡 — 10 perguntas • *+50 GC* + *+25 msgs*',
+                    '• *!fnaf dificil* 🔴 — 10 perguntas • *+100 GC* + *+45 msgs*',
+                    '• *!fnaf maratona* 👑 — 15 perguntas mistas • *+140 GC* + *+60 msgs*',
+                    '• *!fnaf infinito* ♾️ — Sem fim até *!fnaf parar* (*+8 GC* + *+3 msgs*/acerto, máx *200 GC*)',
+                    '• *!fnaf top* 🏆 — Ranking dos maiores recordes do Modo Infinito'
                 ].join('\n')
             });
             return true;
@@ -545,6 +573,11 @@ export async function processarComandosFnaf(params) {
             if (!p.placar[participanteId]) p.placar[participanteId] = { id: participanteId, nome: nomeContato, pontos: 0 };
             p.placar[participanteId].nome = nomeContato || p.placar[participanteId].nome;
             p.placar[participanteId].pontos += 1;
+            p.streakAtual = (p.streakAtualUser === participanteId) ? (p.streakAtual || 0) + 1 : 1;
+            p.streakAtualUser = participanteId;
+            if (p.cfg.infinito && p.streakAtual >= 20 && typeof global.concederConquistaExterna === 'function') {
+                global.concederConquistaExterna(chatId, participanteId, 'fnaf_streak_20').catch(() => {});
+            }
 
             const acertouMsg = `✅ *CERTO!* @${participanteId.split('@')[0]} acertou (*${letras[idxResp]}) ${qAtual.opts[idxResp]}*)! (+1 ponto)`;
 
