@@ -7,6 +7,11 @@ const LIMITES_APOSTAS_INDIVIDUAIS = {
     rinha: 2500, galo: 2500,
     pvp: 5000
 };
+function calcularHouseEdge(aposta, multAlvo = 2) {
+    const fatorValor = Math.min(0.20, (Math.max(0, aposta) / 2500) * 0.20);
+    const fatorMult = Math.min(0.18, Math.max(0, (multAlvo - 1.5) * 0.025));
+    return Math.min(0.38, 0.06 + fatorValor + fatorMult);
+}
 const mesasBlackjackGrupo = new Map(); // chave: chatId -> objeto da mesa multiplayer/solo
 const desafiosPvp = new Map();         // chave: chatId_desafiadoId
 const duelosPptAtivos = new Map();     // chave: jidJogador -> dueloObj

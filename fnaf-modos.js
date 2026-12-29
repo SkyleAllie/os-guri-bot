@@ -226,6 +226,7 @@ function darRecompensaFnaf(chatId, jid, nome, coins, msgs, conqIds = [], deps) {
     } catch (_) {}
 }
 
+export function temJogoExtraFnafAtivo(chatId) { return jogosExtrasAtivos.get(chatId)?.tipo || ""; }
 export function obterModosExtrasFnafAtivos() {
     const arr = [];
     for (const [chatId, j] of jogosExtrasAtivos.entries()) {
