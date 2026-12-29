@@ -1,6 +1,7 @@
 import fs from 'fs';
 import crypto from 'crypto';
 import { lerEconomia, salvarEconomia, garantirUsuarioEco } from './economia.js';
+import { processarModosExtrasFnaf, obterModosExtrasFnafAtivos } from './fnaf-modos.js';
 
 
 const ARQ_FNAF_RECORDES = './fnaf-recordes.json';
@@ -361,6 +362,7 @@ export function obterPartidasFnafAtivas() {
 export async function processarComandosFnaf(params) {
     const { textoOriginal, chatId, participanteId, nomeContato, ehGrupo, autorizado, deps } = params;
     if (!ehGrupo) return false;
+    if (await processarModosExtrasFnaf(params)) return true;
 
     const partes = textoOriginal.trim().split(/\s+/);
     const base = partes[0].toLowerCase();

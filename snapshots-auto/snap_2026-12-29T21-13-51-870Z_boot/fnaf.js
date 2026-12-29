@@ -1,6 +1,7 @@
 import fs from 'fs';
 import crypto from 'crypto';
 import { lerEconomia, salvarEconomia, garantirUsuarioEco } from './economia.js';
+import { processarModosExtrasFnaf, obterModosExtrasFnafAtivos } from './fnaf-modos.js';
 
 
 const ARQ_FNAF_RECORDES = './fnaf-recordes.json';
@@ -361,6 +362,7 @@ export function obterPartidasFnafAtivas() {
 export async function processarComandosFnaf(params) {
     const { textoOriginal, chatId, participanteId, nomeContato, ehGrupo, autorizado, deps } = params;
     if (!ehGrupo) return false;
+    if (await processarModosExtrasFnaf(params)) return true;
 
     const partes = textoOriginal.trim().split(/\s+/);
     const base = partes[0].toLowerCase();
@@ -498,7 +500,14 @@ export async function processarComandosFnaf(params) {
                     '• *!fnaf dificil* 🔴 — 10 perguntas • *+100 GC* + *+45 msgs*',
                     '• *!fnaf maratona* 👑 — 15 perguntas mistas • *+140 GC* + *+60 msgs*',
                     '• *!fnaf infinito* ♾️ — Sem fim até *!fnaf parar* (*+8 GC* + *+3 msgs*/acerto, máx *200 GC*)',
-                    '• *!fnaf top* 🏆 — Ranking dos maiores recordes do Modo Infinito'
+                    '• *!fnaf top* 🏆 — Ranking dos maiores recordes do Modo Infinito',
+                    '',
+                    '🕹️ *MODOS ESPECIAIS (NÃO-QUIZ):*',
+                    '• *!fnaf salvage* 🔧 _(Solo — 1 jogador)_ — Salvamento no Beco de FNAF 6 (dobra prêmio ou jumpscare)',
+                    '• *!fnaf enigma* 🧩 _(Livre — todo o grupo)_ — Pistas progressivas (*!palpite <nome>*)',
+                    '• *!fnaf caixa* 🎵 _(Coletivo — grupo todo)_ — Caixa de Música da Puppet (*!corda*) até 6 AM',
+                    '• *!fnaf ucn @pessoa [aposta]* ⚔️ _(2 jogadores — 1v1)_ — Duelo Modo 50/20 de reflexos',
+                    '• *!fnaf impostor* 🕵️ _(3 a 10 jogadores)_ — Quem é The Mimic? (*!entrarfnaf*)'
                 ].join('\n')
             });
             return true;
