@@ -221,6 +221,19 @@ export function lerEconomia() {
 }
 
 export function salvarEconomia(db) {
+    // Checa se alguém assumiu o 1º lugar dos mais ricos (Elon Mosca)
+    try {
+        const listaRicos = Object.values(db.usuarios || {})
+            .filter(u => u && u.id)
+            .map(u => ({ id: u.id, pat: (u.coins || 0) + (u.banco || 0) }))
+            .filter(u => u.pat > 0)
+            .sort((a, b) => b.pat - a.pat);
+        const liderEco = listaRicos[0];
+        if (liderEco && typeof global.concederConquistaExterna === 'function') {
+            global.concederConquistaExterna('', liderEco.id, 'elon_mosca').catch(() => {});
+        }
+    } catch (_) {}
+
     try {
         const tmp = ARQ_ECONOMIA + '.tmp';
         fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
@@ -873,7 +886,11 @@ export async function processarComandosEconomia({
         const alvo = garantirUsuarioEco(db, alvoId, 'Membro');
         eu.coins -= valor;
         alvo.coins += valor;
+        eu.maiorPix = Math.max(Number(eu.maiorPix || 0), valor);
         salvarEconomia(db);
+        if (valor >= 500 && typeof global.concederConquistaExterna === 'function') {
+            global.concederConquistaExterna(chatId, participanteId, 'pix_generoso').catch(() => {});
+        }
 
         await enviarSeguro(chatId, {
             text: `💸 *PIX REALIZADO COM SUCESSO!* 🪙\n\n📤 *De:* @${participanteId.split('@')[0]}\n📥 *Para:* @${alvoId.split('@')[0]}\n💰 *Valor:* *${valor} GuriCoins*\n🏦 *Seu novo saldo:* *${eu.coins} GC*`,
