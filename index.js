@@ -2949,6 +2949,18 @@ async function iniciarBot() {
             ? (msg.key.participantAlt || msg.key.participant)
             : (msg.key.remoteJidAlt || chatId);
         const nomeContato = msg.pushName || 'Participante';
+        if (ehGrupo && participanteId && texto) {
+            const _txtSecFn = texto.trim().toUpperCase().replace(/[’‘]/g, "'");
+            if (_txtSecFn === "IT'S ME" || _txtSecFn === "ITS ME" || _txtSecFn === "1987") {
+                try {
+                    const _ativasFn = obterPartidasFnafAtivas();
+                    if (_ativasFn.some(p => p.chatId === chatId)) {
+                        const _idSecFn = _txtSecFn === "1987" ? 'secreta_1987' : 'secreta_its_me';
+                        global.concederConquistaExterna(chatId, participanteId, _idSecFn).catch(() => {});
+                    }
+                } catch (_) {}
+            }
+        }
         /* BLOQUEIO_APOSTAS_REHAB */
         if (participanteId && texto.trim().startsWith('!')) {
             try {
