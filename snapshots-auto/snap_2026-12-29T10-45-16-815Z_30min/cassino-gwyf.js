@@ -355,6 +355,7 @@ export async function processarComandosGwyf({
             const riscoCrashPasso = houseEdgeGwyf(ativo.aposta, proxMult) * 0.55;
             if (proxMult >= ativo.pontoExplosao || Math.random() < riscoCrashPasso) {
                 if (proxMult < ativo.pontoExplosao) ativo.pontoExplosao = proxMult;
+                if (proxMult <= 1.06 && typeof global.concederConquistaExterna === 'function') global.concederConquistaExterna(chatId, ativo.participanteId, 'secreta_crash_101').catch(() => {});
                 jogosCrashAtivos.delete(chaveUser);
                 clearInterval(ativo.timer);
                 await enviarSeguro(chatId, {
@@ -621,6 +622,8 @@ export async function processarComandosGwyf({
         eu.coins += retorno + gabs;
         if (lucro + gabs > 0) eu.totalGanho = (eu.totalGanho || 0) + lucro + gabs;
         salvarEconomia(db);
+        if (mult >= 8.0 && typeof global.concederConquistaExterna === 'function') global.concederConquistaExterna(chatId, participanteId, 'secreta_plinko_8x').catch(() => {});
+        if (eu.coins <= 0 && (eu.banco || 0) <= 0 && typeof global.concederConquistaExterna === 'function') global.concederConquistaExterna(chatId, participanteId, 'cassino_falido').catch(() => {});
         await enviarSeguro(chatId, {
             text: `🔮 *PLINKO:* ${caminho.join(' ')} → Canaleta *${mult}x*!\n💰 ${tag} recebeu *${retorno + gabs} GC*! (Saldo: *${eu.coins} GC*)`,
             mentions: [participanteId]
