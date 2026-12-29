@@ -380,7 +380,19 @@ export const CONQUISTAS = [
     { id: 'fnaf_maratona', nome: '👑 Sobrevivente da Noite 6', desc: 'Venceu a Maratona de 10 perguntas do Quiz de FNAF' },
     { id: 'fnaf_infinito', nome: '♾️ Sobrevivente Infinito', desc: 'Venceu uma sessão do Modo Infinito do Quiz da Lore de FNAF' },
     { id: 'fnaf_inf_top3', nome: '🥉 Guarda da Noite Infinita', desc: 'Entrou no Top 3 do Ranking do FNAF Infinito' },
-    { id: 'fnaf_inf_top1', nome: '👑 Lenda da Fazbear (Top 1 Infinito)', desc: 'Assumiu o 1º lugar do Ranking do FNAF Infinito' }
+    { id: 'fnaf_inf_top1', nome: '👑 Lenda da Fazbear (Top 1 Infinito)', desc: 'Assumiu o 1º lugar do Ranking do FNAF Infinito' },
+    { id: 'fnaf_streak_20', nome: '🧠🟣 Teórico do Core', desc: 'Acertou 20 perguntas seguidas sem errar no !fnaf infinito' },
+    { id: 'fnaf_10_vitorias', nome: '📼👻 Sobrevivente das 6 AM', desc: 'Venceu 10 partidas do Quiz de FNAF' },
+    { id: 'fnaf_100_acertos', nome: '🍕🔪 Colecionador de Remnant', desc: 'Alcançou 100 acertos acumulados no !fnaf top' },
+    { id: 'cassino_falido', nome: '💀💸 Falido Oficial', desc: 'Zerou a carteira e o banco apostando no cassino' },
+    { id: 'agiota_vip', nome: '🦈🏦 Cliente VIP do Agiota', desc: 'Quitou um empréstimo com o Agiota' },
+    { id: 'rinha_5_seguidas', nome: '🐓👑 Galo de Briga Imbatível', desc: 'Venceu 5 rinhas seguidas no !rinha' },
+    { id: 'sniper_patos', nome: '🦆🔫 Sniper de Patos', desc: 'Capturou 3 patos no mesmo dia' },
+    { id: 'pix_generoso', nome: '🎁🤝 Mão Aberta', desc: 'Fez um !pix de 500 GC ou mais para outro membro' },
+    { id: 'secreta_its_me', nome: '👁️🖤 IT\'S ME', desc: '??? (Mistério absoluto da Fazbear)', secreta: true, ultraSecreta: true },
+    { id: 'secreta_1987', nome: '🐻📞 A Mordida de 87', desc: '??? (Mistério absoluto da Fazbear)', secreta: true, ultraSecreta: true },
+    { id: 'secreta_plinko_8x', nome: '🔮🍀 Mão Santa do Plinko', desc: '??? (Mistério absoluto do Cassino)', secreta: true, ultraSecreta: true },
+    { id: 'secreta_crash_101', nome: '🚀💥 Explodiu na Cara', desc: '??? (Mistério absoluto do Cassino)', secreta: true, ultraSecreta: true }
 ];
 
 const RANKING_CORES_PADRAO = {
@@ -1977,7 +1989,7 @@ function monitorarCloudflaredAuto() {
         const logPath = path.join(process.cwd(), 'cloudflared.log');
         if (!fs.existsSync(logPath)) return;
         const conteudo = fs.readFileSync(logPath, 'utf8');
-        const matches = conteudo.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/g);
+        const matches = conteudo.match(/https:\/\/[a-z0-9.-]+\.(?:trycloudflare\.com|lhr\.life|localhost\.run)/g);
         const urlAtual = matches && matches.length > 0 ? matches[matches.length - 1] : '';
         if (urlAtual && urlAtual !== _ultimaUrlCf) {
             _ultimaUrlCf = urlAtual;
@@ -2031,6 +2043,22 @@ global.usuarioAmaldicoado = function(jid) {
 };
 
 iniciarBackupUltraAutomatico();
+
+global.concederConquistaExterna = async function(chatId, userId, conqId) {
+    try {
+        if (!userId || !conqId) return false;
+        const c = lerConquistas();
+        if (darConquista(c, userId, conqId)) {
+            salvarConquistas(c, true);
+            if (chatId && sockGlobal) {
+                await notificarNovasConquistas(chatId, userId, [conqId]);
+            }
+            return true;
+        }
+    } catch (_) {}
+    return false;
+};
+
 const app = express();
 app.use(express.json({ limit: '50mb' }));
 
@@ -3639,7 +3667,7 @@ async function iniciarBot() {
                     if (k.secreta && !jaDesbloqueadas.includes(k.id)) {
                         return `${i + 1}. 🔒 *???* — _Conquista secreta_`;
                     }
-                    return `${i + 1}. ${k.nome} — ${k.desc}${k.secreta ? ' _(secreta)_' : ''}`;
+                    return `${i + 1}. ${k.nome} — ${k.ultraSecreta ? '🔒 _Segredo permanente (não revelado)_' : k.desc}${k.secreta ? ' _(secreta)_' : ''}`;
                 }).join('\n');
                 await enviarSeguro(chatId, { text: `🏆 *CONQUISTAS DISPONÍVEIS* (${CONQUISTAS.filter(k => !k.desativada).length})\n\n${linhas}\n\n_Use !conquistas para ver as suas._` });
                 return;
