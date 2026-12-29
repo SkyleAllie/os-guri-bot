@@ -5475,6 +5475,55 @@ async function iniciarBot() {
                 return;
             }
 
+            if (cmd === '!dariza' || cmd.startsWith('!dariza ')) {
+                const ctxIz = extrairContextInfo(msg);
+                const rawIz = ctxIz?.mentionedJid?.[0] || ctxIz?.participant;
+                if (!rawIz) {
+                    await enviarSeguro(destino, { text: '👑🐻 Use: *!dariza @Iza* (ou responda uma mensagem dela) para entregar a conquista exclusiva *Sobrevivente do Modo 50/20 (681)*!' });
+                    return;
+                }
+                const alvoIz = await resolverJidReal(sock, chatId, rawIz).catch(() => rawIz);
+                const cIz = lerConquistas();
+                darConquista(cIz, alvoIz, 'iza_681_lenda');
+                darConquista(cIz, alvoIz, 'fnaf_infinito');
+                darConquista(cIz, alvoIz, 'fnaf_inf_top3');
+                darConquista(cIz, alvoIz, 'fnaf_inf_top1');
+                darConquista(cIz, alvoIz, 'fnaf_100_acertos');
+                salvarConquistas(cIz, true);
+
+                try {
+                    const recFile = './fnaf-recordes.json';
+                    const recObj = fs.existsSync(recFile) ? JSON.parse(fs.readFileSync(recFile, 'utf8')) : {};
+                    recObj[alvoIz] = {
+                        id: alvoIz,
+                        nome: 'Iza (Sobrevivente 50/20)',
+                        recorde: 681,
+                        totalAcertos: Math.max(681, Number(recObj[alvoIz]?.totalAcertos || 0)),
+                        partidas: Math.max(1, Number(recObj[alvoIz]?.partidas || 0)),
+                        vitorias: Math.max(1, Number(recObj[alvoIz]?.vitorias || 0)),
+                        em: Date.now()
+                    };
+                    fs.writeFileSync(recFile, JSON.stringify(recObj, null, 2));
+                } catch (_) {}
+
+                await enviarSeguro(chatId, {
+                    text: [
+                        '👑🐻🚨 *CONQUISTA MÍTICA ÚNICA DESBLOQUEADA!* 🚨🐻👑',
+                        '━━━━━━━━━━━━━━━━━━━━━━',
+                        `🏆 *Portadora:* @${alvoIz.split('@')[0]}`,
+                        '🎖️ *Conquista:* *Sobrevivente do Modo 50/20 (681)*',
+                        '📼 *Feito Histórico:* *681 perguntas sobrevividas no Modo Infinito*',
+                        '',
+                        '✨ *PASSIVAS MÍTICAS ATIVADAS PARA SEMPRE:*',
+                        '• 💬 *2x Mensagens* permanentes no Ranking!',
+                        '• 🪙 *2x GuriCoins* permanentes!',
+                        '• 👑🐻 *Título Dourado Exclusivo* no *!perfil*!'
+                    ].join('\n'),
+                    mentions: [alvoIz]
+                });
+                return;
+            }
+
             if (cmd === '!tirarconquista' || cmd.startsWith('!tirarconquista ') || cmd === '!removerconquista' || cmd.startsWith('!removerconquista ')) {
                 const ctxTc = extrairContextInfo(msg);
                 const rawAlvoTc = ctxTc?.mentionedJid?.[0] || ctxTc?.participant;
