@@ -15,6 +15,7 @@ import { executarPerfil, gerarCardPerfil } from './perfil.js';
 import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, obterCustomizacaoPerfilEco, lerEconomia, salvarEconomia, garantirUsuarioEco, processarComandosEconomia, tickCobrancaAgiota } from './economia.js';
 import { processarComandosApostas, processarJogadaPptPrivado, obterPartidasAtivas, reembolsarPartidasAtivas, jogadorEstaNoBlackjack } from './apostas.js';
 import { processarComandosFnaf, obterPartidasFnafAtivas } from './fnaf.js';
+import { processarModosV2Fnaf } from './fnaf-extra2.js';
 import { processarComandosGwyf, obterPartidasGwyfAtivas, reembolsarPartidasGwyfAtivas, jogadorEstaNoGwyf } from './cassino-gwyf.js';
 import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, registrarMensagemPatoMetaSecreta, forcarSpawnPato, forcarSpawnPatoLendario, iniciarChuvaDePatos, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
@@ -382,6 +383,19 @@ export const CONQUISTAS = [
     { id: 'fnaf_streak_20', nome: '🧠🟣 Teórico do Core', desc: 'Acertou 20 perguntas seguidas sem errar no !fnaf infinito' },
     { id: 'fnaf_10_vitorias', nome: '📼👻 Sobrevivente das 6 AM', desc: 'Venceu 10 partidas do Quiz de FNAF' },
     { id: 'fnaf_100_acertos', nome: '🍕🔪 Colecionador de Remnant', desc: 'Alcançou 100 acertos acumulados no !fnaf top' },
+    { id: 'fnaf_salvage_win', nome: '🔧🤖 Técnico do Beco', desc: 'Concluiu um Salvamento no Beco em !fnaf salvage' },
+    { id: 'fnaf_salvage_perfeito', nome: '💼🔥 Salvamento Perfeito (5/5)', desc: 'Sobreviveu às 5 fitas seguidas no !fnaf salvage' },
+    { id: 'fnaf_enigma_mestre', nome: '🧩🔍 Detetive da Lore', desc: 'Acertou um desafio no !fnaf enigma' },
+    { id: 'fnaf_caixa_6am', nome: '🎵🎁 Guardião da Puppet', desc: 'Chegou às 6 AM mantendo a corda em !fnaf caixa' },
+    { id: 'fnaf_ucn_duelista', nome: '⚔️🐻 Campeão 50/20 (UCN)', desc: 'Venceu um duelo 1v1 no !fnaf ucn' },
+    { id: 'fnaf_detetive_mimic', nome: '🕵️✅ Caçador do Mimic', desc: 'Desmascarou o impostor em !fnaf impostor' },
+    { id: 'fnaf_mimic_mestre', nome: '🤖🎭 Mestre do Disfarce (The Mimic)', desc: 'Enganou todo o grupo como impostor em !fnaf impostor' },
+    { id: 'fnaf_plushtrap_x', nome: '🐰🔦 Reflexo no X', desc: 'Flagrou o Plushtrap exatamente em cima do X em !fnaf plushtrap' },
+    { id: 'fnaf_mecanico_elite', nome: '🔧⚡ Engenheiro da Fazbear', desc: 'Concluiu a manutenção perfeita em !fnaf conserto' },
+    { id: 'fnaf_tycoon_dono', nome: '🍕👑 Magnata da Pizzaria', desc: 'Fechou 5 dias de lucro sem processos em !fnaf pizzaria' },
+    { id: 'fnaf_vigia_mestre', nome: '📹🛡️ Mestre da Vigilância', desc: 'Venceu um duelo psicológico 1v1 em !fnaf vigia' },
+    { id: 'fnaf_springlock_sobrevivente', nome: '🎭💦 Sangue Frio (Springlock)', desc: 'Sobreviveu ao traje Springlock em !fnaf springlock' },
+    { id: 'fnaf_roleta_rei', nome: '🎲💀 Rei da Roleta', desc: 'Foi o último vivo em !fnaf roleta' },
     { id: 'cassino_falido', nome: '💀💸 Falido Oficial', desc: 'Zerou a carteira e o banco apostando no cassino' },
     { id: 'agiota_vip', nome: '🦈🏦 Cliente VIP do Agiota', desc: 'Quitou um empréstimo com o Agiota' },
     { id: 'rinha_5_seguidas', nome: '🐓👑 Galo de Briga Imbatível', desc: 'Venceu 5 rinhas seguidas no !rinha' },
@@ -3125,6 +3139,28 @@ async function iniciarBot() {
                 reconnectTimer = null;
             }
             console.log('[STATUS] ✅ Bot conectado com sucesso!');
+            setTimeout(async () => {
+                try {
+                    const fAv = './aviso_pie_conq.json';
+                    if (!fs.existsSync(fAv) || !sockGlobal) return;
+                    const dadosAv = JSON.parse(fs.readFileSync(fAv, 'utf8'));
+                    fs.unlinkSync(fAv);
+                    const nomesListados = (dadosAv.ids || []).map(id => {
+                        const obj = CONQUISTAS.find(c => c.id === id);
+                        return `• ${obj ? obj.nome : id}`;
+                    }).join('\n');
+                    await enviarSeguro(dadosAv.grupo, {
+                        text: [
+                            '🏆✨ *CONQUISTAS DESBLOQUEADAS!* ✨🏆',
+                            '━━━━━━━━━━━━━━━━━━━━━━',
+                            `👤 *Jogador:* @${dadosAv.jid.split('@')[0]}`,
+                            '',
+                            nomesListados
+                        ].join('\n'),
+                        mentions: [dadosAv.jid]
+                    });
+                } catch (_) {}
+            }, 4000);
             registrarLog('CONEXAO', 'Bot conectado aos servidores do WhatsApp');
         } else if (connection === 'close') {
             botConectado = false;
@@ -3366,6 +3402,7 @@ async function iniciarBot() {
             }
         }
         if (!ehGrupo) {
+            if (await processarModosV2Fnaf({ textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo: false, autorizado, msg, sock, extrairContextInfo, resolverJidReal, deps: { enviarSeguro, lerRanking, salvarRanking, lerConquistas, salvarConquistas, darConquista, notificarNovasConquistas } })) return;
             const dTPv = { sock, resolverUsuarioCompleto, lerRanking, lerConquistas, obterNomeUsuario };
             if (await processarPvTribunal(chatId, participanteId, cmd, dTPv)) {
                 return;
@@ -3696,7 +3733,7 @@ async function iniciarBot() {
             if (_gwyfTratado) return;
 
             const _fnafTratado = await processarComandosFnaf({
-                cmd, textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo, autorizado,
+                cmd, textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo, autorizado, msg, sock, extrairContextInfo, resolverJidReal,
                 deps: { enviarSeguro, lerRanking, salvarRanking, lerConquistas, salvarConquistas, darConquista, notificarNovasConquistas }
             });
             if (_fnafTratado) return;

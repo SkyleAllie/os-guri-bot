@@ -1,6 +1,8 @@
 import fs from 'fs';
 import crypto from 'crypto';
 import { lerEconomia, salvarEconomia, garantirUsuarioEco } from './economia.js';
+import { processarModosExtrasFnaf, obterModosExtrasFnafAtivos, temJogoExtraFnafAtivo } from './fnaf-modos.js';
+import { processarModosV2Fnaf, temJogoV2FnafAtivo } from './fnaf-extra2.js';
 
 
 const ARQ_FNAF_RECORDES = './fnaf-recordes.json';
@@ -364,6 +366,20 @@ export async function processarComandosFnaf(params) {
 
     const partes = textoOriginal.trim().split(/\s+/);
     const base = partes[0].toLowerCase();
+    const _subCheck = (partes[1] || '').toLowerCase();
+    const _modosNovosLista = ['salvage', 'enigma', 'caixa', 'ucn', 'impostor', 'plushtrap', 'conserto', 'pizzaria', 'vigia', 'springlock', 'roleta'];
+    if (base === '!fnaf' && (_modosNovosLista.includes(_subCheck) || ['facil', 'normal', 'dificil', 'maratona', 'infinito', 'endless'].includes(_subCheck))) {
+        const _ativoQuiz = partidasFnafAtivas.get(chatId);
+        const _ativoV1 = temJogoExtraFnafAtivo(chatId);
+        const _ativoV2 = temJogoV2FnafAtivo(chatId);
+        if (_ativoQuiz || _ativoV1 || _ativoV2) {
+            const _nomeAtivo = _ativoQuiz ? `Quiz (${_ativoQuiz.cfg.titulo})` : (_ativoV1 || _ativoV2);
+            await deps.enviarSeguro(chatId, { text: `⚠️ Já existe uma partida de *!fnaf ${_nomeAtivo}* rolando neste grupo! Encerre antes com *!fnaf parar*.` });
+            return true;
+        }
+    }
+    if (await processarModosExtrasFnaf(params)) return true;
+    if (await processarModosV2Fnaf(params)) return true;
 
     if (base === '!addfnaf' || base === '!addperguntafnaf') {
         if (!autorizado) {
@@ -498,7 +514,22 @@ export async function processarComandosFnaf(params) {
                     '• *!fnaf dificil* 🔴 — 10 perguntas • *+100 GC* + *+45 msgs*',
                     '• *!fnaf maratona* 👑 — 15 perguntas mistas • *+140 GC* + *+60 msgs*',
                     '• *!fnaf infinito* ♾️ — Sem fim até *!fnaf parar* (*+8 GC* + *+3 msgs*/acerto, máx *200 GC*)',
-                    '• *!fnaf top* 🏆 — Ranking dos maiores recordes do Modo Infinito'
+                    '• *!fnaf top* 🏆 — Ranking dos maiores recordes do Modo Infinito',
+                    '',
+                    '🕹️ *MODOS ESPECIAIS (NÃO-QUIZ):*',
+                    '• *!fnaf salvage* 🔧 _(Solo — 1 jogador)_ — Salvamento no Beco de FNAF 6 (dobra prêmio ou jumpscare)',
+                    '• *!fnaf enigma* 🧩 _(Livre — todo o grupo)_ — Pistas progressivas (*!palpite <nome>*)',
+                    '• *!fnaf caixa* 🎵 _(Coletivo — grupo todo)_ — Caixa de Música da Puppet (*!corda*) até 6 AM',
+                    '• *!fnaf ucn @pessoa [aposta]* ⚔️ _(2 jogadores — 1v1)_ — Duelo Modo 50/20 de reflexos',
+                    '• *!fnaf impostor* 🕵️ _(3 a 10 jogadores)_ — Quem é The Mimic? (*!entrarfnaf*)',
+                    '• *!fnaf plushtrap* 🐰 _(Solo — 1 jogador)_ — Pare na marca do X no escuro (*!luz*)',
+                    '• *!fnaf conserto* 🔧 _(Solo — 1 jogador)_ — Parts & Service com bug do HandUnit',
+                    '• *!fnaf pizzaria* 🍕 _(Solo — 1 jogador)_ — Gerencie a Fazbear por 5 dias',
+                    '• *!fnaf vigia @pessoa* 📹 _(2 jogadores — 1v1)_ — Guarda vs Animatrônico',
+                    '• *!fnaf springlock* 🎭 _(2 a 10 jogadores)_ — Roleta de tensão (*!entrarspring*)',
+                    '• *!fnaf roleta* 🎲 _(3 a 12 jogadores)_ — Roleta do Endoesqueleto (*!entrarroleta*)',
+                    '',
+                    '📖 _Dúvida em algum modo? Digite *!fnaf regras <modo>* (ex: *!fnaf regras vigia*)!_'
                 ].join('\n')
             });
             return true;
