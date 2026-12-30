@@ -15,6 +15,7 @@ import { executarPerfil, gerarCardPerfil } from './perfil.js';
 import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, obterCustomizacaoPerfilEco, lerEconomia, salvarEconomia, garantirUsuarioEco, processarComandosEconomia, tickCobrancaAgiota } from './economia.js';
 import { processarComandosApostas, processarJogadaPptPrivado, obterPartidasAtivas, reembolsarPartidasAtivas, jogadorEstaNoBlackjack } from './apostas.js';
 import { processarComandosFnaf, obterPartidasFnafAtivas } from './fnaf.js';
+import { processarModosV2Fnaf } from './fnaf-extra2.js';
 import { processarComandosGwyf, obterPartidasGwyfAtivas, reembolsarPartidasGwyfAtivas, jogadorEstaNoGwyf } from './cassino-gwyf.js';
 import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, registrarMensagemPatoMetaSecreta, forcarSpawnPato, forcarSpawnPatoLendario, iniciarChuvaDePatos, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
@@ -3138,6 +3139,28 @@ async function iniciarBot() {
                 reconnectTimer = null;
             }
             console.log('[STATUS] ✅ Bot conectado com sucesso!');
+            setTimeout(async () => {
+                try {
+                    const fAv = './aviso_pie_conq.json';
+                    if (!fs.existsSync(fAv) || !sockGlobal) return;
+                    const dadosAv = JSON.parse(fs.readFileSync(fAv, 'utf8'));
+                    fs.unlinkSync(fAv);
+                    const nomesListados = (dadosAv.ids || []).map(id => {
+                        const obj = CONQUISTAS.find(c => c.id === id);
+                        return `• ${obj ? obj.nome : id}`;
+                    }).join('\n');
+                    await enviarSeguro(dadosAv.grupo, {
+                        text: [
+                            '🏆✨ *CONQUISTAS DESBLOQUEADAS!* ✨🏆',
+                            '━━━━━━━━━━━━━━━━━━━━━━',
+                            `👤 *Jogador:* @${dadosAv.jid.split('@')[0]}`,
+                            '',
+                            nomesListados
+                        ].join('\n'),
+                        mentions: [dadosAv.jid]
+                    });
+                } catch (_) {}
+            }, 4000);
             registrarLog('CONEXAO', 'Bot conectado aos servidores do WhatsApp');
         } else if (connection === 'close') {
             botConectado = false;
@@ -3379,6 +3402,7 @@ async function iniciarBot() {
             }
         }
         if (!ehGrupo) {
+            if (await processarModosV2Fnaf({ textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo: false, autorizado, msg, sock, extrairContextInfo, resolverJidReal, deps: { enviarSeguro, lerRanking, salvarRanking, lerConquistas, salvarConquistas, darConquista, notificarNovasConquistas } })) return;
             const dTPv = { sock, resolverUsuarioCompleto, lerRanking, lerConquistas, obterNomeUsuario };
             if (await processarPvTribunal(chatId, participanteId, cmd, dTPv)) {
                 return;
