@@ -527,7 +527,9 @@ export async function processarComandosFnaf(params) {
                     '• *!fnaf pizzaria* 🍕 _(Solo — 1 jogador)_ — Gerencie a Fazbear por 5 dias',
                     '• *!fnaf vigia @pessoa* 📹 _(2 jogadores — 1v1)_ — Guarda vs Animatrônico',
                     '• *!fnaf springlock* 🎭 _(2 a 10 jogadores)_ — Roleta de tensão (*!entrarspring*)',
-                    '• *!fnaf roleta* 🎲 _(3 a 12 jogadores)_ — Roleta do Endoesqueleto (*!entrarroleta*)'
+                    '• *!fnaf roleta* 🎲 _(3 a 12 jogadores)_ — Roleta do Endoesqueleto (*!entrarroleta*)',
+                    '',
+                    '📖 _Dúvida em algum modo? Digite *!fnaf regras <modo>* (ex: *!fnaf regras vigia*)!_'
                 ].join('\n')
             });
             return true;
