@@ -15,6 +15,7 @@ import { executarPerfil, gerarCardPerfil } from './perfil.js';
 import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, obterCustomizacaoPerfilEco, lerEconomia, salvarEconomia, garantirUsuarioEco, processarComandosEconomia, tickCobrancaAgiota } from './economia.js';
 import { processarComandosApostas, processarJogadaPptPrivado, obterPartidasAtivas, reembolsarPartidasAtivas, jogadorEstaNoBlackjack } from './apostas.js';
 import { processarComandosFnaf, obterPartidasFnafAtivas } from './fnaf.js';
+import { processarModosV2Fnaf } from './fnaf-extra2.js';
 import { processarComandosGwyf, obterPartidasGwyfAtivas, reembolsarPartidasGwyfAtivas, jogadorEstaNoGwyf } from './cassino-gwyf.js';
 import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, registrarMensagemPatoMetaSecreta, forcarSpawnPato, forcarSpawnPatoLendario, iniciarChuvaDePatos, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
@@ -348,8 +349,6 @@ process.on('uncaughtException', (err) => {
 });
 
 export const CONQUISTAS = [
-    { id: 'natal_guri_2026', nome: '🎄🎅 Natal na Central dos Guri 2026', desc: 'Participou do Natal na Central dos Guri no dia 25/12/2026', desativada: true },
-    { id: 'pegou_drop_natal', nome: '🎁🔥 Pegou o Drop', desc: 'Capturou um Pato Lendário Supremo ou abriu o Baú no Drop de Natal', desativada: true },
     { id: 'primeira_msg', nome: '🐣 Se chocou', desc: 'Manda a primeira mensagem no grupo' },
     { id: '100_msgs', nome: '💬 Gurizinho', desc: 'Manda 100 mensagens' },
     { id: '500_msgs', nome: '🗣️ Guri', desc: 'Manda 500 mensagens' },
@@ -384,6 +383,19 @@ export const CONQUISTAS = [
     { id: 'fnaf_streak_20', nome: '🧠🟣 Teórico do Core', desc: 'Acertou 20 perguntas seguidas sem errar no !fnaf infinito' },
     { id: 'fnaf_10_vitorias', nome: '📼👻 Sobrevivente das 6 AM', desc: 'Venceu 10 partidas do Quiz de FNAF' },
     { id: 'fnaf_100_acertos', nome: '🍕🔪 Colecionador de Remnant', desc: 'Alcançou 100 acertos acumulados no !fnaf top' },
+    { id: 'fnaf_salvage_win', nome: '🔧🤖 Técnico do Beco', desc: 'Concluiu um Salvamento no Beco em !fnaf salvage' },
+    { id: 'fnaf_salvage_perfeito', nome: '💼🔥 Salvamento Perfeito (5/5)', desc: 'Sobreviveu às 5 fitas seguidas no !fnaf salvage' },
+    { id: 'fnaf_enigma_mestre', nome: '🧩🔍 Detetive da Lore', desc: 'Acertou um desafio no !fnaf enigma' },
+    { id: 'fnaf_caixa_6am', nome: '🎵🎁 Guardião da Puppet', desc: 'Chegou às 6 AM mantendo a corda em !fnaf caixa' },
+    { id: 'fnaf_ucn_duelista', nome: '⚔️🐻 Campeão 50/20 (UCN)', desc: 'Venceu um duelo 1v1 no !fnaf ucn' },
+    { id: 'fnaf_detetive_mimic', nome: '🕵️✅ Caçador do Mimic', desc: 'Desmascarou o impostor em !fnaf impostor' },
+    { id: 'fnaf_mimic_mestre', nome: '🤖🎭 Mestre do Disfarce (The Mimic)', desc: 'Enganou todo o grupo como impostor em !fnaf impostor' },
+    { id: 'fnaf_plushtrap_x', nome: '🐰🔦 Reflexo no X', desc: 'Flagrou o Plushtrap exatamente em cima do X em !fnaf plushtrap' },
+    { id: 'fnaf_mecanico_elite', nome: '🔧⚡ Engenheiro da Fazbear', desc: 'Concluiu a manutenção perfeita em !fnaf conserto' },
+    { id: 'fnaf_tycoon_dono', nome: '🍕👑 Magnata da Pizzaria', desc: 'Fechou 5 dias de lucro sem processos em !fnaf pizzaria' },
+    { id: 'fnaf_vigia_mestre', nome: '📹🛡️ Mestre da Vigilância', desc: 'Venceu um duelo psicológico 1v1 em !fnaf vigia' },
+    { id: 'fnaf_springlock_sobrevivente', nome: '🎭💦 Sangue Frio (Springlock)', desc: 'Sobreviveu ao traje Springlock em !fnaf springlock' },
+    { id: 'fnaf_roleta_rei', nome: '🎲💀 Rei da Roleta', desc: 'Foi o último vivo em !fnaf roleta' },
     { id: 'cassino_falido', nome: '💀💸 Falido Oficial', desc: 'Zerou a carteira e o banco apostando no cassino' },
     { id: 'agiota_vip', nome: '🦈🏦 Cliente VIP do Agiota', desc: 'Quitou um empréstimo com o Agiota' },
     { id: 'rinha_5_seguidas', nome: '🐓👑 Galo de Briga Imbatível', desc: 'Venceu 5 rinhas seguidas no !rinha' },
@@ -1824,17 +1836,6 @@ const schedulerInterval = setInterval(async () => {
         if (dados.ultimoAtoAte && agoraMs >= dados.ultimoAtoAte) {
             await finalizarUltimoAto(false);
         }
-        if (dados.dropNatal10xAte && agoraMs >= dados.dropNatal10xAte) {
-            const chatNatalFim = dados.dropNatalGrupoId || dados.grupoId || lerRanking().grupoId;
-            dados.dropNatal10xAte = 0;
-            if ('dropNatalGrupoId' in dados) delete dados.dropNatalGrupoId;
-            salvarDados(dados);
-            if (chatNatalFim && sockGlobal) {
-                await enviarSeguro(chatNatalFim, {
-                    text: '🎄⏰ *FIM DO 10X DE NATAL!* Os 10 minutos de *10x mensagens* acabaram! A contagem voltou ao normal.'
-                }).catch(() => {});
-            }
-        }
         if (dados.modoResenhaAte && agoraMs >= dados.modoResenhaAte) {
             const chatResenhaFim = dados.modoResenhaGrupoId || dados.grupoResenhaId || dados.grupoId || lerRanking().grupoId;
             dados.modoResenhaAte = 0;
@@ -2113,10 +2114,9 @@ async function sincronizarConquistasAutomaticasUsuario(chatId, userId, nome = ''
 }
 
 
-async function despacharAvisosConquistasPendentes() {
+async function despacharAvisosConquistasPendentes(grupoOficial) {
     try {
-        if (!sockGlobal) return;
-        const grupoOficial = '120363425308213861@g.us';
+        if (!sockGlobal || !grupoOficial) return;
         const meta = await sockGlobal.groupMetadata(grupoOficial).catch(() => null);
         if (!meta || !Array.isArray(meta.participants)) return;
 
@@ -3139,7 +3139,28 @@ async function iniciarBot() {
                 reconnectTimer = null;
             }
             console.log('[STATUS] ✅ Bot conectado com sucesso!');
-            setTimeout(() => { despacharAvisosConquistasPendentes().catch(() => {}); }, 4000);
+            setTimeout(async () => {
+                try {
+                    const fAv = './aviso_pie_conq.json';
+                    if (!fs.existsSync(fAv) || !sockGlobal) return;
+                    const dadosAv = JSON.parse(fs.readFileSync(fAv, 'utf8'));
+                    fs.unlinkSync(fAv);
+                    const nomesListados = (dadosAv.ids || []).map(id => {
+                        const obj = CONQUISTAS.find(c => c.id === id);
+                        return `• ${obj ? obj.nome : id}`;
+                    }).join('\n');
+                    await enviarSeguro(dadosAv.grupo, {
+                        text: [
+                            '🏆✨ *CONQUISTAS DESBLOQUEADAS!* ✨🏆',
+                            '━━━━━━━━━━━━━━━━━━━━━━',
+                            `👤 *Jogador:* @${dadosAv.jid.split('@')[0]}`,
+                            '',
+                            nomesListados
+                        ].join('\n'),
+                        mentions: [dadosAv.jid]
+                    });
+                } catch (_) {}
+            }, 4000);
             registrarLog('CONEXAO', 'Bot conectado aos servidores do WhatsApp');
         } else if (connection === 'close') {
             botConectado = false;
@@ -3381,6 +3402,7 @@ async function iniciarBot() {
             }
         }
         if (!ehGrupo) {
+            if (await processarModosV2Fnaf({ textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo: false, autorizado, msg, sock, extrairContextInfo, resolverJidReal, deps: { enviarSeguro, lerRanking, salvarRanking, lerConquistas, salvarConquistas, darConquista, notificarNovasConquistas } })) return;
             const dTPv = { sock, resolverUsuarioCompleto, lerRanking, lerConquistas, obterNomeUsuario };
             if (await processarPvTribunal(chatId, participanteId, cmd, dTPv)) {
                 return;
@@ -3552,117 +3574,51 @@ async function iniciarBot() {
             return;
         }
 
-        if (ehGrupo && (cmd === '!reivindicar' || cmd === '!sincronizar')) {
-            const dRv = lerDados();
-            if (!dRv.reivindicarPixAte || Date.now() > dRv.reivindicarPixAte) {
-                await enviarSeguro(chatId, { text: '⏰ O prazo de reivindicação retroativa encerrou! Agora qualquer *!pix >= 500* entrega a conquista na hora.' });
-                return;
-            }
-            const ecoRv = lerEconomia();
-            const uRv = ecoRv.usuarios?.[participanteId];
-            const movTotal = Number(uRv?.totalGanho || 0) + Number(uRv?.coins || 0) + Number(uRv?.banco || 0);
-            if (!uRv || movTotal < 500) {
-                await enviarSeguro(chatId, { text: `❌ @${participanteId.split('@')[0]}, seu histórico econômico ainda não movimentou *500 GuriCoins* (movimentado: *${movTotal} GC*)!`, mentions: [participanteId] });
-                return;
-            }
-            if (!dRv.reivindicarPixIds) dRv.reivindicarPixIds = {};
-            if (dRv.reivindicarPixIds[participanteId]) {
-                await enviarSeguro(chatId, { text: '✅ Você já reivindicou sua conquista pendente!' });
-                return;
-            }
-            dRv.reivindicarPixIds[participanteId] = true;
-            salvarDados(dRv);
+        if (ehGrupo && (cmd === '!sincronizar' || cmd === '!sincconquistas') && autorizado) {
+            await enviarSeguro(chatId, { text: '🔄🔍 *Sincronizando todas as conquistas dos membros deste grupo...*' });
+            await despacharAvisosConquistasPendentes(chatId);
+            return;
+        }
 
-            const cRv = lerConquistas();
-            if (darConquista(cRv, participanteId, 'pix_generoso')) {
-                salvarConquistas(cRv, true);
+        if (ehGrupo && (cmd === '!pegarpix' || cmd === '!pegarconquista' || cmd === '!resgatarconquista')) {
+            const ctxPg = extrairContextInfo(msg);
+            const qMsg = ctxPg?.quotedMessage;
+            const textoCitado = String(
+                qMsg?.conversation ||
+                qMsg?.extendedTextMessage?.text ||
+                qMsg?.imageMessage?.caption ||
+                ''
+            );
+
+            if (!textoCitado || !textoCitado.includes('PIX REALIZADO COM SUCESSO')) {
+                await enviarSeguro(chatId, {
+                    text: '🧾 Para provar o Pix antigo, *responda (dê reply)* na mensagem do bot que diz *"PIX REALIZADO COM SUCESSO"* usando *!pegarpix*!'
+                });
+                return;
+            }
+
+            const mVal = textoCitado.match(/Valor:\*?\s*\*?(\d+)\s*GuriCoins/i);
+            const valCitado = mVal ? parseInt(mVal[1], 10) : 0;
+            if (valCitado < 500) {
+                await enviarSeguro(chatId, { text: `❌ Esse Pix foi de *${valCitado} GC* — precisa ser de pelo menos *500 GuriCoins*!` });
+                return;
+            }
+
+            const numUsuario = String(participanteId).split('@')[0].replace(/\D/g, '');
+            const mencoesCitadas = Array.isArray(ctxPg?.mentionedJid) ? ctxPg.mentionedJid : [];
+            const ehRemetente = (numUsuario && textoCitado.includes(numUsuario)) || mencoesCitadas[0] === participanteId;
+            if (!ehRemetente) {
+                await enviarSeguro(chatId, { text: '❌ Esse comprovante de Pix não foi enviado por você!' });
+                return;
+            }
+
+            const cPg = lerConquistas();
+            if (darConquista(cPg, participanteId, 'pix_generoso')) {
+                salvarConquistas(cPg, true);
                 await notificarNovasConquistas(chatId, participanteId, ['pix_generoso']);
             } else {
                 await enviarSeguro(chatId, { text: 'ℹ️ Você já possui a conquista *🎁🤝 Mão Aberta*!' });
             }
-            return;
-        }
-
-        if (ehGrupo && (cmd === '!bau' || cmd === '!baú' || cmd.startsWith('!bau ') || cmd.startsWith('!baú ') || cmd === '!resgatar')) {
-            const _dB = lerDados();
-            if (cmd === '!resgatar' && _dB.dropVoltaAte && Date.now() < _dB.dropVoltaAte) {
-                if (!_dB.dropVoltaResgatados) _dB.dropVoltaResgatados = {};
-                if (_dB.dropVoltaResgatados[participanteId]) {
-                    await enviarSeguro(chatId, { text: `⚠️ @${participanteId.split('@')[0]}, você já resgatou sua recompensa deste drop!`, mentions: [participanteId] });
-                    return;
-                }
-                _dB.dropVoltaResgatados[participanteId] = Date.now();
-                salvarDados(_dB);
-
-                const bonusCaixa = Math.floor(Math.random() * 81) + 20;
-                const totalGcDrop = 150 + bonusCaixa;
-                const dbEcoDv = lerEconomia();
-                const uEcoDv = garantirUsuarioEco(dbEcoDv, participanteId, nomeContato);
-                uEcoDv.coins += totalGcDrop;
-                uEcoDv.totalGanho = (uEcoDv.totalGanho || 0) + totalGcDrop;
-                salvarEconomia(dbEcoDv);
-
-                const rkDv = lerRanking();
-                if (!rkDv.rankingsFechados) {
-                    if (!rkDv.usuarios[participanteId]) rkDv.usuarios[participanteId] = { id: participanteId, nome: nomeContato, mensagens: 0 };
-                    rkDv.usuarios[participanteId].mensagens += 25;
-                    salvarRanking(rkDv, true);
-                }
-
-                await enviarSeguro(chatId, {
-                    text: `🎁✅ @${participanteId.split('@')[0]} resgatou o Drop de Volta!\n💰 *+150 GC* + *+${bonusCaixa} GC* (Caixa Surpresa) = *+${totalGcDrop} GuriCoins* e *+25 msgs*!`,
-                    mentions: [participanteId]
-                });
-                return;
-            }
-            if (!_dB.bauNatalAte || Date.now() > _dB.bauNatalAte) {
-                await enviarSeguro(chatId, { text: '🎁 Nenhum Baú de Natal aberto agora! Peça pro ADM mandar *!abrirbau*.' });
-                return;
-            }
-            if (!_dB.bauNatalContagem || typeof _dB.bauNatalContagem !== 'object') _dB.bauNatalContagem = {};
-            const _qtdJaPegou = Number(_dB.bauNatalContagem[participanteId] || 0);
-            const _maxBaus = Number(_dB.bauNatalMax || 3);
-            if (_qtdJaPegou >= _maxBaus) {
-                await enviarSeguro(chatId, { text: `✅ Você já abriu todos os *${_maxBaus} Baús de Natal*!` });
-                return;
-            }
-            _dB.bauNatalContagem[participanteId] = _qtdJaPegou + 1;
-            salvarDados(_dB);
-            const _maxPremioBau = _dB.bauModoVolta ? 400 : 2500;
-            const _premioGc = Math.floor(Math.random() * (_maxPremioBau - 50 + 1)) + 50;
-            const _eB = lerEconomia();
-            const _uB = garantirUsuarioEco(_eB, participanteId, nomeContato);
-            _uB.coins += _premioGc;
-            _uB.totalGanho = (_uB.totalGanho || 0) + _premioGc;
-            salvarEconomia(_eB);
-            await enviarSeguro(chatId, {
-                text: `🎄🎁 *BAÚ DE NATAL #${_qtdJaPegou + 1}/${_maxBaus} ABERTO!* 🎁🎄\n\n👤 *@${participanteId.split('@')[0]}* ganhou:\n🪙 *+${_premioGc} GuriCoins* no RNG!\n💰 *Novo saldo:* *${_uB.coins} GC*`,
-                mentions: [participanteId]
-            });
-            if (!_dB.bauModoVolta) try {
-                const _cB = lerConquistas();
-                const _nv = [];
-                if (darConquista(_cB, normalizarJid(participanteId), 'pegou_drop_natal')) _nv.push('pegou_drop_natal');
-                if (darConquista(_cB, normalizarJid(participanteId), 'natal_guri_2026')) _nv.push('natal_guri_2026');
-                if (_nv.length > 0) {
-                    salvarConquistas(_cB, false);
-                    await notificarNovasConquistas(chatId, normalizarJid(participanteId), _nv).catch(() => {});
-                }
-            } catch (_) {}
-            return;
-        }
-
-        if (ehGrupo && (cmd === '!abrirbau' || cmd === '!abrirbaus') && autorizado) {
-            const _dA = lerDados();
-            _dA.bauNatalAte = Date.now() + 20 * 60 * 1000;
-            _dA.bauNatalMax = 3;
-            _dA.bauNatalContagem = {};
-            salvarDados(_dA);
-            const _todos = (await sock.groupMetadata(chatId).catch(() => ({ participants: [] }))).participants.map(p => p.id);
-            await enviarSeguro(chatId, {
-                text: '🎁🎄 *3 BAÚS DE NATAL LIBERADOS POR 20 MINUTOS!* 🎄🎁\n\n👉 Todo mundo pode digitar *!bau* *3 VEZES* agora no grupo!\nCada baú dá de *10 a 1.000 GuriCoins* + conquistas exclusivas de Natal 2026! 🪙⚡',
-                mentions: _todos
-            });
             return;
         }
 
@@ -3686,26 +3642,6 @@ async function iniciarBot() {
             return;
         }
 
-        if (ehGrupo && (cmd === "!mult" || cmd === "!multiplicador" || cmd === "!dropstatus")) {
-            const _dM = lerDados();
-            const _rest = (_dM.dropNatal10xAte || 0) - Date.now();
-            if (_rest > 0) {
-                const _m = Math.floor(_rest / 60000);
-                const _s = Math.floor((_rest % 60000) / 1000);
-                await enviarSeguro(chatId, { text: `🔥 *MULTIPLICADOR ${_dM.dropNatalMult || 20}X ATIVO!*\n⏳ Restam *${_m}m ${_s}s*!` });
-            } else {
-                await enviarSeguro(chatId, { text: "⏰ *Nenhum multiplicador de Natal ativo no momento.* A contagem está normal (1x)." });
-            }
-            return;
-        }
-        if (ehGrupo && (cmd === "!parardrop" || cmd === "!fechardrop") && autorizado) {
-            const _dP = lerDados();
-            _dP.dropNatal10xAte = 0;
-            _dP.bauNatalAte = 0;
-            salvarDados(_dP);
-            await enviarSeguro(chatId, { text: "🛑🎄 *DROP DE NATAL ENCERRADO PELO ADMIN!* Contagem voltou para 1x normal." });
-            return;
-        }
         if (ehGrupo && (cmd === '!pato' || cmd === '!pegar' || cmd === '!pegarpato')) {
             const _gpPato = lerDados().grupoPatoId;
             if (_gpPato && _gpPato !== chatId) {
@@ -3722,99 +3658,6 @@ async function iniciarBot() {
 
         if (ehGrupo && cmd === '!forcarpato' && autorizado) {
             await forcarSpawnPato(chatId, enviarSeguro);
-            return;
-        }
-
-        if (ehGrupo && (cmd === '!dropnatal' || cmd === '!hiperdropnatal' || cmd === '!nataldrop') && autorizado) {
-            const agoraNatal = Date.now();
-            const dNatal = lerDados();
-            dNatal.dropNatal10xAte = agoraNatal + 10 * 60 * 1000;
-            dNatal.dropNatalGrupoId = chatId;
-            dNatal.bauNatalAte = agoraNatal + 10 * 60 * 1000;
-            dNatal.bauNatalResgatadosIds = [];
-            dNatal.bauNatalMsgId = '';
-            salvarDados(dNatal);
-
-            const todosMembros = (await sock.groupMetadata(chatId).catch(() => ({ participants: [] }))).participants.map(p => p.id);
-
-            await enviarSeguro(chatId, {
-                text: [
-                    '🎄✨🎅 *SUPER HIPER DROP DE NATAL ATIVADO!* 🎅✨🎄',
-                    '',
-                    '🔥 *10X MENSAGENS NO RANKING POR 10 MINUTOS!* (Cada msg vale 10!)',
-                    '👑🦆 *CHUVA DE 10 PATOS LENDÁRIOS SUPREMOS DE NATAL (PRÊMIOS 3X!)* (2,5s entre cada!)',
-                    '🎁 *BAÚ DE GURICOINS (10 a 1.000 GC)* liberado para *TODO MUNDO* por 10 minutos!'
-                ].join('\n'),
-                mentions: todosMembros
-            });
-
-            const msgBauEnviada = await sock.sendMessage(chatId, {
-                text: '🎁🎄 *BAÚ SECRETO DO PAPAI NOEL (10 a 1.000 GURICOINS)!* 🎄🎁\n\n👉 *TODO MUNDO PODE RESGATAR! DÊ REPLY NESTA MENSAGEM AGORA!*\nCada membro que responder ganha de *10 a 1.000 GuriCoins* no RNG + conquista *Pegou o Drop*!\n⏳ _Válido por 10 minutos!_ 🪙⚡'
-            });
-            if (msgBauEnviada?.key?.id) {
-                const dAtualizado = lerDados();
-                dAtualizado.bauNatalMsgId = msgBauEnviada.key.id;
-                salvarDados(dAtualizado);
-            }
-
-            setTimeout(() => {
-                iniciarChuvaDePatos(chatId, 10, enviarSeguro).catch(() => {});
-            }, 3000);
-            return;
-        }
-
-        if (ehGrupo && (cmd === '!dropvolta' || cmd === '!drop' || cmd === '!dropcompensacao') && autorizado) {
-            const dDv = lerDados();
-            dDv.dropVoltaAte = Date.now() + 5 * 60 * 1000;
-            dDv.dropVoltaGrupoId = chatId;
-            dDv.dropVoltaResgatados = {};
-            salvarDados(dDv);
-
-            const todosDv = (await sock.groupMetadata(chatId).catch(() => ({ participants: [] }))).participants.map(p => p.id);
-
-            await enviarSeguro(chatId, {
-                text: [
-                    '🎁⚡ *DROP DE COMPENSAÇÃO — O BOT VOLTOU!* ⚡🎁',
-                    '━━━━━━━━━━━━━━━━━━━━━━',
-                    'Desculpa a demora rapaziada! Durante os próximos *5 minutos*:',
-                    '',
-                    '• 💰 Digite *!resgatar* agora para ganhar *+150 GuriCoins* + *+25 msgs* + *Caixa Surpresa (+20 a +100 GC)*!',
-                    '',
-                    '⏳ _Corre que só vale por 5 minutos (1 resgate por pessoa)!_'
-                ].join('\n'),
-                mentions: todosDv
-            });
-            return;
-        }
-
-        if (ehGrupo && (cmd === '!megadropnatal' || cmd === '!drop2' || cmd === '!hiperdrop') && autorizado) {
-            const agoraM = Date.now();
-            const dM = lerDados();
-            dM.dropNatal10xAte = agoraM + 15 * 60 * 1000;
-            dM.dropNatalMult = 20;
-            dM.dropNatalGrupoId = chatId;
-            dM.bauNatalAte = agoraM + 15 * 60 * 1000;
-            dM.bauNatalMax = 5;
-            dM.bauNatalContagem = {};
-            salvarDados(dM);
-
-            const todosM = (await sock.groupMetadata(chatId).catch(() => ({ participants: [] }))).participants.map(p => p.id);
-
-            await enviarSeguro(chatId, {
-                text: [
-                    '🚨🎄💥 *MEGA DROP DE NATAL — MODO INSANO 2X!* 💥🎄🚨',
-                    '',
-                    '🔥🔥 *20X MENSAGENS NO RANKING POR 15 MINUTOS!* (Cada msg vale 20!)',
-                    '🎁🎁 *5 BAÚS DE NATAL LIBERADOS!* Digite *!bau* até *5 VEZES* (50 a 2.500 GC cada)!',
-                    '👑🦆 *CHUVA DE 20 PATOS LENDÁRIOS SUPREMOS 3X!* (Um atrás do outro a cada 2s!)',
-                    '🏆 *Conquistas exclusivas Natal 2026 & Pegou o Drop garantidas!*' 
-                ].join('\n'),
-                mentions: todosM
-            });
-
-            setTimeout(() => {
-                iniciarChuvaDePatos(chatId, 20, enviarSeguro).catch(() => {});
-            }, 2000);
             return;
         }
 
@@ -3890,7 +3733,7 @@ async function iniciarBot() {
             if (_gwyfTratado) return;
 
             const _fnafTratado = await processarComandosFnaf({
-                cmd, textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo, autorizado,
+                cmd, textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo, autorizado, msg, sock, extrairContextInfo, resolverJidReal,
                 deps: { enviarSeguro, lerRanking, salvarRanking, lerConquistas, salvarConquistas, darConquista, notificarNovasConquistas }
             });
             if (_fnafTratado) return;
@@ -5808,6 +5651,87 @@ async function iniciarBot() {
                 return;
             }
 
+            if (cmd.startsWith('!addmsgs ') || cmd.startsWith('!darmsgs ') || cmd.startsWith('!tirarmsgs ') || cmd.startsWith('!removermsgs ') || cmd.startsWith('!setmsgs ')) {
+                const ctxMs = extrairContextInfo(msg);
+                const rawMs = ctxMs?.mentionedJid?.[0] || ctxMs?.participant;
+                const numMsStr = texto.trim().split(/\s+/).slice(1).find(p => /^\d+$/.test(p));
+                const qtdMs = numMsStr ? parseInt(numMsStr, 10) : -1;
+
+                if (!rawMs || qtdMs < 0) {
+                    await enviarSeguro(destino, {
+                        text: '📊 *COMO AJUSTAR MENSAGENS (ADMIN):*\n• *!addmsgs @pessoa 2067* — Adiciona mensagens\n• *!tirarmsgs @pessoa 500* — Remove mensagens\n• *!setmsgs @pessoa 2067* — Define valor exato'
+                    });
+                    return;
+                }
+
+                const alvoMs = await resolverJidReal(sock, chatId, rawMs).catch(() => rawMs);
+                const rkMs = lerRanking();
+                if (!rkMs.usuarios) rkMs.usuarios = {};
+                if (!rkMs.historico) rkMs.historico = {};
+                const nomeAlvoMs = rkMs.usuarios[alvoMs]?.nome || obterNomeUsuario(alvoMs) || alvoMs.split('@')[0];
+                if (!rkMs.usuarios[alvoMs]) rkMs.usuarios[alvoMs] = { id: alvoMs, nome: nomeAlvoMs, mensagens: 0 };
+
+                const isAdd = cmd.startsWith('!addmsgs ') || cmd.startsWith('!darmsgs ');
+                const isSub = cmd.startsWith('!tirarmsgs ') || cmd.startsWith('!removermsgs ');
+
+                const semAtual = Number(rkMs.usuarios[alvoMs].mensagens || 0);
+                const histAtual = Number(rkMs.historico[alvoMs] || semAtual);
+
+                let novoSem = semAtual;
+                let novoHist = histAtual;
+                if (isAdd) {
+                    novoSem = semAtual + qtdMs;
+                    novoHist = histAtual + qtdMs;
+                } else if (isSub) {
+                    novoSem = Math.max(0, semAtual - qtdMs);
+                    novoHist = Math.max(0, histAtual - qtdMs);
+                } else {
+                    novoSem = qtdMs;
+                    novoHist = qtdMs;
+                }
+
+                rkMs.usuarios[alvoMs].mensagens = novoSem;
+                rkMs.historico[alvoMs] = novoHist;
+                salvarRanking(rkMs, true);
+
+                // Atualiza também no xp.json para refletir no !level e !perfil
+                try {
+                    const xpFile = './xp.json';
+                    const xpObj = fs.existsSync(xpFile) ? JSON.parse(fs.readFileSync(xpFile, 'utf8')) : { usuarios: {} };
+                    if (!xpObj.usuarios) xpObj.usuarios = {};
+                    if (!xpObj.usuarios[alvoMs]) xpObj.usuarios[alvoMs] = { id: alvoMs, nome: nomeAlvoMs, xpSemana: 0, xpTotal: 0, msgsTotal: 0, mensagensSemana: 0 };
+                    xpObj.usuarios[alvoMs].mensagensSemana = novoSem;
+                    xpObj.usuarios[alvoMs].msgsTotal = Math.max(novoHist, isAdd ? Number(xpObj.usuarios[alvoMs].msgsTotal || 0) + qtdMs : novoHist);
+                    fs.writeFileSync(xpFile, JSON.stringify(xpObj, null, 2));
+                } catch (_) {}
+
+                // Entrega conquistas de marco de mensagens se atingiu
+                try {
+                    const cMs = lerConquistas();
+                    const novMs = [];
+                    if (novoHist >= 1 && darConquista(cMs, alvoMs, 'primeira_msg')) novMs.push('primeira_msg');
+                    if (novoHist >= 100 && darConquista(cMs, alvoMs, '100_msgs')) novMs.push('100_msgs');
+                    if (novoHist >= 500 && darConquista(cMs, alvoMs, '500_msgs')) novMs.push('500_msgs');
+                    if (novoHist >= 1000 && darConquista(cMs, alvoMs, '1000_msgs')) novMs.push('1000_msgs');
+                    if (novoHist >= 2000 && darConquista(cMs, alvoMs, 'tagarela_2000')) novMs.push('tagarela_2000');
+                    if (novMs.length > 0) {
+                        salvarConquistas(cMs, true);
+                        await notificarNovasConquistas(chatId, alvoMs, novMs);
+                    }
+                } catch (_) {}
+
+                await enviarSeguro(chatId, {
+                    text: [
+                        '📊✅ *MENSAGENS AJUSTADAS PELO ADMIN!*',
+                        `👤 *Membro:* @${alvoMs.split('@')[0]}`,
+                        `💬 *Ranking Semanal:* *${novoSem} msgs*`,
+                        `📈 *Total Acumulado:* *${novoHist} msgs*`
+                    ].join('\n'),
+                    mentions: [alvoMs]
+                });
+                return;
+            }
+
             if (cmd === '!dariza' || cmd.startsWith('!dariza ')) {
                 const ctxIz = extrairContextInfo(msg);
                 const rawIz = ctxIz?.mentionedJid?.[0] || ctxIz?.participant;
@@ -6487,7 +6411,6 @@ async function iniciarBot() {
                 if (!bloqueadoSpammer && !dentroCooldownFlood && !msgMuitoCurtaSpam) {
                     global._antiFloodRkMap.set(partNormC, agoraMsC);
                     const temBoostPessoal = usuarioTemBoost2xAtivo(participanteId);
-                    const noDropNatal10x = Boolean(dados.dropNatal10xAte && Date.now() < dados.dropNatal10xAte && (!dados.dropNatalGrupoId || dados.dropNatalGrupoId === chatId));
                     const multAtivo = noDropNatal10x ? (dados.dropNatalMult || 20) : ((naHoraDourada || noUltimoAto || naRelampago || noModoResenha || temBoostPessoal) ? 2 : 1);
                     rk.usuarios[participanteId].mensagens += multAtivo;
                     try { registrarMensagemGuriCoin(participanteId, nomeContato); } catch (_) {}
