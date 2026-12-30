@@ -886,7 +886,11 @@ export async function processarComandosEconomia({
         const alvo = garantirUsuarioEco(db, alvoId, 'Membro');
         eu.coins -= valor;
         alvo.coins += valor;
+        eu.maiorPix = Math.max(Number(eu.maiorPix || 0), valor);
         salvarEconomia(db);
+        if (valor >= 500 && typeof global.concederConquistaExterna === 'function') {
+            global.concederConquistaExterna(chatId, participanteId, 'pix_generoso').catch(() => {});
+        }
 
         await enviarSeguro(chatId, {
             text: `💸 *PIX REALIZADO COM SUCESSO!* 🪙\n\n📤 *De:* @${participanteId.split('@')[0]}\n📥 *Para:* @${alvoId.split('@')[0]}\n💰 *Valor:* *${valor} GuriCoins*\n🏦 *Seu novo saldo:* *${eu.coins} GC*`,
