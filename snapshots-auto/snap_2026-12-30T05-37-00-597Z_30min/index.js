@@ -15,6 +15,7 @@ import { executarPerfil, gerarCardPerfil } from './perfil.js';
 import { registrarMensagemGuriCoin, usuarioTemBoost2xAtivo, obterTagUsuarioEco, obterCustomizacaoPerfilEco, lerEconomia, salvarEconomia, garantirUsuarioEco, processarComandosEconomia, tickCobrancaAgiota } from './economia.js';
 import { processarComandosApostas, processarJogadaPptPrivado, obterPartidasAtivas, reembolsarPartidasAtivas, jogadorEstaNoBlackjack } from './apostas.js';
 import { processarComandosFnaf, obterPartidasFnafAtivas } from './fnaf.js';
+import { processarModosV2Fnaf } from './fnaf-extra2.js';
 import { processarComandosGwyf, obterPartidasGwyfAtivas, reembolsarPartidasGwyfAtivas, jogadorEstaNoGwyf } from './cassino-gwyf.js';
 import { lerPatoMissoes, salvarPatoMissoes, registrarProgressoMissao, tickPegaOPato, registrarMensagemPatoMetaSecreta, forcarSpawnPato, forcarSpawnPatoLendario, iniciarChuvaDePatos, tentarCapturarPato, formatarPainelMissoes } from './pato-missoes.js';
 import {carregarXp, obterPatente, PATENTES, alterarXpUsuario } from './xp.js';
@@ -382,6 +383,19 @@ export const CONQUISTAS = [
     { id: 'fnaf_streak_20', nome: '🧠🟣 Teórico do Core', desc: 'Acertou 20 perguntas seguidas sem errar no !fnaf infinito' },
     { id: 'fnaf_10_vitorias', nome: '📼👻 Sobrevivente das 6 AM', desc: 'Venceu 10 partidas do Quiz de FNAF' },
     { id: 'fnaf_100_acertos', nome: '🍕🔪 Colecionador de Remnant', desc: 'Alcançou 100 acertos acumulados no !fnaf top' },
+    { id: 'fnaf_salvage_win', nome: '🔧🤖 Técnico do Beco', desc: 'Concluiu um Salvamento no Beco em !fnaf salvage' },
+    { id: 'fnaf_salvage_perfeito', nome: '💼🔥 Salvamento Perfeito (5/5)', desc: 'Sobreviveu às 5 fitas seguidas no !fnaf salvage' },
+    { id: 'fnaf_enigma_mestre', nome: '🧩🔍 Detetive da Lore', desc: 'Acertou um desafio no !fnaf enigma' },
+    { id: 'fnaf_caixa_6am', nome: '🎵🎁 Guardião da Puppet', desc: 'Chegou às 6 AM mantendo a corda em !fnaf caixa' },
+    { id: 'fnaf_ucn_duelista', nome: '⚔️🐻 Campeão 50/20 (UCN)', desc: 'Venceu um duelo 1v1 no !fnaf ucn' },
+    { id: 'fnaf_detetive_mimic', nome: '🕵️✅ Caçador do Mimic', desc: 'Desmascarou o impostor em !fnaf impostor' },
+    { id: 'fnaf_mimic_mestre', nome: '🤖🎭 Mestre do Disfarce (The Mimic)', desc: 'Enganou todo o grupo como impostor em !fnaf impostor' },
+    { id: 'fnaf_plushtrap_x', nome: '🐰🔦 Reflexo no X', desc: 'Flagrou o Plushtrap exatamente em cima do X em !fnaf plushtrap' },
+    { id: 'fnaf_mecanico_elite', nome: '🔧⚡ Engenheiro da Fazbear', desc: 'Concluiu a manutenção perfeita em !fnaf conserto' },
+    { id: 'fnaf_tycoon_dono', nome: '🍕👑 Magnata da Pizzaria', desc: 'Fechou 5 dias de lucro sem processos em !fnaf pizzaria' },
+    { id: 'fnaf_vigia_mestre', nome: '📹🛡️ Mestre da Vigilância', desc: 'Venceu um duelo psicológico 1v1 em !fnaf vigia' },
+    { id: 'fnaf_springlock_sobrevivente', nome: '🎭💦 Sangue Frio (Springlock)', desc: 'Sobreviveu ao traje Springlock em !fnaf springlock' },
+    { id: 'fnaf_roleta_rei', nome: '🎲💀 Rei da Roleta', desc: 'Foi o último vivo em !fnaf roleta' },
     { id: 'cassino_falido', nome: '💀💸 Falido Oficial', desc: 'Zerou a carteira e o banco apostando no cassino' },
     { id: 'agiota_vip', nome: '🦈🏦 Cliente VIP do Agiota', desc: 'Quitou um empréstimo com o Agiota' },
     { id: 'rinha_5_seguidas', nome: '🐓👑 Galo de Briga Imbatível', desc: 'Venceu 5 rinhas seguidas no !rinha' },
@@ -3125,6 +3139,28 @@ async function iniciarBot() {
                 reconnectTimer = null;
             }
             console.log('[STATUS] ✅ Bot conectado com sucesso!');
+            setTimeout(async () => {
+                try {
+                    const fAv = './aviso_pie_conq.json';
+                    if (!fs.existsSync(fAv) || !sockGlobal) return;
+                    const dadosAv = JSON.parse(fs.readFileSync(fAv, 'utf8'));
+                    fs.unlinkSync(fAv);
+                    const nomesListados = (dadosAv.ids || []).map(id => {
+                        const obj = CONQUISTAS.find(c => c.id === id);
+                        return `• ${obj ? obj.nome : id}`;
+                    }).join('\n');
+                    await enviarSeguro(dadosAv.grupo, {
+                        text: [
+                            '🏆✨ *CONQUISTAS DESBLOQUEADAS!* ✨🏆',
+                            '━━━━━━━━━━━━━━━━━━━━━━',
+                            `👤 *Jogador:* @${dadosAv.jid.split('@')[0]}`,
+                            '',
+                            nomesListados
+                        ].join('\n'),
+                        mentions: [dadosAv.jid]
+                    });
+                } catch (_) {}
+            }, 4000);
             registrarLog('CONEXAO', 'Bot conectado aos servidores do WhatsApp');
         } else if (connection === 'close') {
             botConectado = false;
@@ -3366,6 +3402,7 @@ async function iniciarBot() {
             }
         }
         if (!ehGrupo) {
+            if (await processarModosV2Fnaf({ textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo: false, autorizado, msg, sock, extrairContextInfo, resolverJidReal, deps: { enviarSeguro, lerRanking, salvarRanking, lerConquistas, salvarConquistas, darConquista, notificarNovasConquistas } })) return;
             const dTPv = { sock, resolverUsuarioCompleto, lerRanking, lerConquistas, obterNomeUsuario };
             if (await processarPvTribunal(chatId, participanteId, cmd, dTPv)) {
                 return;
@@ -3696,7 +3733,7 @@ async function iniciarBot() {
             if (_gwyfTratado) return;
 
             const _fnafTratado = await processarComandosFnaf({
-                cmd, textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo, autorizado,
+                cmd, textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo, autorizado, msg, sock, extrairContextInfo, resolverJidReal,
                 deps: { enviarSeguro, lerRanking, salvarRanking, lerConquistas, salvarConquistas, darConquista, notificarNovasConquistas }
             });
             if (_fnafTratado) return;
@@ -5611,6 +5648,87 @@ async function iniciarBot() {
                     registrarLog('ERRO', `Falha ao gerar imagem do ranking teste: ${e.message}`);
                     await enviarSeguro(destino, { text: `⚠️ Falha ao gerar imagem: ${e.message}` });
                 }
+                return;
+            }
+
+            if (cmd.startsWith('!addmsgs ') || cmd.startsWith('!darmsgs ') || cmd.startsWith('!tirarmsgs ') || cmd.startsWith('!removermsgs ') || cmd.startsWith('!setmsgs ')) {
+                const ctxMs = extrairContextInfo(msg);
+                const rawMs = ctxMs?.mentionedJid?.[0] || ctxMs?.participant;
+                const numMsStr = texto.trim().split(/\s+/).slice(1).find(p => /^\d+$/.test(p));
+                const qtdMs = numMsStr ? parseInt(numMsStr, 10) : -1;
+
+                if (!rawMs || qtdMs < 0) {
+                    await enviarSeguro(destino, {
+                        text: '📊 *COMO AJUSTAR MENSAGENS (ADMIN):*\n• *!addmsgs @pessoa 2067* — Adiciona mensagens\n• *!tirarmsgs @pessoa 500* — Remove mensagens\n• *!setmsgs @pessoa 2067* — Define valor exato'
+                    });
+                    return;
+                }
+
+                const alvoMs = await resolverJidReal(sock, chatId, rawMs).catch(() => rawMs);
+                const rkMs = lerRanking();
+                if (!rkMs.usuarios) rkMs.usuarios = {};
+                if (!rkMs.historico) rkMs.historico = {};
+                const nomeAlvoMs = rkMs.usuarios[alvoMs]?.nome || obterNomeUsuario(alvoMs) || alvoMs.split('@')[0];
+                if (!rkMs.usuarios[alvoMs]) rkMs.usuarios[alvoMs] = { id: alvoMs, nome: nomeAlvoMs, mensagens: 0 };
+
+                const isAdd = cmd.startsWith('!addmsgs ') || cmd.startsWith('!darmsgs ');
+                const isSub = cmd.startsWith('!tirarmsgs ') || cmd.startsWith('!removermsgs ');
+
+                const semAtual = Number(rkMs.usuarios[alvoMs].mensagens || 0);
+                const histAtual = Number(rkMs.historico[alvoMs] || semAtual);
+
+                let novoSem = semAtual;
+                let novoHist = histAtual;
+                if (isAdd) {
+                    novoSem = semAtual + qtdMs;
+                    novoHist = histAtual + qtdMs;
+                } else if (isSub) {
+                    novoSem = Math.max(0, semAtual - qtdMs);
+                    novoHist = Math.max(0, histAtual - qtdMs);
+                } else {
+                    novoSem = qtdMs;
+                    novoHist = qtdMs;
+                }
+
+                rkMs.usuarios[alvoMs].mensagens = novoSem;
+                rkMs.historico[alvoMs] = novoHist;
+                salvarRanking(rkMs, true);
+
+                // Atualiza também no xp.json para refletir no !level e !perfil
+                try {
+                    const xpFile = './xp.json';
+                    const xpObj = fs.existsSync(xpFile) ? JSON.parse(fs.readFileSync(xpFile, 'utf8')) : { usuarios: {} };
+                    if (!xpObj.usuarios) xpObj.usuarios = {};
+                    if (!xpObj.usuarios[alvoMs]) xpObj.usuarios[alvoMs] = { id: alvoMs, nome: nomeAlvoMs, xpSemana: 0, xpTotal: 0, msgsTotal: 0, mensagensSemana: 0 };
+                    xpObj.usuarios[alvoMs].mensagensSemana = novoSem;
+                    xpObj.usuarios[alvoMs].msgsTotal = Math.max(novoHist, isAdd ? Number(xpObj.usuarios[alvoMs].msgsTotal || 0) + qtdMs : novoHist);
+                    fs.writeFileSync(xpFile, JSON.stringify(xpObj, null, 2));
+                } catch (_) {}
+
+                // Entrega conquistas de marco de mensagens se atingiu
+                try {
+                    const cMs = lerConquistas();
+                    const novMs = [];
+                    if (novoHist >= 1 && darConquista(cMs, alvoMs, 'primeira_msg')) novMs.push('primeira_msg');
+                    if (novoHist >= 100 && darConquista(cMs, alvoMs, '100_msgs')) novMs.push('100_msgs');
+                    if (novoHist >= 500 && darConquista(cMs, alvoMs, '500_msgs')) novMs.push('500_msgs');
+                    if (novoHist >= 1000 && darConquista(cMs, alvoMs, '1000_msgs')) novMs.push('1000_msgs');
+                    if (novoHist >= 2000 && darConquista(cMs, alvoMs, 'tagarela_2000')) novMs.push('tagarela_2000');
+                    if (novMs.length > 0) {
+                        salvarConquistas(cMs, true);
+                        await notificarNovasConquistas(chatId, alvoMs, novMs);
+                    }
+                } catch (_) {}
+
+                await enviarSeguro(chatId, {
+                    text: [
+                        '📊✅ *MENSAGENS AJUSTADAS PELO ADMIN!*',
+                        `👤 *Membro:* @${alvoMs.split('@')[0]}`,
+                        `💬 *Ranking Semanal:* *${novoSem} msgs*`,
+                        `📈 *Total Acumulado:* *${novoHist} msgs*`
+                    ].join('\n'),
+                    mentions: [alvoMs]
+                });
                 return;
             }
 
