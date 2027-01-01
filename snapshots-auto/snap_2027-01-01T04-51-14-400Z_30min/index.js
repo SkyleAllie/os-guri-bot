@@ -396,6 +396,12 @@ export const CONQUISTAS = [
     { id: 'fnaf_vigia_mestre', nome: '📹🛡️ Mestre da Vigilância', desc: 'Venceu um duelo psicológico 1v1 em !fnaf vigia' },
     { id: 'fnaf_springlock_sobrevivente', nome: '🎭💦 Sangue Frio (Springlock)', desc: 'Sobreviveu ao traje Springlock em !fnaf springlock' },
     { id: 'fnaf_roleta_rei', nome: '🎲💀 Rei da Roleta', desc: 'Foi o último vivo em !fnaf roleta' },
+    { id: 'virada_2027', nome: '🎆🥂 Feliz 2027!', desc: 'Celebrou a chegada de 2027 no evento de Ano Novo do grupo' },
+    { id: 'drop_anonovo_2027', nome: '🎁✨ Pegou o Drop de Ano Novo', desc: 'Abriu um Baú da Virada ou pegou um Pato no Drop de Ano Novo 2027' },
+    { id: 'champanhe_2027', nome: '🍾👑 Estourando Champanhe', desc: 'Tirou o Baú Dourado Imperial no Drop de Ano Novo 2027' },
+    { id: 'pato_anonovo_2027', nome: '🦆🎆 Caçador da Virada', desc: 'Capturou um Pato durante a Chuva de Ano Novo 2027' },
+    { id: 'primeiro_2027', nome: '⏰🕛 Primeiro Segundo de 2027', desc: 'Foi o primeiro do grupo a dar !brinde2027 no evento de Ano Novo' },
+    { id: 'veterano_2026_2027', nome: '🎊🔥 Veterano 2026 → 2027', desc: 'Tinha conquistas em 2026 e celebrou a virada para 2027' },
     { id: 'cassino_falido', nome: '💀💸 Falido Oficial', desc: 'Zerou a carteira e o banco apostando no cassino' },
     { id: 'agiota_vip', nome: '🦈🏦 Cliente VIP do Agiota', desc: 'Quitou um empréstimo com o Agiota' },
     { id: 'rinha_5_seguidas', nome: '🐓👑 Galo de Briga Imbatível', desc: 'Venceu 5 rinhas seguidas no !rinha' },
@@ -1833,6 +1839,17 @@ const schedulerInterval = setInterval(async () => {
         }
 
         const dados = lerDados();
+        if (dados.anoNovo2027Ate && agoraMs >= dados.anoNovo2027Ate) {
+            const chatFim2027 = dados.anoNovo2027GrupoId || dados.grupoId || lerRanking().grupoId;
+            dados.anoNovo2027Ate = 0;
+            dados.bau2027Ate = 0;
+            salvarDados(dados);
+            if (chatFim2027 && sockGlobal) {
+                await enviarSeguro(chatFim2027, {
+                    text: '🎆⏰ *FIM DO MULTIPLICADOR 5X DE ANO NOVO 2027!*\nOs 15 minutos da virada acabaram e a contagem voltou ao normal (*1x*). Feliz 2027! 🥂✨'
+                }).catch(() => {});
+            }
+        }
         if (dados.ultimoAtoAte && agoraMs >= dados.ultimoAtoAte) {
             await finalizarUltimoAto(false);
         }
@@ -2860,6 +2877,8 @@ function gerarTokenPerfilWeb(jid, nome) {
     return code;
 }
 
+app.get('/pacote-poppy', (req, res) => { if (fs.existsSync('pacote-poppy-ia.txt')) res.download('pacote-poppy-ia.txt'); else res.status(404).send('Arquivo não encontrado'); });
+
 app.get('/api/perfil-sessao', (req, res) => {
     try {
         const tk = String(req.query.token || "").toUpperCase().trim();
@@ -3401,6 +3420,124 @@ async function iniciarBot() {
                 return;
             }
         }
+        if ((cmd === '!pararanonovo' || cmd === '!encerraranonovo') && autorizado) {
+            const dP27 = lerDados();
+            dP27.anoNovo2027Ate = 0;
+            dP27.bau2027Ate = 0;
+            salvarDados(dP27);
+            await enviarSeguro(chatId, { text: '🛑🎆 *DROP DE ANO NOVO 2027 ENCERRADO PELO ADMIN!* Contagem voltou ao normal (1x).' });
+            return;
+        }
+
+        if (cmd === '!brinde2027' || cmd === '!feliz2027') {
+            const dBr = lerDados();
+            if (!dBr.anoNovo2027Ate || Date.now() > dBr.anoNovo2027Ate) {
+                await enviarSeguro(chatId, { text: '🥂 O evento de Ano Novo 2027 não está ativo agora! Peça pro ADM mandar *!dropanonovo*.' });
+                return;
+            }
+            if (!Array.isArray(dBr.brinde2027Ids)) dBr.brinde2027Ids = [];
+            if (dBr.brinde2027Ids.includes(participanteId)) {
+                await enviarSeguro(chatId, { text: '🥂 Você já fez seu brinde de 2027!' });
+                return;
+            }
+            dBr.brinde2027Ids.push(participanteId);
+            const foiPrimeiro = !dBr.primeiro2027Pegou;
+            if (foiPrimeiro) dBr.primeiro2027Pegou = true;
+            salvarDados(dBr);
+
+            const dbEcoBr = lerEconomia();
+            const uBr = garantirUsuarioEco(dbEcoBr, participanteId, nomeContato);
+            uBr.coins += 200;
+            uBr.totalGanho = (uBr.totalGanho || 0) + 200;
+            salvarEconomia(dbEcoBr);
+
+            const rkBr = lerRanking();
+            if (!rkBr.rankingsFechados) {
+                if (!rkBr.usuarios[participanteId]) rkBr.usuarios[participanteId] = { id: participanteId, nome: nomeContato, mensagens: 0 };
+                rkBr.usuarios[participanteId].mensagens += 45;
+                salvarRanking(rkBr, true);
+            }
+
+            const cBr = lerConquistas();
+            const jaTinhaAntes = (cBr.usuarios?.[participanteId]?.conquistas || []).length > 0;
+            const novasBr = [];
+            if (darConquista(cBr, participanteId, 'virada_2027')) novasBr.push('virada_2027');
+            if (foiPrimeiro && darConquista(cBr, participanteId, 'primeiro_2027')) novasBr.push('primeiro_2027');
+            if (jaTinhaAntes && darConquista(cBr, participanteId, 'veterano_2026_2027')) novasBr.push('veterano_2026_2027');
+            if (novasBr.length > 0) {
+                salvarConquistas(cBr, true);
+                await notificarNovasConquistas(chatId, participanteId, novasBr);
+            }
+
+            await enviarSeguro(chatId, {
+                text: `🥂🎆 *FELIZ 2027, @${participanteId.split('@')[0]}!* ${foiPrimeiro ? '*(PRIMEIRO DO GRUPO A BRINDAR! ⏰)*' : ''}\n💰 *+200 GuriCoins* • 📊 *+45 msgs no ranking*!`,
+                mentions: [participanteId]
+            });
+            return;
+        }
+
+        if (cmd === '!bau2027' || cmd === '!baú2027') {
+            const dB27 = lerDados();
+            if (!dB27.bau2027Ate || Date.now() > dB27.bau2027Ate) {
+                await enviarSeguro(chatId, { text: '🎁 Nenhum Baú da Virada 2027 aberto agora! Peça pro ADM mandar *!dropanonovo*.' });
+                return;
+            }
+            if (!dB27.bau2027Contagem) dB27.bau2027Contagem = {};
+            const qtdB = Number(dB27.bau2027Contagem[participanteId] || 0);
+            if (qtdB >= 3) {
+                await enviarSeguro(chatId, { text: '✅ Você já abriu todos os *3 Baús da Virada 2027*!' });
+                return;
+            }
+            dB27.bau2027Contagem[participanteId] = qtdB + 1;
+            salvarDados(dB27);
+
+            const rngB = crypto.randomInt(1, 101);
+            let tierTxt = '🎁 *BAÚ DA VIRADA*';
+            let premioGcB = crypto.randomInt(120, 321);
+            let premioMsgsB = 20;
+            let tirouDourado = false;
+
+            if (rngB <= 12) {
+                tierTxt = '👑✨ *BAÚ DOURADO IMPERIAL 2027!*';
+                premioGcB = crypto.randomInt(750, 1101);
+                premioMsgsB = 60;
+                tirouDourado = true;
+            } else if (rngB <= 40) {
+                tierTxt = '🎆🥈 *BAÚ PRATEADO DE FOGOS!*';
+                premioGcB = crypto.randomInt(321, 601);
+                premioMsgsB = 35;
+            }
+
+            const dbEcoB = lerEconomia();
+            const uEcoB = garantirUsuarioEco(dbEcoB, participanteId, nomeContato);
+            uEcoB.coins += premioGcB;
+            uEcoB.totalGanho = (uEcoB.totalGanho || 0) + premioGcB;
+            salvarEconomia(dbEcoB);
+
+            const rkB = lerRanking();
+            if (!rkB.rankingsFechados) {
+                if (!rkB.usuarios[participanteId]) rkB.usuarios[participanteId] = { id: participanteId, nome: nomeContato, mensagens: 0 };
+                rkB.usuarios[participanteId].mensagens += premioMsgsB;
+                salvarRanking(rkB, true);
+            }
+
+            const cB27 = lerConquistas();
+            const novasB27 = [];
+            if (darConquista(cB27, participanteId, 'virada_2027')) novasB27.push('virada_2027');
+            if (darConquista(cB27, participanteId, 'drop_anonovo_2027')) novasB27.push('drop_anonovo_2027');
+            if (tirouDourado && darConquista(cB27, participanteId, 'champanhe_2027')) novasB27.push('champanhe_2027');
+            if (novasB27.length > 0) {
+                salvarConquistas(cB27, true);
+                await notificarNovasConquistas(chatId, participanteId, novasB27);
+            }
+
+            await enviarSeguro(chatId, {
+                text: `${tierTxt} *(#${qtdB + 1}/3)*\n👤 *@${participanteId.split('@')[0]}* ganhou *+${premioGcB} GuriCoins* + *+${premioMsgsB} msgs*!\n💰 *Novo saldo:* *${uEcoB.coins} GC*`,
+                mentions: [participanteId]
+            });
+            return;
+        }
+
         if (!ehGrupo) {
             if (await processarModosV2Fnaf({ textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo: false, autorizado, msg, sock, extrairContextInfo, resolverJidReal, deps: { enviarSeguro, lerRanking, salvarRanking, lerConquistas, salvarConquistas, darConquista, notificarNovasConquistas } })) return;
             const dTPv = { sock, resolverUsuarioCompleto, lerRanking, lerConquistas, obterNomeUsuario };
@@ -3622,6 +3759,37 @@ async function iniciarBot() {
             return;
         }
 
+        if (ehGrupo && (cmd === '!dropanonovo' || cmd === '!virada2027' || cmd === '!anonovo2027') && autorizado) {
+            const agora27 = Date.now();
+            const d27 = lerDados();
+            d27.anoNovo2027Ate = agora27 + 15 * 60 * 1000;
+            d27.anoNovo2027GrupoId = chatId;
+            d27.anoNovo2027Ganhos = {};
+            d27.bau2027Ate = agora27 + 15 * 60 * 1000;
+            d27.bau2027Contagem = {};
+            d27.brinde2027Ids = [];
+            d27.primeiro2027Pegou = false;
+            salvarDados(d27);
+
+            const todos27 = (await sock.groupMetadata(chatId).catch(() => ({ participants: [] }))).participants.map(p => p.id);
+            await enviarSeguro(chatId, {
+                text: [
+                    '🎆🥂✨ *HIPER DROP DE ANO NOVO 2027 ATIVADO!* ✨🥂🎆',
+                    '━━━━━━━━━━━━━━━━━━━━━━',
+                    '🔥 *MULTIPLICADOR 5X DE MENSAGENS POR 15 MINUTOS!* _(com anti-flood equilibrado)_',
+                    '🎁 *3 BAÚS DA VIRADA:* Digite *!bau2027* até *3 vezes* (prêmios de *120 a 1.100 GC* + msgs!)',
+                    '🥂 *BRINDE DA MEIA-NOITE:* Digite *!brinde2027* para ganhar *+200 GC*, *+45 msgs* e conquistas exclusivas de 2027!',
+                    '🦆 *CHUVA DE 7 PATOS DA VIRADA:* Fique atento para pegar com *!pato*!'
+                ].join('\n'),
+                mentions: todos27
+            });
+
+            setTimeout(() => {
+                iniciarChuvaDePatos(chatId, 7, enviarSeguro).catch(() => {});
+            }, 2500);
+            return;
+        }
+
         if (ehGrupo && (cmd === '!patos' || cmd === '!pato info' || cmd === '!pato chances' || cmd === '!pato tabela')) {
             const _dbPInfo = lerPatoMissoes();
             const _totalPegos = _dbPInfo.totalPatosPegos || 0;
@@ -3690,7 +3858,7 @@ async function iniciarBot() {
                 let baseUrl = (typeof urlTunelAtual !== 'undefined' && urlTunelAtual) ? urlTunelAtual : '';
                 if (!baseUrl) {
                     try {
-                        for (const fLog of ['cloudflared.log', 'tunnel.log', '/data/data/com.termux/files/home/.pm2/logs/cloudflared-error.log', '/data/data/com.termux/files/home/.pm2/logs/cloudflared-out.log']) {
+                        for (const fLog of ['cloudflared.log', 'tunnel.log', '/data/data/com.termux/files/home/.pm2/logs/tunel-bot-error.log', '/data/data/com.termux/files/home/.pm2/logs/cloudflared-error.log', '/data/data/com.termux/files/home/.pm2/logs/cloudflared-out.log']) {
                             if (fs.existsSync(fLog)) {
                                 const m = fs.readFileSync(fLog, 'utf8').match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/gi);
                                 if (m && m.length) { baseUrl = m[m.length - 1]; break; }
@@ -6411,7 +6579,15 @@ async function iniciarBot() {
                 if (!bloqueadoSpammer && !dentroCooldownFlood && !msgMuitoCurtaSpam) {
                     global._antiFloodRkMap.set(partNormC, agoraMsC);
                     const temBoostPessoal = usuarioTemBoost2xAtivo(participanteId);
-                    const multAtivo = noDropNatal10x ? (dados.dropNatalMult || 20) : ((naHoraDourada || noUltimoAto || naRelampago || noModoResenha || temBoostPessoal) ? 2 : 1);
+                    const noAnoNovo5x = Boolean(dados.anoNovo2027Ate && agoraMsC < dados.anoNovo2027Ate);
+                    if (!dados.anoNovo2027Ganhos) dados.anoNovo2027Ganhos = {};
+                    const ganho27Atual = Number(dados.anoNovo2027Ganhos[partNormC] || 0);
+                    const pode5x = noAnoNovo5x && ganho27Atual < 1200 && texto.trim().length >= 3;
+                    const multAtivo = pode5x ? 5 : ((naHoraDourada || noUltimoAto || naRelampago || noModoResenha || temBoostPessoal) ? 2 : 1);
+                    if (pode5x) {
+                        dados.anoNovo2027Ganhos[partNormC] = ganho27Atual + 5;
+                        salvarDados(dados, false);
+                    }
                     rk.usuarios[participanteId].mensagens += multAtivo;
                     try { registrarMensagemGuriCoin(participanteId, nomeContato); } catch (_) {}
                     try {
