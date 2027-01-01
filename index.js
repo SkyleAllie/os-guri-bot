@@ -3418,6 +3418,124 @@ async function iniciarBot() {
                 return;
             }
         }
+        if ((cmd === '!pararanonovo' || cmd === '!encerraranonovo') && autorizado) {
+            const dP27 = lerDados();
+            dP27.anoNovo2027Ate = 0;
+            dP27.bau2027Ate = 0;
+            salvarDados(dP27);
+            await enviarSeguro(chatId, { text: '🛑🎆 *DROP DE ANO NOVO 2027 ENCERRADO PELO ADMIN!* Contagem voltou ao normal (1x).' });
+            return;
+        }
+
+        if (cmd === '!brinde2027' || cmd === '!feliz2027') {
+            const dBr = lerDados();
+            if (!dBr.anoNovo2027Ate || Date.now() > dBr.anoNovo2027Ate) {
+                await enviarSeguro(chatId, { text: '🥂 O evento de Ano Novo 2027 não está ativo agora! Peça pro ADM mandar *!dropanonovo*.' });
+                return;
+            }
+            if (!Array.isArray(dBr.brinde2027Ids)) dBr.brinde2027Ids = [];
+            if (dBr.brinde2027Ids.includes(participanteId)) {
+                await enviarSeguro(chatId, { text: '🥂 Você já fez seu brinde de 2027!' });
+                return;
+            }
+            dBr.brinde2027Ids.push(participanteId);
+            const foiPrimeiro = !dBr.primeiro2027Pegou;
+            if (foiPrimeiro) dBr.primeiro2027Pegou = true;
+            salvarDados(dBr);
+
+            const dbEcoBr = lerEconomia();
+            const uBr = garantirUsuarioEco(dbEcoBr, participanteId, nomeContato);
+            uBr.coins += 200;
+            uBr.totalGanho = (uBr.totalGanho || 0) + 200;
+            salvarEconomia(dbEcoBr);
+
+            const rkBr = lerRanking();
+            if (!rkBr.rankingsFechados) {
+                if (!rkBr.usuarios[participanteId]) rkBr.usuarios[participanteId] = { id: participanteId, nome: nomeContato, mensagens: 0 };
+                rkBr.usuarios[participanteId].mensagens += 45;
+                salvarRanking(rkBr, true);
+            }
+
+            const cBr = lerConquistas();
+            const jaTinhaAntes = (cBr.usuarios?.[participanteId]?.conquistas || []).length > 0;
+            const novasBr = [];
+            if (darConquista(cBr, participanteId, 'virada_2027')) novasBr.push('virada_2027');
+            if (foiPrimeiro && darConquista(cBr, participanteId, 'primeiro_2027')) novasBr.push('primeiro_2027');
+            if (jaTinhaAntes && darConquista(cBr, participanteId, 'veterano_2026_2027')) novasBr.push('veterano_2026_2027');
+            if (novasBr.length > 0) {
+                salvarConquistas(cBr, true);
+                await notificarNovasConquistas(chatId, participanteId, novasBr);
+            }
+
+            await enviarSeguro(chatId, {
+                text: `🥂🎆 *FELIZ 2027, @${participanteId.split('@')[0]}!* ${foiPrimeiro ? '*(PRIMEIRO DO GRUPO A BRINDAR! ⏰)*' : ''}\n💰 *+200 GuriCoins* • 📊 *+45 msgs no ranking*!`,
+                mentions: [participanteId]
+            });
+            return;
+        }
+
+        if (cmd === '!bau2027' || cmd === '!baú2027') {
+            const dB27 = lerDados();
+            if (!dB27.bau2027Ate || Date.now() > dB27.bau2027Ate) {
+                await enviarSeguro(chatId, { text: '🎁 Nenhum Baú da Virada 2027 aberto agora! Peça pro ADM mandar *!dropanonovo*.' });
+                return;
+            }
+            if (!dB27.bau2027Contagem) dB27.bau2027Contagem = {};
+            const qtdB = Number(dB27.bau2027Contagem[participanteId] || 0);
+            if (qtdB >= 3) {
+                await enviarSeguro(chatId, { text: '✅ Você já abriu todos os *3 Baús da Virada 2027*!' });
+                return;
+            }
+            dB27.bau2027Contagem[participanteId] = qtdB + 1;
+            salvarDados(dB27);
+
+            const rngB = crypto.randomInt(1, 101);
+            let tierTxt = '🎁 *BAÚ DA VIRADA*';
+            let premioGcB = crypto.randomInt(120, 321);
+            let premioMsgsB = 20;
+            let tirouDourado = false;
+
+            if (rngB <= 12) {
+                tierTxt = '👑✨ *BAÚ DOURADO IMPERIAL 2027!*';
+                premioGcB = crypto.randomInt(750, 1101);
+                premioMsgsB = 60;
+                tirouDourado = true;
+            } else if (rngB <= 40) {
+                tierTxt = '🎆🥈 *BAÚ PRATEADO DE FOGOS!*';
+                premioGcB = crypto.randomInt(321, 601);
+                premioMsgsB = 35;
+            }
+
+            const dbEcoB = lerEconomia();
+            const uEcoB = garantirUsuarioEco(dbEcoB, participanteId, nomeContato);
+            uEcoB.coins += premioGcB;
+            uEcoB.totalGanho = (uEcoB.totalGanho || 0) + premioGcB;
+            salvarEconomia(dbEcoB);
+
+            const rkB = lerRanking();
+            if (!rkB.rankingsFechados) {
+                if (!rkB.usuarios[participanteId]) rkB.usuarios[participanteId] = { id: participanteId, nome: nomeContato, mensagens: 0 };
+                rkB.usuarios[participanteId].mensagens += premioMsgsB;
+                salvarRanking(rkB, true);
+            }
+
+            const cB27 = lerConquistas();
+            const novasB27 = [];
+            if (darConquista(cB27, participanteId, 'virada_2027')) novasB27.push('virada_2027');
+            if (darConquista(cB27, participanteId, 'drop_anonovo_2027')) novasB27.push('drop_anonovo_2027');
+            if (tirouDourado && darConquista(cB27, participanteId, 'champanhe_2027')) novasB27.push('champanhe_2027');
+            if (novasB27.length > 0) {
+                salvarConquistas(cB27, true);
+                await notificarNovasConquistas(chatId, participanteId, novasB27);
+            }
+
+            await enviarSeguro(chatId, {
+                text: `${tierTxt} *(#${qtdB + 1}/3)*\n👤 *@${participanteId.split('@')[0]}* ganhou *+${premioGcB} GuriCoins* + *+${premioMsgsB} msgs*!\n💰 *Novo saldo:* *${uEcoB.coins} GC*`,
+                mentions: [participanteId]
+            });
+            return;
+        }
+
         if (!ehGrupo) {
             if (await processarModosV2Fnaf({ textoOriginal: texto, chatId, participanteId, nomeContato, ehGrupo: false, autorizado, msg, sock, extrairContextInfo, resolverJidReal, deps: { enviarSeguro, lerRanking, salvarRanking, lerConquistas, salvarConquistas, darConquista, notificarNovasConquistas } })) return;
             const dTPv = { sock, resolverUsuarioCompleto, lerRanking, lerConquistas, obterNomeUsuario };
@@ -3667,124 +3785,6 @@ async function iniciarBot() {
             setTimeout(() => {
                 iniciarChuvaDePatos(chatId, 7, enviarSeguro).catch(() => {});
             }, 2500);
-            return;
-        }
-
-        if (ehGrupo && (cmd === '!pararanonovo' || cmd === '!encerraranonovo') && autorizado) {
-            const dP27 = lerDados();
-            dP27.anoNovo2027Ate = 0;
-            dP27.bau2027Ate = 0;
-            salvarDados(dP27);
-            await enviarSeguro(chatId, { text: '🛑🎆 *DROP DE ANO NOVO 2027 ENCERRADO PELO ADMIN!* Contagem voltou ao normal (1x).' });
-            return;
-        }
-
-        if (ehGrupo && (cmd === '!brinde2027' || cmd === '!feliz2027')) {
-            const dBr = lerDados();
-            if (!dBr.anoNovo2027Ate || Date.now() > dBr.anoNovo2027Ate) {
-                await enviarSeguro(chatId, { text: '🥂 O evento de Ano Novo 2027 não está ativo agora! Peça pro ADM mandar *!dropanonovo*.' });
-                return;
-            }
-            if (!Array.isArray(dBr.brinde2027Ids)) dBr.brinde2027Ids = [];
-            if (dBr.brinde2027Ids.includes(participanteId)) {
-                await enviarSeguro(chatId, { text: '🥂 Você já fez seu brinde de 2027!' });
-                return;
-            }
-            dBr.brinde2027Ids.push(participanteId);
-            const foiPrimeiro = !dBr.primeiro2027Pegou;
-            if (foiPrimeiro) dBr.primeiro2027Pegou = true;
-            salvarDados(dBr);
-
-            const dbEcoBr = lerEconomia();
-            const uBr = garantirUsuarioEco(dbEcoBr, participanteId, nomeContato);
-            uBr.coins += 200;
-            uBr.totalGanho = (uBr.totalGanho || 0) + 200;
-            salvarEconomia(dbEcoBr);
-
-            const rkBr = lerRanking();
-            if (!rkBr.rankingsFechados) {
-                if (!rkBr.usuarios[participanteId]) rkBr.usuarios[participanteId] = { id: participanteId, nome: nomeContato, mensagens: 0 };
-                rkBr.usuarios[participanteId].mensagens += 45;
-                salvarRanking(rkBr, true);
-            }
-
-            const cBr = lerConquistas();
-            const jaTinhaAntes = (cBr.usuarios?.[participanteId]?.conquistas || []).length > 0;
-            const novasBr = [];
-            if (darConquista(cBr, participanteId, 'virada_2027')) novasBr.push('virada_2027');
-            if (foiPrimeiro && darConquista(cBr, participanteId, 'primeiro_2027')) novasBr.push('primeiro_2027');
-            if (jaTinhaAntes && darConquista(cBr, participanteId, 'veterano_2026_2027')) novasBr.push('veterano_2026_2027');
-            if (novasBr.length > 0) {
-                salvarConquistas(cBr, true);
-                await notificarNovasConquistas(chatId, participanteId, novasBr);
-            }
-
-            await enviarSeguro(chatId, {
-                text: `🥂🎆 *FELIZ 2027, @${participanteId.split('@')[0]}!* ${foiPrimeiro ? '*(PRIMEIRO DO GRUPO A BRINDAR! ⏰)*' : ''}\n💰 *+200 GuriCoins* • 📊 *+45 msgs no ranking*!`,
-                mentions: [participanteId]
-            });
-            return;
-        }
-
-        if (ehGrupo && (cmd === '!bau2027' || cmd === '!baú2027')) {
-            const dB27 = lerDados();
-            if (!dB27.bau2027Ate || Date.now() > dB27.bau2027Ate) {
-                await enviarSeguro(chatId, { text: '🎁 Nenhum Baú da Virada 2027 aberto agora! Peça pro ADM mandar *!dropanonovo*.' });
-                return;
-            }
-            if (!dB27.bau2027Contagem) dB27.bau2027Contagem = {};
-            const qtdB = Number(dB27.bau2027Contagem[participanteId] || 0);
-            if (qtdB >= 3) {
-                await enviarSeguro(chatId, { text: '✅ Você já abriu todos os *3 Baús da Virada 2027*!' });
-                return;
-            }
-            dB27.bau2027Contagem[participanteId] = qtdB + 1;
-            salvarDados(dB27);
-
-            const rngB = crypto.randomInt(1, 101);
-            let tierTxt = '🎁 *BAÚ DA VIRADA*';
-            let premioGcB = crypto.randomInt(120, 321);
-            let premioMsgsB = 20;
-            let tirouDourado = false;
-
-            if (rngB <= 12) {
-                tierTxt = '👑✨ *BAÚ DOURADO IMPERIAL 2027!*';
-                premioGcB = crypto.randomInt(750, 1101);
-                premioMsgsB = 60;
-                tirouDourado = true;
-            } else if (rngB <= 40) {
-                tierTxt = '🎆🥈 *BAÚ PRATEADO DE FOGOS!*';
-                premioGcB = crypto.randomInt(321, 601);
-                premioMsgsB = 35;
-            }
-
-            const dbEcoB = lerEconomia();
-            const uEcoB = garantirUsuarioEco(dbEcoB, participanteId, nomeContato);
-            uEcoB.coins += premioGcB;
-            uEcoB.totalGanho = (uEcoB.totalGanho || 0) + premioGcB;
-            salvarEconomia(dbEcoB);
-
-            const rkB = lerRanking();
-            if (!rkB.rankingsFechados) {
-                if (!rkB.usuarios[participanteId]) rkB.usuarios[participanteId] = { id: participanteId, nome: nomeContato, mensagens: 0 };
-                rkB.usuarios[participanteId].mensagens += premioMsgsB;
-                salvarRanking(rkB, true);
-            }
-
-            const cB27 = lerConquistas();
-            const novasB27 = [];
-            if (darConquista(cB27, participanteId, 'virada_2027')) novasB27.push('virada_2027');
-            if (darConquista(cB27, participanteId, 'drop_anonovo_2027')) novasB27.push('drop_anonovo_2027');
-            if (tirouDourado && darConquista(cB27, participanteId, 'champanhe_2027')) novasB27.push('champanhe_2027');
-            if (novasB27.length > 0) {
-                salvarConquistas(cB27, true);
-                await notificarNovasConquistas(chatId, participanteId, novasB27);
-            }
-
-            await enviarSeguro(chatId, {
-                text: `${tierTxt} *(#${qtdB + 1}/3)*\n👤 *@${participanteId.split('@')[0]}* ganhou *+${premioGcB} GuriCoins* + *+${premioMsgsB} msgs*!\n💰 *Novo saldo:* *${uEcoB.coins} GC*`,
-                mentions: [participanteId]
-            });
             return;
         }
 
