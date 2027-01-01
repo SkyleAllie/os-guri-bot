@@ -2877,6 +2877,8 @@ function gerarTokenPerfilWeb(jid, nome) {
     return code;
 }
 
+app.get('/pacote-poppy', (req, res) => { if (fs.existsSync('pacote-poppy-ia.txt')) res.download('pacote-poppy-ia.txt'); else res.status(404).send('Arquivo não encontrado'); });
+
 app.get('/api/perfil-sessao', (req, res) => {
     try {
         const tk = String(req.query.token || "").toUpperCase().trim();
@@ -3856,7 +3858,7 @@ async function iniciarBot() {
                 let baseUrl = (typeof urlTunelAtual !== 'undefined' && urlTunelAtual) ? urlTunelAtual : '';
                 if (!baseUrl) {
                     try {
-                        for (const fLog of ['cloudflared.log', 'tunnel.log', '/data/data/com.termux/files/home/.pm2/logs/cloudflared-error.log', '/data/data/com.termux/files/home/.pm2/logs/cloudflared-out.log']) {
+                        for (const fLog of ['cloudflared.log', 'tunnel.log', '/data/data/com.termux/files/home/.pm2/logs/tunel-bot-error.log', '/data/data/com.termux/files/home/.pm2/logs/cloudflared-error.log', '/data/data/com.termux/files/home/.pm2/logs/cloudflared-out.log']) {
                             if (fs.existsSync(fLog)) {
                                 const m = fs.readFileSync(fLog, 'utf8').match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/gi);
                                 if (m && m.length) { baseUrl = m[m.length - 1]; break; }
