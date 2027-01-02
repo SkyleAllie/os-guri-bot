@@ -665,6 +665,7 @@ export async function processarComandosEconomia({
         if (divAtual.saldo <= 0) {
             eu.divida = null;
             salvarEconomia(db);
+            if (typeof global.concederConquistaExterna === 'function') global.concederConquistaExterna(chatId, participanteId, 'agiota_vip').catch(() => {});
             await enviarSeguro(chatId, {
                 text: `🎉🦈 *DÍVIDA 100% QUITADA!*\n\n💸 *Pago agora:* *${pagar} GuriCoins*\n✅ Seu nome está limpo novamente!\n🏦 *Saldo restante:* *${eu.coins} GC*`
             });
@@ -680,14 +681,16 @@ export async function processarComandosEconomia({
     // Banco dos Guri (!banco, !depositar, !sacar)
     if (['!banco', '!cofre'].includes(base)) {
         salvarEconomia(db);
-        const rendHoje = (eu.banco || 0) >= 20 ? Math.min(20, Math.max(1, Math.floor(eu.banco * 0.01))) : 0;
+        const _bBancoView = calcularBuffsReliquias(eu);
+        const rendHoje = (eu.banco || 0) >= 20 ? Math.min(50, Math.max(1, Math.floor(eu.banco * _bBancoView.multBanco))) : 0;
+        const pctBancoTxt = Math.round(_bBancoView.multBanco * 100);
         const txtBanco = [
             `🏦 *BANCO DOS GURI — COFRE DE ${eu.nome.toUpperCase()}* 🪙`,
             '',
             `🔒 *Guardado no Banco:* *${eu.banco || 0} GuriCoins*`,
             `👛 *Na Carteira (exposto a roubo):* *${eu.coins} GuriCoins*`,
             `💰 *Patrimônio Total:* *${(eu.coins || 0) + (eu.banco || 0)} GuriCoins*`,
-            `📈 *Rendimento de poupança:* +1% ao dia${rendHoje > 0 ? ` (~+${rendHoje} GC/dia)` : ' (mín. 20 GC no cofre)'}`,
+            `📈 *Rendimento de poupança:* +${pctBancoTxt}% ao dia${rendHoje > 0 ? ` (~+${rendHoje} GC/dia)` : ' (mín. 20 GC no cofre)'}`,
             '',
             '👉 *!depositar <valor|all>* — Guarda no cofre (100% imune a !roubar)',
             '👉 *!sacar <valor|all>* — Retira para a carteira'

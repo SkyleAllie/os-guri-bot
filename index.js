@@ -654,18 +654,11 @@ async function processarMissaoENotificar(chatId, jid, nome, eventos) {
                 const cM = lerConquistas();
                 if (darConquista(cM, jid, 'mestre_missoes')) {
                     salvarConquistas(cM, false);
-                    if (chatId) await notificarNovasConquistas(chatId, jid, ['mestre_missoes']).catch(() => {});
+                    const _destM4 = lerDados().grupoRankingExtraId || lerRanking().grupoId || chatId; if (_destM4) await notificarNovasConquistas(_destM4, jid, ['mestre_missoes']).catch(() => {});
                 }
             } catch (_) {}
         }
-        if (chatId && Array.isArray(resM.concluidasAgora) && resM.concluidasAgora.length > 0) {
-            const listaNomes = resM.concluidasAgora.map(m => `${m.emoji} *${m.nome}* (+${m.premio} GC)`).join(', ');
-            const extra4 = resM.fechouTodas4Agora ? '\n🏆 *BÔNUS 4/4 CONCLUÍDO (+20 GC extras)!*' : '';
-            await enviarSeguro(chatId, {
-                text: `📋✅ *@${jid.split('@')[0]}* concluiu missão diária: ${listaNomes}!${extra4}`,
-                mentions: [jid]
-            }).catch(() => {});
-        }
+        // Conclusão de missão silenciosa (sem spam no chat)
         return resM;
     } catch (_) { return null; }
 }
