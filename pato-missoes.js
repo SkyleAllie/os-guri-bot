@@ -142,7 +142,7 @@ export function registrarProgressoMissao(jid, nome, eventos = {}) {
     const reg = obterMissoesUsuarioHoje(db, jid, nome);
     const { turno } = obterInfoTempoSP();
 
-    if (eventos.msgs && !reg.turnosVistos.includes(turno)) {
+    if (!reg.turnosVistos.includes(turno)) {
         reg.turnosVistos.push(turno);
     }
 
@@ -184,8 +184,13 @@ export function registrarProgressoMissao(jid, nome, eventos = {}) {
         }
         else if (m.tipo === 'social_unicos' && Array.isArray(eventos.interagidos) && eventos.interagidos.length > 0) {
             if (!Array.isArray(reg.pessoasUnicas)) reg.pessoasUnicas = [];
+            const meuNum = String(reg.id || jid || '').split('@')[0].split(':')[0].replace(/\D/g, '');
             for (const pId of eventos.interagidos) {
-                if (pId && pId !== jid && !reg.pessoasUnicas.includes(pId)) reg.pessoasUnicas.push(pId);
+                const pNum = String(pId || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+                const chaveSoc = pNum || pId;
+                if (chaveSoc && chaveSoc !== meuNum && !reg.pessoasUnicas.includes(chaveSoc)) {
+                    reg.pessoasUnicas.push(chaveSoc);
+                }
             }
             m.progresso = Math.min(m.meta, reg.pessoasUnicas.length);
         }
@@ -483,8 +488,14 @@ export async function tentarCapturarPato({
     uEco.totalGanho = (uEco.totalGanho || 0) + pato.coinsPremio;
     salvarEconomia(eco);
 
-    // 3. Atualiza missão diária de pato (se tiver)
+    // 3. Atualiza missão diária de pato e contador diário de patos
     const resMissao = registrarProgressoMissao(participanteId, nomeContato, { pato: 1 });
+    const dbPatoDia = lerPatoMissoes();
+    const regPatoDia = obterMissoesUsuarioHoje(dbPatoDia, participanteId, nomeContato);
+    regPatoDia.patosHoje = (regPatoDia.patosHoje || 0) + 1;
+    regPatoDia.patosCapturados = (regPatoDia.patosCapturados || 0) + 1;
+    if (pato.raridade === 'lendario') regPatoDia.lendariosCapturados = (regPatoDia.lendariosCapturados || 0) + 1;
+    salvarPatoMissoes(dbPatoDia);
 
     // 4. Conquistas do Pega o Pato + Mestre das Missões (se fechou 4/4)
     const novasConqs = [];
@@ -492,8 +503,10 @@ export async function tentarCapturarPato({
         const c = lerConquistas();
         if (darConquista(c, participanteId, 'cacador_patos')) novasConqs.push('cacador_patos');
         if (pato.raridade === 'lendario' && darConquista(c, participanteId, 'pato_lendario')) novasConqs.push('pato_lendario');
+        if ((lerPatoMissoes().missoesUsuarios?.[participanteId]?.patosHoje || 0) >= 3 && darConquista(c, participanteId, 'sniper_patos')) novasConqs.push('sniper_patos');
         if (pato.ehChuvaNatal) {
-            if (darConquista(c, participanteId, 'pegou_drop_natal')) novasConqs.push('pegou_drop_natal');
+            if (darConquista(c, participanteId, 'pato_anonovo_2027')) novasConqs.push('pato_anonovo_2027');
+            if (darConquista(c, participanteId, 'drop_anonovo_2027')) novasConqs.push('drop_anonovo_2027');
             const _hojeP = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
             if (_hojeP === '2026-12-25' && darConquista(c, participanteId, 'natal_guri_2026')) novasConqs.push('natal_guri_2026');
         }

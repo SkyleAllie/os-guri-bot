@@ -401,9 +401,11 @@ export async function processarComandosFnaf(params) {
             });
             return true;
         }
-        const [q, certa, e1, e2, e3] = campos;
+        const [q, certa, e1, e2, e3, difRaw] = campos;
+        const dif = ['facil', 'normal', 'dificil'].includes((difRaw || '').toLowerCase()) ? difRaw.toLowerCase() : 'normal';
         const extras = lerFnafExtras();
-        extras.push({ q, opts: [certa, e1, e2, e3], ans: 0 });
+        if (!Array.isArray(extras[dif])) extras[dif] = [];
+        extras[dif].push({ q, opts: [certa, e1, e2, e3], ans: 0 });
         salvarFnafExtras(extras);
         await deps.enviarSeguro(chatId, {
             text: `✅🐻 *PERGUNTA ADICIONADA AO BANCO DO !FNAF!*\n\n❓ *${q}*\n✅ *Certa:* ${certa}\n📊 *Novo total no banco:* *${obterPoolUnificadoFnaf().length} perguntas de lore!*`

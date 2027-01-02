@@ -355,7 +355,7 @@ export async function processarComandosGwyf({
             const riscoCrashPasso = houseEdgeGwyf(ativo.aposta, proxMult) * 0.55;
             if (proxMult >= ativo.pontoExplosao || Math.random() < riscoCrashPasso) {
                 if (proxMult < ativo.pontoExplosao) ativo.pontoExplosao = proxMult;
-                if (proxMult <= 1.06 && typeof global.concederConquistaExterna === 'function') global.concederConquistaExterna(chatId, ativo.participanteId, 'secreta_crash_101').catch(() => {});
+                if (proxMult <= 1.06 && typeof global.concederConquistaExterna === 'function') global.concederConquistaExterna(chatId, ativo.jid, 'secreta_crash_101').catch(() => {});
                 jogosCrashAtivos.delete(chaveUser);
                 clearInterval(ativo.timer);
                 await enviarSeguro(chatId, {
@@ -373,8 +373,8 @@ export async function processarComandosGwyf({
         return true;
     }
 
-    // 2. CAMPO MINADO / TORRE / HILO (!sacar)
-    if (base === '!sacar') {
+    // 2. CAMPO MINADO / TORRE / HILO (!sacar sem valor)
+    if (base === '!sacar' && !partes[1]) {
         const jMinas = jogosMinasAtivos.get(chaveUser);
         if (jMinas) {
             if (jMinas.abertas.size === 0) {
@@ -677,7 +677,7 @@ export async function processarComandosGwyf({
             eu.coins += premioBruto + gabs;
             eu.totalGanho = (eu.totalGanho || 0) + lucroBase + gabs;
             salvarEconomia(db);
-            await enviarSeguro(chatId, { text: `👑🐉 *TOPO DA TORRE (8.00x)!* ${tag} ganhou *+${lucroBase + gabs} GC* de lucro! (Saldo: *${eu.coins} GC*)`, mentions: [participanteId] });
+            await enviarSeguro(chatId, { text: `👑🐉 *TOPO DA TORRE (${jTorre.mult.toFixed(2)}x)!* ${tag} ganhou *+${lucroBase + gabs} GC* de lucro! (Saldo: *${eu.coins} GC*)`, mentions: [participanteId] });
             return true;
         }
         await enviarSeguro(chatId, { text: `✅ *Porta segura!* Andar *${jTorre.andar}/5* (*${jTorre.mult.toFixed(2)}x* = *${limitarLucro(jTorre.aposta, Math.floor(jTorre.aposta * jTorre.mult))} GC*) • *!subir <1-3>* ou *!sacar*!` });

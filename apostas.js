@@ -676,11 +676,6 @@ export async function processarComandosApostas({
                 }
             }
         }
-        if (resLuta.g1Venceu && Math.random() < calcularHouseEdge(aposta, 2)) {
-            resLuta.g1Venceu = false;
-            resLuta.hp1 = 0;
-            resLuta.hp2 = Math.max(10, resLuta.hp2);
-        }
         if (typeof global.usuarioAmaldicoado === 'function' && global.usuarioAmaldicoado(participanteId)) {
             for (let t = 0; t < 50; t++) {
                 const cand = crypto.randomInt(0, 37);
@@ -929,6 +924,8 @@ export async function processarComandosApostas({
             eu.coins += premio;
             eu.totalGanho = (eu.totalGanho || 0) + aposta;
             meuGalo.vitorias += 1;
+            meuGalo.vitoriasSeguidas = (meuGalo.vitoriasSeguidas || 0) + 1;
+            if (meuGalo.vitoriasSeguidas >= 5 && typeof global.concederConquistaExterna === 'function') global.concederConquistaExterna(chatId, participanteId, 'rinha_5_seguidas').catch(() => {});
             if (meuGalo.vitorias % 3 === 0) {
                 meuGalo.nivel += 1;
                 meuGalo.forca += 1;
@@ -949,6 +946,7 @@ export async function processarComandosApostas({
             });
         } else {
             meuGalo.derrotas += 1;
+            meuGalo.vitoriasSeguidas = 0;
             salvarEconomia(db);
             await enviarSeguro(chatId, {
                 text: [
@@ -1064,13 +1062,6 @@ export async function processarComandosApostas({
         const rinhaPvp = desafiosRinha.get(chaveDesafio);
         if (rinhaPvp && (agora - rinhaPvp.criadoEm <= 2 * 60 * 1000)) {
             desafiosRinha.delete(chaveDesafio);
-            if (['!recusar', '!negar'].includes(base)) {
-                await enviarSeguro(chatId, {
-                    text: `🐔🏃 @${participanteId.split('@')[0]} arregou e recusou a rinha contra @${rinhaPvp.desafianteId.split('@')[0]}!`,
-                    mentions: [participanteId, rinhaPvp.desafianteId]
-                });
-                return true;
-            }
             const p1 = garantirUsuarioEco(db, rinhaPvp.desafianteId, rinhaPvp.desafianteNome);
             const p2 = eu;
             if (p1.coins < rinhaPvp.aposta || p2.coins < rinhaPvp.aposta) {
@@ -1093,7 +1084,10 @@ export async function processarComandosApostas({
             vencedor.coins += rinhaPvp.aposta * 2;
             vencedor.totalGanho = (vencedor.totalGanho || 0) + rinhaPvp.aposta;
             gVenc.vitorias += 1;
+            gVenc.vitoriasSeguidas = (gVenc.vitoriasSeguidas || 0) + 1;
             gPerd.derrotas += 1;
+            gPerd.vitoriasSeguidas = 0;
+            if (gVenc.vitoriasSeguidas >= 5 && typeof global.concederConquistaExterna === 'function') global.concederConquistaExterna(chatId, vencedor.id, 'rinha_5_seguidas').catch(() => {});
             salvarEconomia(db);
             await enviarSeguro(chatId, {
                 text: [
@@ -1172,6 +1166,15 @@ export async function processarComandosApostas({
     // !recusar / !negar
     if (['!recusar', '!negar'].includes(base)) {
         const chaveDesafio = `${chatId}_${participanteId}`;
+        const rinhaRec = desafiosRinha.get(chaveDesafio);
+        if (rinhaRec) {
+            desafiosRinha.delete(chaveDesafio);
+            await enviarSeguro(chatId, {
+                text: `🐔🏃 @${participanteId.split('@')[0]} arregou e recusou a rinha contra @${rinhaRec.desafianteId.split('@')[0]}!`,
+                mentions: [participanteId, rinhaRec.desafianteId]
+            });
+            return true;
+        }
         const desafio = desafiosPvp.get(chaveDesafio);
         if (!desafio) {
             await enviarSeguro(chatId, { text: 'ℹ️ Não há nenhum desafio pendente para recusar.' });
@@ -1293,12 +1296,12 @@ export function obterPartidasAtivas() {
             jogadores: [d.desafianteId, d.desafiadoId].filter(Boolean)
         });
     }
-    for (const [jid, dp] of duelosPptAtivos.entries()) {
-        if (dp && dp.chatId && !ativas.some(a => a.tipo === 'PPT em andamento' && a.chatId === dp.chatId)) {
+    for (const [, dp] of duelosPptAtivos.entries()) {
+        if (dp && dp.grupoId && !ativas.some(a => a.tipo === 'PPT em andamento' && a.chatId === dp.grupoId)) {
             ativas.push({
                 tipo: 'PPT em andamento',
-                chatId: dp.chatId,
-                jogadores: [dp.p1?.id, dp.p2?.id].filter(Boolean)
+                chatId: dp.grupoId,
+                jogadores: [dp.p1Id, dp.p2Id].filter(Boolean)
             });
         }
     }
@@ -1320,9 +1323,9 @@ export function reembolsarPartidasAtivas() {
     for (const [, dp] of duelosPptAtivos.entries()) {
         if (dp && dp.aposta > 0 && !dp.reembolsado) {
             dp.reembolsado = true;
-            for (const p of [dp.p1, dp.p2]) {
-                if (p && p.id) {
-                    const u = garantirUsuarioEco(db, p.id, p.nome);
+            for (const [pid, pnome] of [[dp.p1Id, dp.p1Nome], [dp.p2Id, dp.p2Nome]]) {
+                if (pid) {
+                    const u = garantirUsuarioEco(db, pid, pnome || '');
                     u.coins += Number(dp.aposta) || 0;
                     totalReembolsado++;
                 }
